@@ -991,20 +991,20 @@ private:
 };
 
 /**
- * Right-hand footer group: BAND LIMIT and the two global gain-match flags.
- * BAND LIMIT can be dimmed independently in AMP mode without disabling the
- * rest of the group.
+ * Right-hand footer group: the three global gain-match flags. BAND LIMIT is a
+ * separate FlagButtonControl beside the crossover alignment selector.
  */
 class FooterMatchControl final : public IControl
 {
 public:
-  static constexpr int kBandLimitValIdx = 0;
-  static constexpr int kNamMatchValIdx = 1;
-  static constexpr int kIrMatchValIdx = 2;
+  static constexpr int kNamMatchValIdx = 0;
+  static constexpr int kCabMatchValIdx = 1;
+  static constexpr int kReverbMatchValIdx = 2;
+  static constexpr int kNumSegments = 3;
 
-  FooterMatchControl(const IRECT& bounds, int bandLimitIdx, int namMatchIdx, int irMatchIdx,
+  FooterMatchControl(const IRECT& bounds, int namMatchIdx, int cabMatchIdx, int reverbMatchIdx,
                      const IText& textStyle, const IColor& onColor, const IColor& offColor)
-  : IControl(bounds, {bandLimitIdx, namMatchIdx, irMatchIdx})
+  : IControl(bounds, {namMatchIdx, cabMatchIdx, reverbMatchIdx})
   , mOnColor(onColor)
   , mOffColor(offColor)
   , mBorderColor(190, 12, 14, 18)
@@ -1014,28 +1014,15 @@ public:
     mText.mVAlign = EVAlign::Middle;
   }
 
-  void SetBandLimitDisabled(bool disabled)
-  {
-    mBandLimitDisabled = disabled;
-    SetDirty(false);
-  }
-
   void Draw(IGraphics& g) override
   {
     constexpr float kRadius = 4.f;
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
-    IBlend grayed = mBlend;
-    grayed.mWeight = GRAYED_ALPHA;
 
-    const bool limitOn = GetValue(kBandLimitValIdx) > 0.5;
-    const bool namOn = GetValue(kNamMatchValIdx) > 0.5;
-    const bool irOn = GetValue(kIrMatchValIdx) > 0.5;
-
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < kNumSegments; i++)
     {
       const IRECT r = SegmentRect(i);
-      const bool active = i == 0 ? limitOn : i == 1 ? namOn : irOn;
-      const IBlend* pSegBlend = i == 0 && mBandLimitDisabled ? &grayed : pBlend;
+      const bool active = GetValue(i) > 0.5;
       float tl = 0.f;
       float tr = 0.f;
       float bl = 0.f;
@@ -1046,23 +1033,23 @@ public:
         tl = kRadius;
         bl = kRadius;
       }
-      if (i == 2)
+      if (i == kNumSegments - 1)
       {
         tr = kRadius;
         br = kRadius;
       }
 
-      g.FillRoundRect(active ? mOnColor : mOffColor, r, tl, tr, bl, br, pSegBlend);
+      g.FillRoundRect(active ? mOnColor : mOffColor, r, tl, tr, bl, br, pBlend);
 
       if (i > 0)
         g.DrawLine(mBorderColor, r.L, mRECT.T + 2.f, r.L, mRECT.B - 2.f, pBlend, 1.f);
 
-      if (i == 0)
-        g.DrawText(mText, "BAND LIMIT", r, pSegBlend);
-      else if (i == 1)
+      if (i == kNamMatchValIdx)
         g.DrawText(mText, "NAM MATCH", r, pBlend);
+      else if (i == kCabMatchValIdx)
+        g.DrawText(mText, "CAB MATCH", r, pBlend);
       else
-        g.DrawText(mText, "IR MATCH", r, pBlend);
+        g.DrawText(mText, "REVERB MATCH", r, pBlend);
     }
 
     g.DrawRoundRect(mBorderColor, mRECT, kRadius, pBlend, 1.f);
@@ -1075,12 +1062,7 @@ public:
     if (!mod.L || IsDisabled() || !mRECT.Contains(x, y))
       return;
 
-    const int segment = GetSegmentForPoint(x, y);
-
-    if (segment == 0 && mBandLimitDisabled)
-      return;
-
-    mPressedSegment = segment;
+    mPressedSegment = GetSegmentForPoint(x, y);
     SetDirty(false);
   }
 
@@ -1092,8 +1074,7 @@ public:
     if (pressed < 0)
       return;
 
-    if (!mRECT.Contains(x, y) || IsDisabled() || GetSegmentForPoint(x, y) != pressed ||
-        (pressed == 0 && mBandLimitDisabled))
+    if (!mRECT.Contains(x, y) || IsDisabled() || GetSegmentForPoint(x, y) != pressed)
     {
       SetDirty(false);
       return;
@@ -1116,15 +1097,15 @@ public:
 private:
   IRECT SegmentRect(int segment) const
   {
-    const float width = mRECT.W() / 3.f;
+    const float width = mRECT.W() / static_cast<float>(kNumSegments);
     const float left = mRECT.L + static_cast<float>(segment) * width;
     return IRECT(left, mRECT.T, left + width, mRECT.B);
   }
 
   int GetSegmentForPoint(float x, float y) const
   {
-    const float width = mRECT.W() / 3.f;
-    return std::clamp(static_cast<int>((x - mRECT.L) / width), 0, 2);
+    const float width = mRECT.W() / static_cast<float>(kNumSegments);
+    return std::clamp(static_cast<int>((x - mRECT.L) / width), 0, kNumSegments - 1);
   }
 
   IColor mOnColor;
@@ -1132,7 +1113,6 @@ private:
   IColor mBorderColor;
   IText mText;
   int mPressedSegment = -1;
-  bool mBandLimitDisabled = false;
 };
 
 /**

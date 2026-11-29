@@ -7,6 +7,7 @@
 #include "IconsFontRemix.h"
 #include "MeterMath.h"
 #include "PresetManager.h"
+#include "ReverbNormalizer.h"
 #include "StateFormat.h"
 #include "UiControls.h"
 #include "dirscan.h"
@@ -833,7 +834,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   GetParam(kSharedIRIn)->InitDouble("Shared IR In", 0.0, -24.0, 24.0, 0.1, "dB");
   GetParam(kSharedIROut)->InitDouble("Shared IR Out", 0.0, -24.0, 24.0, 0.1, "dB");
   GetParam(kSharedIRMix)->InitDouble("IR Mix", 50.0, 0.0, 100.0, 0.1, "%");
-  GetParam(kIRGainMatch)->InitBool("IR Gain Match", true);
+  GetParam(kIRGainMatch)->InitBool("CAB Gain Match", true);
   GetParam(kIRALevel)->InitDouble("IR A Level", 0.0, -24.0, 24.0, 0.1, "dB");
   GetParam(kIRBLevel)->InitDouble("IR B Level", 0.0, -24.0, 24.0, 0.1, "dB");
   GetParam(kLowIRBypass)->InitBool("Low IR Bypass", false);
@@ -864,15 +865,17 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   GetParam(kWidenDelayMs)->InitDouble("Widen Delay", DspUtils::kWidenDefaultMs, DspUtils::kWidenMinMs,
                                       DspUtils::kWidenMaxMs, 0.1, "ms");
 
-  // Final reverb IR. The filter corners start at their fully open values, so
-  // a loaded reverb is normalised and uncoloured until the user shapes it.
-  GetParam(kReverbIRMix)->InitDouble("Reverb Level", 50.0, 0.0, 100.0, 0.1, "%");
+  // Final reverb IR. The send is calibrated so 0 dB places the matched wet
+  // signal about 12 dB below the dry signal. Filter corners start fully open.
+  GetParam(kReverbLevelDb)->InitDouble("Reverb Level", 0.0, -60.0, 12.0, 0.1, "dB");
   GetParam(kReverbIRLowPassHz)
     ->InitDouble("Reverb Low Pass", ReverbStage::kDefaultLowPassHz, ReverbStage::kMinLowPassHz,
                  ReverbStage::kMaxLowPassHz, 1.0, "Hz");
   GetParam(kReverbIRHighPassHz)
     ->InitDouble("Reverb High Pass", ReverbStage::kDefaultHighPassHz, ReverbStage::kMinHighPassHz,
                  ReverbStage::kMaxHighPassHz, 1.0, "Hz");
+  GetParam(kReverbTrimDb)->InitDouble("Reverb Trim", 0.0, -24.0, 24.0, 0.1, "dB");
+  GetParam(kReverbMatchEnable)->InitBool("Reverb Match", true);
 
   // Per-band gain into the model. NAM Gain Match measures at the reference input
   // level, so this deliberately changes how hard the capture is driven.
@@ -1258,7 +1261,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
     const IRECT sharedInner = sharedRow.GetPadded(-10.f);
 
-    // IR Gain Match now lives in the main-screen footer, so the knobs and slots
+    // CAB Gain Match now lives in the main-screen footer, so the knobs and slots
     // start at the top of the panel instead of sitting below a removed row.
     const IRECT sharedKnobArea(sharedInner.L, sharedInner.T + 14.f, sharedInner.L + 420.f, sharedInner.T + 110.f);
     pGraphics->AttachControl(MakeEditableKnob(SmallKnobCell(sharedKnobArea, 0, 5), kSharedIRIn, "IR IN",
@@ -1313,7 +1316,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       WDL_String levelLabel;
       levelLabel.SetFormatted(16, "IR %c dB", slot == 0 ? 'A' : 'B');
       auto* pLevel = MakeEditableKnob(levelRect, slot == 0 ? kIRALevel : kIRBLevel, levelLabel.Get(), kSmallControlStyle);
-      pLevel->SetTooltip("Manual trim for this IR slot, applied after IR Gain Match. Use it when IR matching is off or "
+      pLevel->SetTooltip("Manual trim for this cabinet IR slot, applied after CAB MATCH. Use it when matching is off or "
                          "when a capture needs a small level correction.");
       pGraphics->AttachControl(pLevel);
       mIRLevelControls[slot] = pLevel;
@@ -1342,35 +1345,46 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     }
 
     // Final reverb gets its own panel below the shared IR block. REVERB LEVEL is
-    // a wet send added on top of the dry output, not a dry/wet crossfade.
+    // a calibrated wet send added on top of the dry output, not a crossfade.
     pGraphics->AttachControl(new RoundedPanelControl(reverbRow, kPanelColor, kPanelBorderColor));
 
     const IRECT reverbInner = reverbRow.GetPadded(-10.f);
     const IRECT reverbKnobArea(reverbInner.L, reverbInner.T + 3.f, reverbInner.L + 432.f, reverbInner.B);
-    const int reverbKnobParams[3] = {kReverbIRMix, kReverbIRHighPassHz, kReverbIRLowPassHz};
-    const char* const reverbKnobLabels[3] = {"REVERB LEVEL", "HIGH PASS", "LOW PASS"};
-    IControl* reverbKnobs[3] = {nullptr, nullptr, nullptr};
+    const int reverbKnobParams[4] = {kReverbLevelDb, kReverbTrimDb, kReverbIRHighPassHz, kReverbIRLowPassHz};
+    const char* const reverbKnobLabels[4] = {"REVERB LEVEL", "IR TRIM", "HIGH PASS", "LOW PASS"};
+    IControl* reverbKnobs[4] = {nullptr, nullptr, nullptr, nullptr};
 
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
     {
-      auto* pKnob = MakeEditableKnob(ColumnRect(reverbKnobArea, i, 3, 10.f), reverbKnobParams[i], reverbKnobLabels[i],
+      auto* pKnob = MakeEditableKnob(ColumnRect(reverbKnobArea, i, 4, 10.f), reverbKnobParams[i], reverbKnobLabels[i],
                                      kControlStyle);
 
-      if (i == 0)
-        pKnob->SetTooltip("How much reverb is added on top of the dry output after the stereo fold. 0% adds no "
-                          "reverb; the dry signal is never attenuated.");
-      else if (i == 1)
-        pKnob->SetTooltip("High-pass filter after the reverb convolution. 20 Hz is fully open.");
-      else
-        pKnob->SetTooltip("Low-pass filter after the reverb convolution. 20 kHz is fully open.");
+      switch (i)
+      {
+        case 0:
+          pKnob->SetTooltip("Calibrated wet send in dB. Dry is never attenuated. 0 dB puts a matched reverb about 12 "
+                            "dB below the dry signal; -60 dB is effectively off.");
+          break;
+        case 1:
+          pKnob->SetTooltip("Manual trim after REVERB MATCH and before REVERB LEVEL. Use it to correct an IR you "
+                            "personally find too hot or too quiet.");
+          break;
+        case 2:
+          pKnob->SetTooltip("High-pass filter after the reverb convolution. 20 Hz is fully open.");
+          break;
+        default:
+          pKnob->SetTooltip("Low-pass filter after the reverb convolution. 20 kHz is fully open.");
+          break;
+      }
 
       pGraphics->AttachControl(pKnob);
       reverbKnobs[i] = pKnob;
     }
 
     mReverbLevelControl = reverbKnobs[0];
-    mReverbHighPassControl = reverbKnobs[1];
-    mReverbLowPassControl = reverbKnobs[2];
+    mReverbTrimControl = reverbKnobs[1];
+    mReverbHighPassControl = reverbKnobs[2];
+    mReverbLowPassControl = reverbKnobs[3];
 
     const float reverbStepWidth = 26.f;
     const float reverbClearWidth = 30.f;
@@ -1415,10 +1429,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                              footer.L + kFooterSidePadding + kFooterStatusWidth, footerButtonBottom);
     const IRECT footerSettings(footerStatus.R + kFooterControlGap, footer.T,
                                footer.R - kFooterSidePadding, footer.B);
-    const float footerSettingsWidth = (footerSettings.W() - kFooterControlGap) * 0.42f;
-    const IRECT footerMiddle(footerSettings.L, footerButtonTop,
-                             footerSettings.L + footerSettingsWidth, footerButtonBottom);
-    const IRECT footerRight(footerSettings.L + footerSettingsWidth + kFooterControlGap, footerButtonTop,
+    constexpr float kFooterSplitWidth = 260.f;
+    constexpr float kFooterBandLimitWidth = 92.f;
+    constexpr float kFooterGroupGap = 8.f;
+    const IRECT footerSplit(footerSettings.L, footerButtonTop,
+                            footerSettings.L + kFooterSplitWidth, footerButtonBottom);
+    const IRECT footerBandLimit(footerSplit.R + kFooterGroupGap, footerButtonTop,
+                                footerSplit.R + kFooterGroupGap + kFooterBandLimitWidth, footerButtonBottom);
+    const IRECT footerRight(footerBandLimit.R + kFooterControlGap, footerButtonTop,
                             footerSettings.R, footerButtonBottom);
 
     auto* pStatus = new StatusIconsControl(footerStatus);
@@ -1433,7 +1451,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 #endif
 
     const char* methodLabels[] = {"BW2", "LR2", "LR4"};
-    mFooterSplitMethodControl = new FooterSplitMethodControl(footerMiddle, kCrossoverAlign, methodLabels, kFlagText,
+    mFooterSplitMethodControl = new FooterSplitMethodControl(footerSplit, kCrossoverAlign, methodLabels, kFlagText,
                                                              kPostFilterColor, kButtonOffColor);
     mFooterSplitMethodControl->SetTooltip(
       "BAND SPLIT chooses the crossover alignment: BW2 (12 dB/oct, +3 dB at the split), LR2 (12 dB/oct, flat sum "
@@ -1441,11 +1459,18 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       "mode, where every block is full range.");
     pGraphics->AttachControl(mFooterSplitMethodControl, kCtrlFooterSplitMethod);
 
-    mFooterMatchControl = new FooterMatchControl(footerRight, kPostFilter, kNamGainMatch, kIRGainMatch,
+    auto* pBandLimit =
+      new FlagButtonControl(footerBandLimit, kPostFilter, "BAND LIMIT", kPostFilterColor, kButtonOffColor, kFlagText);
+    pBandLimit->SetTooltip(
+      "BAND LIMIT re-applies each band's crossover after its model. Disabled in AMP mode, where every block is full "
+      "range.");
+    pGraphics->AttachControl(pBandLimit);
+
+    mFooterMatchControl = new FooterMatchControl(footerRight, kNamGainMatch, kIRGainMatch, kReverbMatchEnable,
                                                  kFlagText, kPostFilterColor, kButtonOffColor);
     mFooterMatchControl->SetTooltip(
-      "BAND LIMIT re-applies each band's crossover after its model, disabled in AMP mode. NAM MATCH measures each "
-      "model once; IR MATCH measures each IR, including the final reverb, once for unity output.");
+      "NAM MATCH measures each model once. CAB MATCH measures cabinet IRs A/B once for unity output. REVERB MATCH "
+      "measures the final reverb IR to a calibrated ambience level.");
     pGraphics->AttachControl(mFooterMatchControl, kCtrlFooterMatch);
 
     // Settings layers are attached last so they draw above every panel. The
@@ -1919,12 +1944,19 @@ void DropbearLoader::ResetAudioState(double sampleRate)
     }
   }
 
-  const double reverbLevel = std::clamp(GetParam(kReverbIRMix)->Value() / 100.0, 0.0, 1.0);
+  const bool reverbMatch = GetParam(kReverbMatchEnable)->Value() > 0.5;
+  const double reverbMatchGain = reverbMatch ? mIRMatchedGain[kReverbIRSlot].load() : 1.0;
+  const double reverbLevel = DBToAmp(GetParam(kReverbLevelDb)->Value());
+  const double reverbTrim = DBToAmp(GetParam(kReverbTrimDb)->Value());
 
   for (int side = 0; side < kNumPaths; side++)
   {
+    mIRMatchSmoother[kReverbIRSlot][side].Reset(reverbMatchGain);
+    mIRMatchSmoother[kReverbIRSlot][side].SetCoeff(matchCoeff);
     mReverbLevelSmoother[side].Reset(reverbLevel);
     mReverbLevelSmoother[side].SetCoeff(matchCoeff);
+    mReverbTrimSmoother[side].Reset(reverbTrim);
+    mReverbTrimSmoother[side].SetCoeff(matchCoeff);
   }
 
   mPostFilterEnabled = GetParam(kPostFilter)->Value() > 0.5;
@@ -2035,7 +2067,7 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
     DspUtils::SumTrueStereoIR(wet[0], wet[1], mReverbStereoWet[0][0].data(), mReverbStereoWet[0][1].data(),
                               mReverbStereoWet[1][0].data(), mReverbStereoWet[1][1].data(), nFrames);
 
-    const double matchedGain = GetParam(kIRGainMatch)->Value() > 0.5
+    const double matchedGain = GetParam(kReverbMatchEnable)->Value() > 0.5
                                  ? mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire)
                                  : 1.0;
 
@@ -2050,14 +2082,19 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
       mReverbIRChains[ch].ProcessIR(wet[ch], nFrames);
       mReverbFilters[ch].Process(wet[ch], nFrames);
 
-      const double matchedGain = GetParam(kIRGainMatch)->Value() > 0.5
+      const double matchedGain = GetParam(kReverbMatchEnable)->Value() > 0.5
                                    ? mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire)
                                    : 1.0;
       ApplySmoothedGain(wet[ch], nFrames, mIRMatchSmoother[kReverbIRSlot][ch], matchedGain);
     }
   }
 
-  const double levelTarget = std::clamp(GetParam(kReverbIRMix)->Value() / 100.0, 0.0, 1.0);
+  const double trimTarget = DBToAmp(GetParam(kReverbTrimDb)->Value());
+
+  for (int ch = 0; ch < 2; ch++)
+    ApplySmoothedGain(wet[ch], nFrames, mReverbTrimSmoother[ch], trimTarget);
+
+  const double levelTarget = DBToAmp(GetParam(kReverbLevelDb)->Value());
 
   for (int ch = 0; ch < 2; ch++)
   {
@@ -4432,71 +4469,28 @@ void DropbearLoader::StageReverbIR(const char* path)
     mPreviousIRCounter[kReverbIRSlot] = mIRLoadCounter[kReverbIRSlot];
   }
 
-  const double sampleRate = CurrentSampleRate();
-  const bool deferForMatch = GetParam(kIRGainMatch)->Value() > 0.5;
   std::string error;
   int irChannels = 1;
 
-  if (deferForMatch)
-  {
-    // Probe only: the active reverb stays untouched until its measurement is
-    // finished. The channel count still has to be known for a true-stereo match.
-    if (!NamChain::ProbeIR(path, true, irChannels, error))
-    {
-      ClearReverbIR();
-      HandleFileLoadFailure(FileTargetKind::IR, kReverbIRSlot, path, error);
-      return;
-    }
-
-    {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      mSharedIRPaths[kReverbIRSlot].Set(path);
-      ++mIRLoadCounter[kReverbIRSlot];
-    }
-
-    mReverbIRStereo.store(irChannels == 2, std::memory_order_release);
-    mPendingIRApply[kReverbIRSlot].store(true, std::memory_order_release);
-    mNeedsLabelUpdate.store(true);
-    return;
-  }
-
-  mPendingIRApply[kReverbIRSlot].store(false, std::memory_order_release);
-  bool loaded = true;
-
-  // Stage the same IR on every internal path so a routing switch never needs
-  // to restage it. Unlike cabinet slots, the final reverb accepts a stereo WAV
-  // and runs it as a true 2x2 matrix on the folded output.
-  for (int side = 0; side < kNumPaths; side++)
-  {
-    int sideChannels = 1;
-
-    if (!mReverbIRChains[side].StageIR(path, sampleRate, BandSplitter::kMaxBlockSize, error, true, &sideChannels,
-                                       true, 1.0))
-    {
-      loaded = false;
-      break;
-    }
-
-    if (side == 0)
-      irChannels = sideChannels;
-  }
-
-  if (loaded)
-  {
-    {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      mSharedIRPaths[kReverbIRSlot].Set(path);
-      ++mIRLoadCounter[kReverbIRSlot];
-    }
-
-    mReverbIRStereo.store(irChannels == 2, std::memory_order_release);
-    mNeedsLabelUpdate.store(true);
-  }
-  else
+  // Probe only: the active reverb stays untouched until its measurement is
+  // finished. REVERB MATCH can be off, but the IR is still measured so toggling
+  // the flag back on has a calibrated gain ready.
+  if (!NamChain::ProbeIR(path, true, irChannels, error))
   {
     ClearReverbIR();
     HandleFileLoadFailure(FileTargetKind::IR, kReverbIRSlot, path, error);
+    return;
   }
+
+  {
+    std::lock_guard<std::mutex> lock(mPathMutex);
+    mSharedIRPaths[kReverbIRSlot].Set(path);
+    ++mIRLoadCounter[kReverbIRSlot];
+  }
+
+  mReverbIRStereo.store(irChannels == 2, std::memory_order_release);
+  mPendingIRApply[kReverbIRSlot].store(true, std::memory_order_release);
+  mNeedsLabelUpdate.store(true);
 }
 
 void DropbearLoader::ClearReverbIR()
@@ -4741,15 +4735,11 @@ void DropbearLoader::UpdateBandUi()
     mAmpCountControl->SetDirty(true);
   }
 
-  // Crossovers and band limiting have no meaning when routing full range. The
-  // alignment group can be disabled as a unit, but BAND LIMIT shares a strip
-  // with other settings, so dim just that segment.
+  // Crossovers and band limiting have no meaning when routing full range.
   pGraphics->DisableControl(kLowSplit, ampMode || splitMode < 1);
   pGraphics->DisableControl(kHighSplit, ampMode || splitMode < 2);
   pGraphics->DisableControl(kCrossoverAlign, ampMode);
-
-  if (mFooterMatchControl != nullptr)
-    mFooterMatchControl->SetBandLimitDisabled(ampMode);
+  pGraphics->DisableControl(kPostFilter, ampMode);
 }
 
 void DropbearLoader::UpdateGateUi()
@@ -4907,6 +4897,7 @@ void DropbearLoader::UpdateFileLabels()
   }
 
   const bool irGainMatch = GetParam(kIRGainMatch)->Value() > 0.5;
+  const bool reverbMatch = GetParam(kReverbMatchEnable)->Value() > 0.5;
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
   const int splitMode = std::clamp(static_cast<int>(std::lround(GetParam(kSplitMode)->Value())), 0, 2);
@@ -5057,7 +5048,8 @@ void DropbearLoader::UpdateFileLabels()
     if (auto* pClear = pGraphics->GetControlWithTag(kCtrlReverbClear))
       pClear->SetDisabled(!hasReverb);
 
-    for (IControl* pKnob : {mReverbLevelControl, mReverbHighPassControl, mReverbLowPassControl})
+    for (IControl* pKnob :
+         {mReverbLevelControl, mReverbTrimControl, mReverbHighPassControl, mReverbLowPassControl})
     {
       if (pKnob != nullptr)
         pKnob->SetDisabled(!hasReverb);
@@ -5072,22 +5064,35 @@ void DropbearLoader::UpdateFileLabels()
         if (mReverbIRStereo.load(std::memory_order_acquire))
           AppendStatus(label, "STEREO");
 
-        if (irGainMatch)
-        {
-          const int slot = kReverbIRSlot;
+        const int slot = kReverbIRSlot;
 
-          if (mIRMatchPending[slot].load())
-            AppendStatus(label, "gain matching...");
-          else if (mIRMatchFailed[slot].load())
-            AppendStatus(label, "gain match failed");
-          else
-          {
-            const double gain = mIRMatchedGain[slot].load();
-            const double gainDb = gain > 0.0 ? 20.0 * std::log10(gain) : 0.0;
-            WDL_String match;
-            match.SetFormatted(32, "match %+.1f dB", gainDb);
-            AppendStatus(label, match.Get());
-          }
+        if (!reverbMatch)
+        {
+          AppendStatus(label, "MATCH OFF");
+        }
+        else if (mIRMatchPending[slot].load())
+        {
+          AppendStatus(label, "matching...");
+        }
+        else if (mIRMatchFailed[slot].load())
+        {
+          AppendStatus(label, "match failed");
+        }
+        else
+        {
+          const double gain = mIRMatchedGain[slot].load();
+          const double gainDb = gain > 0.0 ? 20.0 * std::log10(gain) : 0.0;
+          WDL_String match;
+          match.SetFormatted(32, "match %+.1f dB", gainDb);
+          AppendStatus(label, match.Get());
+        }
+
+        if (hasReverb)
+        {
+          const double trimDb = GetParam(kReverbTrimDb)->Value();
+          WDL_String trim;
+          trim.SetFormatted(32, "trim %+.1f dB", trimDb);
+          AppendStatus(label, trim.Get());
         }
 
         if (label.GetLength() == 0)
@@ -5182,10 +5187,13 @@ void DropbearLoader::UpdateMatching()
     }
 
     // Only the final reverb slot accepts a stereo IR. Include its channel count
-    // in the key so swapping mono/stereo files retriggers gain matching.
-    const bool stereoIR = slot == kReverbIRSlot && mReverbIRStereo.load(std::memory_order_acquire);
+    // in the key so swapping mono/stereo files retriggers gain matching. The
+    // reverb is always measured; its own match flag only gates application.
+    const bool isReverb = slot == kReverbIRSlot;
+    const bool stereoIR = isReverb && mReverbIRStereo.load(std::memory_order_acquire);
+    const bool matchEnabled = isReverb || irGainMatch;
     const bool changed = !mIRMatchKeyValid[slot] || mIRMatchKeyCounter[slot] != counter ||
-                         mIRMatchKeySampleRate[slot] != sampleRate || mIRMatchKeyEnabled[slot] != irGainMatch ||
+                         mIRMatchKeySampleRate[slot] != sampleRate || mIRMatchKeyEnabled[slot] != matchEnabled ||
                          mIRMatchKeyStereo[slot] != stereoIR ||
                          std::strcmp(mIRMatchKeyPath[slot].Get(), path.Get()) != 0;
 
@@ -5195,13 +5203,13 @@ void DropbearLoader::UpdateMatching()
     mIRMatchKeyPath[slot].Set(path.Get());
     mIRMatchKeyCounter[slot] = counter;
     mIRMatchKeySampleRate[slot] = sampleRate;
-    mIRMatchKeyEnabled[slot] = irGainMatch;
+    mIRMatchKeyEnabled[slot] = matchEnabled;
     mIRMatchKeyStereo[slot] = stereoIR;
     mIRMatchKeyValid[slot] = true;
 
-    if (!irGainMatch || path.GetLength() == 0)
+    if (!matchEnabled || path.GetLength() == 0)
     {
-      if (!irGainMatch && path.GetLength() > 0 && mPendingIRApply[slot].load(std::memory_order_acquire))
+      if (!matchEnabled && path.GetLength() > 0 && mPendingIRApply[slot].load(std::memory_order_acquire))
       {
         if (!StageMatchedIR(slot, path.Get(), sampleRate, 1.0))
           HandleFileLoadFailure(FileTargetKind::IR, slot, path.Get(),
@@ -5514,14 +5522,19 @@ void DropbearLoader::RunModelMatch(const MatchJob& job)
 }
 
 /**
- * Loads a private copy of an IR (shared A/B or final reverb) and measures the
- * gain that makes its output level match its input, using the same training
- * sweep. Runs on the matching thread so the loaded IR starts at a sensible
- * level.
+ * Loads a private copy of a cabinet IR and measures the gain that makes its
+ * output level match its input, using the same training sweep. The final reverb
+ * uses its own loudness-based measurement instead.
  */
 void DropbearLoader::RunIRMatch(const MatchJob& job)
 {
   const int slot = job.irSlot;
+
+  if (slot == kReverbIRSlot)
+  {
+    RunReverbMatch(job);
+    return;
+  }
 
   if (slot < 0 || slot >= kNumIRFiles || mShuttingDown.load())
     return;
@@ -5591,17 +5604,109 @@ void DropbearLoader::RunIRMatch(const MatchJob& job)
   }
   else
   {
+    // Re-measure of an already active cabinet IR: only the gain changes.
+    for (int side = 0; side < kNumPaths; side++)
+      mSharedIRChains[slot][side].SetMatchGain(matchedGain);
+  }
+
+  mIRMatchPending[slot].store(false);
+  mIRMatchFailed[slot].store(false);
+  mNeedsLabelUpdate.store(true);
+}
+
+/**
+ * Measures the final reverb IR with a calibrated loudness reference. This runs
+ * on the matching thread even when REVERB MATCH is off, so the flag only gates
+ * application of the stored gain.
+ */
+void DropbearLoader::RunReverbMatch(const MatchJob& job)
+{
+  constexpr int slot = kReverbIRSlot;
+
+  if (job.irSlot != slot || mShuttingDown.load())
+    return;
+
+  const auto fail = [this, &job](const std::string& reason = std::string()) {
+    if (job.generation != mIRMatchGeneration[slot].load())
+      return;
+
+    mIRMatchFailed[slot].store(true);
+    mIRMatchPending[slot].store(false);
+    mPendingIRApply[slot].store(false, std::memory_order_release);
+    mNeedsLabelUpdate.store(true);
+    RestoreFileTarget(FileTargetKind::IR, slot, job.previousPath, job.previousCounter);
+
+    if (!reason.empty())
+      HandleFileLoadFailure(FileTargetKind::IR, slot, job.path, reason);
+  };
+
+  NamChain chain;
+  std::string error;
+
+  if (!chain.StageIR(job.path.c_str(), job.sampleRate, kMatchBlockSize, error, true))
+  {
+    fail(error);
+    return;
+  }
+
+  chain.ApplyStaging();
+  chain.Reset(job.sampleRate, kMatchBlockSize);
+
+  const auto isCancelled = [this, &job]() {
+    return mShuttingDown.load() || job.generation != mIRMatchGeneration[slot].load();
+  };
+
+  std::vector<sample> monoLeft(static_cast<size_t>(kMatchBlockSize));
+  std::vector<sample> monoRight(static_cast<size_t>(kMatchBlockSize));
+  const bool stereoIR = job.stereoIR;
+
+  const auto processBlock = [&](sample* input, sample* outL, sample* outR, int frames) {
+    if (frames <= 0 || frames > kMatchBlockSize)
+      return;
+
+    if (stereoIR)
+    {
+      chain.ProcessIRToStereo(input, outL, outR, frames);
+      return;
+    }
+
+    std::copy(input, input + frames, monoLeft.begin());
+    std::copy(input, input + frames, monoRight.begin());
+    chain.ProcessIR(monoLeft.data(), frames);
+    chain.ProcessIR(monoRight.data(), frames);
+    std::copy(monoLeft.begin(), monoLeft.begin() + frames, outL);
+    std::copy(monoRight.begin(), monoRight.begin() + frames, outR);
+  };
+
+  const ReverbNormalizer::Result result =
+    ReverbNormalizer::MeasureMatchGain(job.sampleRate, kMatchBlockSize, processBlock, isCancelled);
+
+  if (job.generation != mIRMatchGeneration[slot].load())
+    return;
+
+  if (!result.valid)
+  {
+    fail("The reverb loudness measurement could not be completed");
+    return;
+  }
+
+  const double gain = DBToAmp(result.gainDb);
+
+  if (job.applyOnComplete && mPendingIRApply[slot].load(std::memory_order_acquire))
+  {
+    if (!StageMatchedIR(slot, job.path.c_str(), job.sampleRate, gain))
+    {
+      fail("The measured reverb IR could not be staged");
+      return;
+    }
+
+    mPendingIRApply[slot].store(false, std::memory_order_release);
+  }
+  else
+  {
     // Re-measure of an already active IR: only the gain changes.
-    if (slot == kReverbIRSlot)
-    {
-      for (int side = 0; side < kNumPaths; side++)
-        mReverbIRChains[side].SetMatchGain(matchedGain);
-    }
-    else
-    {
-      for (int side = 0; side < kNumPaths; side++)
-        mSharedIRChains[slot][side].SetMatchGain(matchedGain);
-    }
+    for (int side = 0; side < kNumPaths; side++)
+      mReverbIRChains[side].SetMatchGain(gain);
   }
 
   mIRMatchPending[slot].store(false);

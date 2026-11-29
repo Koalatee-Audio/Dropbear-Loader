@@ -68,7 +68,8 @@ enum EParams
   kEqLow,
   kEqMid,
   kEqHigh,
-  // Shared IR stage: input/output trim, A/B blend and automatic gain matching.
+  // Shared cabinet IR stage: input/output trim, A/B blend and automatic gain
+  // matching. The reverb has its own independent match flag below.
   kSharedIRIn,
   kSharedIROut,
   kSharedIRMix,
@@ -126,7 +127,7 @@ enum EParams
   kOutputStereoMode,
   kIRMixLeft,
   kIRMixRight,
-  // Manual per-slot IR trims, applied after IR Gain Match.
+  // Manual per-slot cabinet IR trims, applied after CAB MATCH.
   kIRALevel,
   kIRBLevel,
   // Crossover alignment: 0 = BW2, 1 = LR2, 2 = LR4 (default).
@@ -144,15 +145,20 @@ enum EParams
   // 0 ms is not a valid selection, so the separate enable flag controls bypass.
   kWidenEnable,
   kWidenDelayMs,
-  // Final reverb IR: added wet level and a simple post-convolution tone shelf pair.
-  kReverbIRMix,
+  // Final reverb IR: dB wet send and a simple post-convolution tone shelf pair.
+  kReverbLevelDb,
   kReverbIRLowPassHz,
   kReverbIRHighPassHz,
+  // Manual trim after automatic reverb matching, plus the match enable flag.
+  kReverbTrimDb,
+  kReverbMatchEnable,
   kNumParams
 };
 
 // Keep the state reader/writer and the parameter enum on the same count.
 static_assert(kNumParams == StateFormat::kNumParams, "State format parameter count mismatch");
+static_assert(kReverbLevelDb == StateFormat::kLegacyReverbLevelIndex,
+              "Reverb level must keep the old kReverbIRMix state slot");
 
 enum ECtrlTags
 {
@@ -451,6 +457,7 @@ private:
   void MatchThreadFn();
   void RunModelMatch(const MatchJob& job);
   void RunIRMatch(const MatchJob& job);
+  void RunReverbMatch(const MatchJob& job);
 
   // Each path owns its DSP state. In the original both-mono mode only path 0
   // runs; its result is copied to every output, so that path is unchanged.
@@ -480,6 +487,7 @@ private:
   std::atomic<bool> mResetNamMatchSmoother[kNumBands];
   std::atomic<bool> mResetIRMatchSmoother[kNumIRFiles];
   DspUtils::ExpSmoother mReverbLevelSmoother[kNumPaths];
+  DspUtils::ExpSmoother mReverbTrimSmoother[kNumPaths];
   DspUtils::ExpSmoother mBandFadeSmoother[kNumBands][kNumPaths];
   // Separate taps keep bypassed (dry) and IR-fed blocks aligned when widening.
   DspUtils::DelayLine mWidenDelayWet[kNumPaths];
@@ -622,6 +630,7 @@ private:
   IControl* mAmpModeControl = nullptr;
   IControl* mIRLevelControls[kNumIRSlots] = {nullptr, nullptr};
   IControl* mReverbLevelControl = nullptr;
+  IControl* mReverbTrimControl = nullptr;
   IControl* mReverbLowPassControl = nullptr;
   IControl* mReverbHighPassControl = nullptr;
   OutputWidenSplitControl* mOutputWidenControl = nullptr;

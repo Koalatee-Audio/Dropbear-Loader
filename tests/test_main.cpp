@@ -23,6 +23,7 @@
 #include "NoiseGate.h"
 #include "PresetManager.h"
 #include "PresetList.h"
+#include "ReverbNormalizer.h"
 #include "ReverbStage.h"
 #include "StateFormat.h"
 #include "ToneEq.h"
@@ -916,11 +917,169 @@ void TestReverbStageFilters()
   CHECK(energy < 0.5);
 }
 
+void TestReverbNormalizerGainAndPeak()
+{
+  constexpr double sampleRate = 8000.0;
+  constexpr int blockSize = 512;
+  const auto neverCancelled = []() { return false; };
+
+  const auto makeScale = [](double scale) {
+    return [scale](iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+      for (int i = 0; i < frames; i++)
+      {
+        const iplug::sample value = static_cast<iplug::sample>(static_cast<double>(input[i]) * scale);
+        outL[i] = value;
+        outR[i] = value;
+      }
+    };
+  };
+
+  const auto unity = ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, makeScale(1.0), neverCancelled);
+  CHECK(unity.valid);
+  CHECK_CLOSE(unity.gainDb, ReverbNormalizer::kDefaultLevelOffsetDb, 1.0);
+
+  const auto quiet = ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, makeScale(0.5), neverCancelled);
+  CHECK(quiet.valid);
+  CHECK_CLOSE(quiet.gainDb, ReverbNormalizer::kDefaultLevelOffsetDb + 6.0206, 1.0);
+
+  const auto loud = ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, makeScale(2.0), neverCancelled);
+  CHECK(loud.valid);
+  CHECK_CLOSE(loud.gainDb, ReverbNormalizer::kDefaultLevelOffsetDb - 6.0206, 1.0);
+
+  // Out-of-phase stereo must be combined as power, not as L + R sample sum.
+  const auto antiPhase = [](iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+    for (int i = 0; i < frames; i++)
+    {
+      outL[i] = input[i];
+      outR[i] = static_cast<iplug::sample>(-static_cast<double>(input[i]));
+    }
+  };
+
+  const auto stereo = ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, antiPhase, neverCancelled);
+  CHECK(stereo.valid);
+  CHECK_CLOSE(stereo.gainDb, ReverbNormalizer::kDefaultLevelOffsetDb, 1.0);
+
+  // Same peak, less energy: the correction follows loudness, not peak.
+  double burstCounter = 0.0;
+  const auto bursts = [&burstCounter](iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+    for (int i = 0; i < frames; i++)
+    {
+      const bool on = std::fmod(burstCounter, 8000.0) < 4000.0;
+      const double scale = on ? 1.0 : 0.25;
+      outL[i] = static_cast<iplug::sample>(static_cast<double>(input[i]) * scale);
+      outR[i] = outL[i];
+      burstCounter += 1.0;
+    }
+  };
+
+  const auto burstResult = ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, bursts, neverCancelled);
+  CHECK(burstResult.valid);
+  CHECK(burstResult.gainDb > unity.gainDb + 1.0);
+
+  // A darker spectrum measures quieter through K-weighting and needs boost.
+  double lowpassState = 0.0;
+  const auto dark = [&lowpassState](iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+    for (int i = 0; i < frames; i++)
+    {
+      lowpassState += 0.25 * (static_cast<double>(input[i]) - lowpassState);
+      outL[i] = static_cast<iplug::sample>(lowpassState);
+      outR[i] = outL[i];
+    }
+  };
+
+  const auto darkResult = ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, dark, neverCancelled);
+  CHECK(darkResult.valid);
+  CHECK(darkResult.gainDb > unity.gainDb + 0.5);
+
+  const auto veryQuiet = ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, makeScale(0.01), neverCancelled);
+  CHECK(veryQuiet.valid);
+  CHECK(veryQuiet.gainClamped);
+  CHECK_CLOSE(veryQuiet.gainDb, ReverbNormalizer::kDefaultMaxGainDb, 1e-9);
+
+  // One full-scale impulse is outside the ceiling even though its energy is tiny.
+  bool impulseWritten = false;
+  int sampleCounter = 0;
+  const auto impulse = [&impulseWritten, &sampleCounter](iplug::sample* input, iplug::sample* outL,
+                                                         iplug::sample* outR, int frames) {
+    for (int i = 0; i < frames; i++)
+    {
+      const iplug::sample quietValue = static_cast<iplug::sample>(static_cast<double>(input[i]) * 0.001);
+      outL[i] = quietValue;
+      outR[i] = quietValue;
+
+      if (!impulseWritten && ++sampleCounter == 100)
+      {
+        outL[i] = iplug::sample(1);
+        outR[i] = iplug::sample(1);
+        impulseWritten = true;
+      }
+    }
+  };
+
+  const auto limited = ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, impulse, neverCancelled);
+  CHECK(limited.valid);
+  CHECK(limited.gainDb < 0.0);
+  CHECK(limited.peakDb <= ReverbNormalizer::kDefaultPeakCeilingDb + 1e-6);
+}
+
+void TestReverbNormalizerTailAndSilence()
+{
+  constexpr double sampleRate = 8000.0;
+  constexpr int blockSize = 512;
+  const auto neverCancelled = []() { return false; };
+
+  const auto runDelay = [&](double delaySeconds) {
+    const int delay = static_cast<int>(std::lround(sampleRate * delaySeconds));
+    std::vector<iplug::sample> line(static_cast<size_t>(delay + blockSize), iplug::sample(0));
+    int write = 0;
+
+    const auto delayed = [&line, &write, delay](iplug::sample* input, iplug::sample* outL, iplug::sample* outR,
+                                                int frames) {
+      for (int i = 0; i < frames; i++)
+      {
+        line[static_cast<size_t>(write)] = input[i];
+        const int read = (write - delay + static_cast<int>(line.size())) % static_cast<int>(line.size());
+        outL[i] = line[static_cast<size_t>(read)];
+        outR[i] = outL[i];
+        write = (write + 1) % static_cast<int>(line.size());
+      }
+    };
+
+    return ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, delayed, neverCancelled);
+  };
+
+  const auto shortTail = runDelay(0.05);
+  CHECK(shortTail.valid);
+  CHECK_CLOSE(shortTail.gainDb, ReverbNormalizer::kDefaultLevelOffsetDb, 1.0);
+
+  // A 6 s delayed copy must still be inside the measurement window.
+  const auto longTail = runDelay(6.0);
+  CHECK(longTail.valid);
+  CHECK_CLOSE(longTail.gainDb, ReverbNormalizer::kDefaultLevelOffsetDb, 1.0);
+
+  const auto silent = [](iplug::sample* /*input*/, iplug::sample* outL, iplug::sample* outR, int frames) {
+    std::fill(outL, outL + frames, iplug::sample(0));
+    std::fill(outR, outR + frames, iplug::sample(0));
+  };
+
+  CHECK(!ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, silent, neverCancelled).valid);
+
+  const auto cancelled = []() { return true; };
+  CHECK(!ReverbNormalizer::MeasureMatchGain(sampleRate, blockSize, silent, cancelled).valid);
+}
+
+void TestReverbSendDbGain()
+{
+  CHECK_CLOSE(DspUtils::DbToAmp(-60.0), 0.001, 1e-9);
+  CHECK_CLOSE(DspUtils::DbToAmp(0.0), 1.0, 1e-12);
+  CHECK_CLOSE(DspUtils::DbToAmp(12.0), 3.9810717055, 1e-9);
+}
+
 void TestStateRoundTrip()
 {
   constexpr int kNumParams = StateFormat::kNumParams;
   CHECK(StateFormat::kStateMagic == 0x44424C52); // 'DBLR'
-  CHECK(StateFormat::kStateVersion == 1);
+  CHECK(StateFormat::kStateVersion == 2);
   CHECK(StateFormat::kMinMigratableVersion == 1);
 
   std::vector<double> written(static_cast<size_t>(kNumParams));
@@ -936,7 +1095,7 @@ void TestStateRoundTrip()
   iplug::IByteChunk chunk;
   CHECK(StateFormat::WriteState(chunk, written.data(), kNumParams, modelPaths, irPaths));
 
-  // v1 stores no preset folder/name: the file path is the only identity.
+  // State stores no preset folder/name: the file path is the only identity.
   int expectedSize = 2 * static_cast<int>(sizeof(int)) + kNumParams * static_cast<int>(sizeof(double));
 
   for (const auto& path : modelPaths)
@@ -961,6 +1120,70 @@ void TestStateRoundTrip()
 
   for (size_t i = 0; i < irPaths.size(); i++)
     CHECK(readIRs[i] == irPaths[i]);
+}
+
+void TestStateV1Migration()
+{
+  constexpr int kNumParams = StateFormat::kNumParams;
+  constexpr int kNumParamsV1 = StateFormat::kNumParamsV1;
+  constexpr int reverbIndex = StateFormat::kLegacyReverbLevelIndex;
+
+  const std::array<std::string, StateFormat::kNumModelPaths> modelPaths = {"a.nam", "b.nam", "c.nam"};
+  const std::array<std::string, StateFormat::kNumIRPaths> irPaths = {"a.wav", "b.wav", "reverb.wav"};
+
+  const auto checkMigration = [&](double oldPercent, double expectedDb) {
+    std::vector<double> v1(static_cast<size_t>(kNumParamsV1));
+
+    for (int i = 0; i < kNumParamsV1; i++)
+      v1[static_cast<size_t>(i)] = 0.5 + 0.25 * static_cast<double>(i);
+
+    v1[static_cast<size_t>(reverbIndex)] = oldPercent;
+
+    iplug::IByteChunk chunk;
+    int magic = StateFormat::kStateMagic;
+    int version = 1;
+    chunk.Put(&magic);
+    chunk.Put(&version);
+
+    for (double value : v1)
+      chunk.Put(&value);
+
+    for (const auto& path : modelPaths)
+      CHECK(StateFormat::WriteString(chunk, path));
+
+    for (const auto& path : irPaths)
+      CHECK(StateFormat::WriteString(chunk, path));
+
+    std::vector<double> read(static_cast<size_t>(kNumParams), -999.0);
+    std::array<std::string, StateFormat::kNumModelPaths> readModels;
+    std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+    CHECK(StateFormat::ReadState(chunk, 0, kNumParams, read.data(), readModels, readIRs) == chunk.Size());
+
+    CHECK_CLOSE(read[static_cast<size_t>(reverbIndex)], expectedDb, 1e-9);
+    CHECK_CLOSE(read[static_cast<size_t>(kNumParamsV1)], 0.0, 1e-9);
+    CHECK_CLOSE(read[static_cast<size_t>(kNumParamsV1 + 1)], 1.0, 1e-9);
+
+    for (int i = 0; i < kNumParams; i++)
+    {
+      if (i == reverbIndex || i == kNumParamsV1 || i == kNumParamsV1 + 1)
+        continue;
+
+      CHECK_CLOSE(read[static_cast<size_t>(i)], v1[static_cast<size_t>(i)], 1e-12);
+    }
+
+    for (size_t i = 0; i < modelPaths.size(); i++)
+      CHECK(readModels[i] == modelPaths[i]);
+
+    for (size_t i = 0; i < irPaths.size(); i++)
+      CHECK(readIRs[i] == irPaths[i]);
+  };
+
+  checkMigration(0.0, -60.0);
+  checkMigration(50.0, 0.0);
+  checkMigration(100.0, 12.0);
+
+  CHECK_CLOSE(StateFormat::MigrateReverbLevelDb(-10.0), -60.0, 1e-9);
+  CHECK_CLOSE(StateFormat::MigrateReverbLevelDb(120.0), 12.0, 1e-9);
 }
 
 void TestPresetNameSanitizing()
@@ -1125,7 +1348,7 @@ void TestPresetListScrollMapping()
 void TestStateRejectsWrongMagicAndVersion()
 {
   constexpr int kNumParams = StateFormat::kNumParams;
-  CHECK(StateFormat::kStateVersion == 1);
+  CHECK(StateFormat::kStateVersion == 2);
   CHECK(StateFormat::kMinMigratableVersion == 1);
 
   std::vector<double> values(static_cast<size_t>(kNumParams), 123.0);
@@ -1158,13 +1381,13 @@ void TestStateRejectsWrongMagicAndVersion()
   CHECK(StateFormat::ReadState(wrongVersion, 0, kNumParams, values.data(), modelPaths, irPaths) < 0);
   CHECK_CLOSE(values[0], 123.0, 1e-12);
 
-  // Any version other than the current one is rejected.
-  iplug::IByteChunk oldVersion;
-  const int previousVersion = StateFormat::kStateVersion - 1;
-  oldVersion.Put(&StateFormat::kStateMagic);
-  oldVersion.Put(&previousVersion);
+  // Versions below the minimum are rejected. v1 is migratable and tested separately.
+  iplug::IByteChunk tooOldVersion;
+  const int unsupportedVersion = StateFormat::kMinMigratableVersion - 1;
+  tooOldVersion.Put(&StateFormat::kStateMagic);
+  tooOldVersion.Put(&unsupportedVersion);
 
-  CHECK(StateFormat::ReadState(oldVersion, 0, kNumParams, values.data(), modelPaths, irPaths) < 0);
+  CHECK(StateFormat::ReadState(tooOldVersion, 0, kNumParams, values.data(), modelPaths, irPaths) < 0);
   CHECK_CLOSE(values[0], 123.0, 1e-12);
 
   // A caller must also request the exact current parameter count.
@@ -1345,7 +1568,11 @@ int main()
   TestReverbLevelAddsWet();
   TestTrueStereoReverbSum();
   TestReverbStageFilters();
+  TestReverbNormalizerGainAndPeak();
+  TestReverbNormalizerTailAndSilence();
+  TestReverbSendDbGain();
   TestStateRoundTrip();
+  TestStateV1Migration();
   TestPresetNameSanitizing();
   TestPresetStorageOnTempRoot();
   TestPresetListScrollMapping();

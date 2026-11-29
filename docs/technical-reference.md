@@ -21,7 +21,7 @@ input -> gate -> input gain -> +-> LEFT   -> drive -> NAM -> match -> EQ -> comp
                               +-> CENTER -> drive -> NAM -> match -> EQ -> comp -> out level -> no widen -> IR -> folded into L/R x0.5 (3 amps)
                               +-> RIGHT  -> drive -> NAM -> match -> EQ -> comp -> out level -> widen full -> IR -> OUT 2 / R
   1 amp uses a single block copied to L/R; 2 amps use LEFT/RIGHT; 3 amps fold CENTER into both sides.
-  Final stage (both topologies): folded L/R -> reverb IR (mono per side or true-stereo 2x2; HP/LP, gain match, added level) -> OUT 1/2
+  Final stage (both topologies): folded L/R -> reverb IR (mono per side or true-stereo 2x2) -> HP/LP -> REVERB MATCH gain (or unity) -> IR TRIM -> dB send -> dry + wet -> OUT 1/2
 ```
 
 With either stereo toggle enabled in SPLIT, or with one AMP, the whole chain is
@@ -44,7 +44,7 @@ as in the original mono path.
   - **3 BANDS** uses both crossovers and all three panels.
 - In AMP mode the same selector reads **1 AMP / 2 AMPS / 3 AMPS**. Active panel
   headers become **CENTER**, **LEFT/RIGHT** or **LEFT/CENTER/RIGHT**. The
-  crossovers and **Band Limit** are disabled because every block is full range.
+  crossovers and **BAND LIMIT** are disabled because every block is full range.
 - Inactive panels read **DISABLED** on a neutral grey header. Their models are
   not processed and all of their controls are disabled.
 - Dialog titles keep the active block's role name.
@@ -53,9 +53,11 @@ as in the original mono path.
   stereo outputs at -6 dB (0.5 per side); there is no output 3.
 - AMP mode enters with **INPUT MONO** so every amp receives the same full-range
   source. Enabling stereo input feeds left / centre-sum / right instead.
-- The footer's labelled **BAND SPLIT** group chooses **BW2** (12 dB/oct
-  Butterworth, natural +3 dB crossover lift), **LR2** (12 dB/oct, flat sum when
-  the high side is inverted), or **LR4** (24 dB/oct flat split, default).
+- The footer's **BAND SPLIT** group chooses **BW2** (12 dB/oct Butterworth,
+  natural +3 dB crossover lift), **LR2** (12 dB/oct, flat sum when the high side
+  is inverted), or **LR4** (24 dB/oct flat split, default). **BAND LIMIT** is a
+  separate toggle immediately to its right, rather than a segment of either
+  footer group.
 - **Band Limit** reapplies each band's own split filter after the model. It
   steepens the band edges and removes harmonics generated outside the band
   before the shared IR. Because the split filters are applied twice,
@@ -187,11 +189,11 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 
 ## Shared IRs and final reverb
 
-- Two shared IR slots sit after the block mix. In mono routing a single **MIX**
-  knob crossfades IR A and IR B for the whole signal. Stereo routing shows **L
-  MIX** and **R MIX**; three-amp mode also adds **C MIX** for the centre amp.
-  On first entry to multi-amp mode, mixes default to A for amp 1/L, B for amp
-  2/R and an even A/B blend for the centre; later edits are preserved.
+- Two shared cabinet IR slots sit after the block mix. In mono routing a single
+  **MIX** knob crossfades IR A and IR B for the whole signal. Stereo routing
+  shows **L MIX** and **R MIX**; three-amp mode also adds **C MIX** for the
+  centre amp. On first entry to multi-amp mode, mixes default to A for amp 1/L,
+  B for amp 2/R and an even A/B blend for the centre; later edits are preserved.
 - Each slot has an **IR A dB** / **IR B dB** trim (±24 dB) applied after IR Gain
   Match, useful when matching is off or a capture needs manual correction.
 - Slot buttons turn blue and show the loaded filename, or stay dark with **LOAD
@@ -203,12 +205,13 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   Both loaded IRs keep processing while a mix moves, so convolution state stays
   continuous. The stage is always active when an IR is loaded; the per-block
   **Bypass IR** flag routes that block around it.
-- Automatic IR gain matching (**IR Match**, on by default in the footer) uses
-  the same offline sweep to measure the IR's gain and apply a fixed correction
-  so its output matches its input (unity), clamped to ±30 dB. The previous IR
-  stays audible until the sweep finishes; the new IR and its gain are swapped
-  in together. The label shows `gain matching...`, then the measured correction
-  (for example `match -4.2 dB`).
+- Automatic cabinet IR matching (**CAB MATCH**, on by default in the footer)
+  uses the same offline sweep to measure each IR's gain and apply a fixed
+  correction so its output matches its input (unity), clamped to ±30 dB. The
+  previous IR stays audible until the sweep finishes; the new IR and its gain
+  are swapped in together. The label shows `gain matching...`, then the measured
+  correction (for example `match -4.2 dB`). It applies only to IR A/B, not to
+  the reverb IR.
 - The separate **REVERB LEVEL** block sits directly under the IR block and runs
   after the output fold, so it sees the finished stereo pair just before the
   host outputs and output meter. Load a mono or stereo `.wav` with **LOAD REVERB
@@ -217,28 +220,44 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   2×2 reverb: each final input feeds both IR outputs through its own convolution
   state, and matching outputs are summed. The status line marks stereo files
   with `STEREO`. Arrows step through other `.wav` files in the same folder and
-  the close-circle unloads it.
-- **REVERB LEVEL** (50 % by default) is how much reverb is added on top of the
-  dry output; 0 % adds none and the dry signal is never attenuated. **HIGH
-  PASS** (20–5000 Hz) and **LOW PASS** (500–20000 Hz) shape the convolution and
-  are fully open at their defaults (20 Hz / 20 kHz). Convolution keeps running
-  at 0 % level so moving the control does not reset its tail. The same **IR
-  Match** flag normalizes this IR too (using the sum of a stereo IR's two
-  outputs), and its status appears under the file strip. The file is staged to
-  every internal path.
+  the close-circle unloads it. The file is staged to every internal path.
+- **REVERB MATCH** is a separate footer toggle, on by default. It measures the
+  reverb IR even while off, so switching it back on is immediate. ON applies the
+  measured gain; OFF uses raw unity gain. **IR TRIM** and **REVERB LEVEL** remain
+  active either way. The status line shows `MATCH OFF`, `matching...`,
+  `match +x.x dB`, and the trim value.
+- Reverb matching drives a private copy of the IR with a deterministic
+  pink-noise-like reference at -12 dBFS RMS for 3 s, plus silence for up to 8 s
+  so long tails are included. It measures BS.1770-style K-weighted, gated
+  loudness; stereo channels are combined as power (`L² + R²`), never a sample
+  sum that could cancel. The target is the reference loudness minus 12 LU, with
+  the correction clamped to ±24 dB and reduced further when a 4× interpolated
+  sample peak would exceed -1 dBTP. Silent or invalid measurements are rejected.
+  The gain is runtime-only: it is recomputed on IR path/load-counter, sample-rate
+  and mono/stereo changes, never stored in state.
+- **REVERB LEVEL** is a wet send in dB, from -60 dB (effectively off) to +12 dB,
+  default 0 dB. Dry is never attenuated; at 0 dB the matched wet signal targets
+  12 LU below dry. Convolution keeps running at -60 dB so moving the control
+  does not reset its tail. **IR TRIM** is a ±24 dB manual correction applied
+  after REVERB MATCH and before the send, default 0 dB. **HIGH PASS** (20–5000
+  Hz) and **LOW PASS** (500–20000 Hz) shape the convolution output and are fully
+  open at their defaults (20 Hz / 20 kHz); they are tone controls after the
+  measured match, not part of the measurement. All four reverb dials are
+  disabled when no IR is loaded.
 - NAM models and the two shared cabinet IR slots must be mono. The final reverb
   block accepts mono or stereo WAV IRs; other stereo WAV IR files are rejected
   with an error dialog. Routing stereo comes from the plugin's input/output
   toggles or multi-amp mode, not from stereo NAM files.
-- Files are parsed on the UI thread with matching off, or by the matching thread
-  when matching is on. Either way they are swapped into the audio thread in
+- Cabinet IRs are parsed on the UI thread when CAB MATCH is off, or by the
+  matching thread when it is on. The reverb IR is always parsed and measured on
+  the matching thread. Either way it is swapped into the audio thread in
   `NamChain::ApplyStaging()`; the audio thread never blocks waiting for a load.
 
 ## Meters and gate
 
 - **INPUT** and **OUTPUT** both span -48 to +48 dB in 0.1 dB steps, so 0 dB is
   the centred detent. Older presets storing INPUT above +48 dB load as +48 dB;
-  parameter IDs and the state format are unchanged.
+  the parameter IDs are unchanged.
 - Meters show L/R bars (mono routing duplicates the same signal on both bars),
   use a -48 to +6 dBFS scale, and highlight -16 to -8 dBFS RMS centred on the
   -12 dBFS gain-match reference. The RMS fill matches the knob rings and the
@@ -266,23 +285,29 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 ## State format and compatibility
 
 - Model/IR paths and all parameters are saved in plugin state. The chunk is
-  `DBLR` version 1: a magic value, version, exactly one double per current
-  parameter (79 params), three model paths and three IR paths (A, B and final
+  `DBLR` version 2: a magic value, version, exactly one double per current
+  parameter (81 params), three model paths and three IR paths (A, B and final
   reverb).
 - This includes stereo routing/mix params, per-path L/C/R mixes, per-IR
-  `IR A dB` / `IR B dB` trims, reverb level and filter corners, crossover
-  alignment selector, SPLIT/AMP mode, amp count, first-entry amp-mix flag and
-  mono-input widening enable/delay.
+  `IR A dB` / `IR B dB` trims, the reverb dB send, `IR TRIM`, the `REVERB MATCH`
+  flag, reverb filter corners, crossover alignment selector, SPLIT/AMP mode, amp
+  count, first-entry amp-mix flag and mono-input widening enable/delay.
 - Preset folder/name are not stored in state or `.dlpreset` files. Host state
   restores a plain **New Preset** identity; a loaded preset gets its identity
   from the file path.
 - The `EParams` numeric order is fixed by the current state format; changing it
-  requires a `kStateVersion` bump.
-- Dropbear Loader starts at v1 with `kMinMigratableVersion == 1`. There is no
-  legacy migration path: `APLG` chunks, v18/v19 calibration slots and stored
-  preset folder/name strings are deliberately rejected.
-- A wrong magic, unsupported version or truncated chunk is ignored: current
-  plugin state is retained rather than reset to defaults.
+  requires a `kStateVersion` bump. `kReverbLevelDb` deliberately keeps the old
+  `kReverbIRMix` slot (index 76); `IR TRIM` and `REVERB MATCH` append at 79 and
+  80.
+- v1 chunks (79 params) are migrated on read: the old 0–100 % reverb level maps
+  linearly to -60…0 dB below 50 % and 0…+12 dB above it, so 0 % becomes -60 dB,
+  50 % becomes 0 dB and 100 % becomes +12 dB. `IR TRIM` becomes 0 dB and
+  `REVERB MATCH` becomes on. All other params and paths carry over unchanged.
+  Measured reverb gains are never stored and are recomputed on load.
+- `kMinMigratableVersion == 1`. Older development chunks, `APLG` state and
+  stored preset folder/name strings are deliberately rejected.
+- A wrong magic, unsupported version, wrong parameter count or truncated chunk
+  is ignored: current plugin state is retained rather than reset to defaults.
 - User-facing name and plugin IDs are **Dropbear Loader**, `DBLR` and `KAUD`.
   The state magic matches the plugin ID (`DBLR`), and preset files use
   `.dlpreset` instead of the old AudioPlugin `.apreset`.
@@ -291,12 +316,17 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 
 ## Threading, staging and latency
 
-- Gain matching sweeps a private copy of the model or IR on the matching thread,
-  so it never interrupts playback. With matching on, old DSP stays active
-  during the sweep; new file and measured gain are staged in the same audio
-  block with the smoother already settled on that gain.
-- Files are parsed on the UI thread when matching is off, or by the matching
-  thread when matching is on. The audio thread never blocks waiting for a load.
+- Cabinet gain matching sweeps a private copy of the model or IR on the matching
+  thread, so it never interrupts playback. With matching on, old DSP stays
+  active during the sweep; new file and measured gain are staged in the same
+  audio block with the smoother already settled on that gain.
+- Reverb matching also runs on the matching thread, with a private `NamChain`
+  and a deterministic loudness measurement. It runs even when `REVERB MATCH` is
+  off. The measured gain is published to the audio thread; the toggle only
+  chooses between that gain and unity, with trim and send applied after it.
+- Cabinet IRs are parsed on the UI thread when CAB MATCH is off, or by the
+  matching thread when it is on. The reverb IR is always handled by the matching
+  thread. The audio thread never blocks waiting for a load.
 - NAM models and IRs whose sample rate differs from the host rate are resampled
   internally. The maximum resampler latency across active model and IR stages
   is reported to the host with `SetLatency()`. Bands are not delayed to match
@@ -318,9 +348,9 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 
 - The full-width main-screen footer sits on a slightly darker strip. Standalone
   CPU and latency readouts are left-aligned at the edge as Remix processor and
-  timer icons with compact numeric values, the labelled **BAND SPLIT** group is
-  in the middle, and **Band Limit** / **NAM Match** / **IR Match** sit on the
-  right.
+  timer icons with compact numeric values. The **BAND SPLIT** group is followed
+  by a separate **BAND LIMIT** flag button, then the right group holds **NAM
+  MATCH** / **CAB MATCH** / **REVERB MATCH**.
 - Meter styling is panel-neutral: grey-blue RMS matches knob rings, white peak
   matches knob dots, the ideal band is muted accent and the >0 dBFS zone is
   muted red. `MONO` captions under OUTPUT use normal white text because MONO is
@@ -341,11 +371,12 @@ CMakePresets.json              Windows x64 presets for VS 2022 and VS 2026
 src/DropbearLoader/
   config.h                     Plugin metadata and UI constants
   DropbearLoader.h/.cpp          Plugin, parameters, UI, state
-  StateFormat.h                DBLR v1 state layout and validation helpers
+  StateFormat.h                DBLR v2 state layout, migration and validation helpers
   PresetManager.h              Shared named-preset folder/file storage
   UiControls.h                 Meters, flag buttons, preset header and manager popups
   DspUtils.h                   Shared coefficients, smoothing, SVF and sweep helpers
   ReverbStage.h                Final reverb high-pass/low-pass tone pair
+  ReverbNormalizer.h           Offline reverb loudness and true-peak helper
   BandSplitter.h               BW2/LR2/LR4 splitter + alignment-aware band-limit filters
   BandCompressor.h             Per-band feed-forward compressor
   NamProcessor.h               NAM/IR loading, slimming and resampling wrapper

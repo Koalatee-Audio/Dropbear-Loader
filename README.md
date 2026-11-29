@@ -16,7 +16,8 @@ amps or as a multi-band crossover chain.
    Leave **NAM MATCH** enabled unless you want to set levels manually.
 5. Optionally load cabinet/mic IRs with **LOAD IR A** / **LOAD IR B**. Use **MIX**
    (or **L MIX** / **R MIX** in stereo) to balance them.
-6. Optionally load a room IR in the separate **REVERB LEVEL** block.
+6. Optionally load a room IR in the separate **REVERB LEVEL** block. Leave
+   **REVERB MATCH** on so different rooms start at a similar ambience level.
 7. Watch the **IN** and **OUT** meters and set **INPUT**/**OUTPUT** so the RMS
    bar sits in the highlighted band around -12 dBFS.
 8. Save your setup with the preset controls in the top strip.
@@ -105,17 +106,19 @@ and is not reported to the host as plugin delay compensation.
 - **IR A / IR B**: two cabinet/mic IR slots after the blocks are mixed. In mono,
   **MIX** crossfades between them. Stereo routing uses **L MIX** / **R MIX**, and
   three amps also shows **C MIX**. **IR A dB** and **IR B dB** trim each slot.
-- **IR MATCH**: keeps loaded IRs near unity level. It also applies to the final
-  reverb IR.
-- **REVERB LEVEL**: a final room-IR stage after the output fold. **REVERB LEVEL**
-  sets how much wet reverb is added without attenuating the dry signal.
-  **HIGH PASS** and **LOW PASS** shape the reverb tail.
+- **CAB MATCH**: keeps cabinet/mic IRs A and B near unity level.
+- **REVERB LEVEL**: a final room-IR stage after the output fold. The **REVERB
+  LEVEL** dial is a dB send from -60 dB (off) to +12 dB, default 0 dB; the dry
+  signal is never attenuated. At 0 dB a matched room sits about 12 dB below dry.
+  **IR TRIM** adds ±24 dB of manual correction after matching. **HIGH PASS** and
+  **LOW PASS** shape the reverb tail.
 
 ### Footer
 
 - Standalone CPU and latency readouts.
-- **BW2 / LR2 / LR4** crossover alignment selector for SPLIT mode.
-- **Band Limit**, **NAM Match** and **IR Match** master switches.
+- **BW2 / LR2 / LR4** crossover alignment selector for SPLIT mode, with a
+  separate **Band Limit** toggle beside it.
+- **NAM Match**, **CAB Match** and **Reverb Match** master switches.
 
 ## Noise gate
 
@@ -149,7 +152,8 @@ changes add a `*` until saved.
   `%LOCALAPPDATA%\Dropbear Loader\Presets` on Windows.
 
 Preset files are `.dlpreset` state chunks. Host state stores all parameters and
-file paths, but not the preset folder or name.
+file paths, but not the preset folder or name. Presets saved by earlier versions
+load automatically; their old reverb level is converted to the new dB scale.
 
 ### Upgrading from AudioPlugin
 
