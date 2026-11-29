@@ -1,0 +1,375 @@
+# Technical reference
+
+Implementation and behavior notes for maintainers. The user-facing guide is in
+[`README.md`](../README.md).
+
+## Signal flow
+
+### SPLIT
+
+```text
+input -> gate -> input gain -> split mode (BW2 / LR2 / LR4)
+  +-- LP(low)  -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+
+  +-- HP(low) -> LP(high) -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+-> mix -> widen tap -> IR A/B blend -> trim -> output gain -> fold
+  +-- HP(low) -> HP(high) -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+
+```
+
+### AMP
+
+```text
+input -> gate -> input gain -> +-> LEFT   -> drive -> NAM -> match -> EQ -> comp -> out level -> widen 1/2 -> IR -> OUT 1 / L
+                              +-> CENTER -> drive -> NAM -> match -> EQ -> comp -> out level -> no widen -> IR -> folded into L/R x0.5 (3 amps)
+                              +-> RIGHT  -> drive -> NAM -> match -> EQ -> comp -> out level -> widen full -> IR -> OUT 2 / R
+  1 amp uses a single block copied to L/R; 2 amps use LEFT/RIGHT; 3 amps fold CENTER into both sides.
+  Final stage (both topologies): folded L/R -> reverb IR (mono per side or true-stereo 2x2; HP/LP, gain match, added level) -> OUT 1/2
+```
+
+With either stereo toggle enabled in SPLIT, or with one AMP, the whole chain is
+instantiated once per side. The input toggle decides whether the host's first
+two channels feed those sides separately (a mono source is duplicated); the
+output toggle decides whether the two processed sides reach outputs 1 and 2
+separately. Stereo input locks output to stereo. With both toggles off,
+connected inputs are summed and the single result is copied to every output,
+as in the original mono path.
+
+## Topology and panel behavior
+
+- The icon-only **SPLIT/AMP** selector sits immediately before the **1/2/3**
+  selector. **AMP** is on the left and **SPLIT** on the right; AMP is the default
+  for new instances.
+- In SPLIT mode the count selector reads **1 BAND / 2 BANDS / 3 BANDS**:
+  - **1 BAND** shows a single **FULL RANGE** panel and bypasses the splitter.
+  - **2 BANDS** splits once at **Low Split**; the panels are LOW and **MID +
+    HIGH**.
+  - **3 BANDS** uses both crossovers and all three panels.
+- In AMP mode the same selector reads **1 AMP / 2 AMPS / 3 AMPS**. Active panel
+  headers become **CENTER**, **LEFT/RIGHT** or **LEFT/CENTER/RIGHT**. The
+  crossovers and **Band Limit** are disabled because every block is full range.
+- Inactive panels read **DISABLED** on a neutral grey header. Their models are
+  not processed and all of their controls are disabled.
+- Dialog titles keep the active block's role name.
+- Two-amp mode forces stereo output: amp 1 goes to output 1, amp 2 to output 2.
+  Three-amp mode keeps three internal L/C/R paths and folds the centre into both
+  stereo outputs at -6 dB (0.5 per side); there is no output 3.
+- AMP mode enters with **INPUT MONO** so every amp receives the same full-range
+  source. Enabling stereo input feeds left / centre-sum / right instead.
+- The footer's labelled **BAND SPLIT** group chooses **BW2** (12 dB/oct
+  Butterworth, natural +3 dB crossover lift), **LR2** (12 dB/oct, flat sum when
+  the high side is inverted), or **LR4** (24 dB/oct flat split, default).
+- **Band Limit** reapplies each band's own split filter after the model. It
+  steepens the band edges and removes harmonics generated outside the band
+  before the shared IR. Because the split filters are applied twice,
+  alignment-specific compensation bells restore the chosen alignment's summed
+  response: **+3 dB** for BW2 and **+6.2 dB** for LR2/LR4.
+
+### Mono-input widening
+
+With **INPUT MONO** and two processed paths, the **OUTPUT** split button adds a
+widen segment and a click-to-type **5–15 ms** delay immediately before the
+shared IRs. Mode, widen and delay share one tied control:
+
+- left segment: MONO/STEREO
+- middle expand-width glyph: enable widening
+- right segment: type an exact delay value
+
+The field shows a `ms` suffix, never changes on drag, and uses the blue accent
+while widening is active. SPLIT and 1/2-amp mode delay only the right path.
+3-amp mode delays the left path by half, leaves the centre amp undelayed and
+delays the right path fully. Widening is disabled while **INPUT** is **STEREO**
+and has no effect with a single processed path. It is not reported to the host
+as plugin delay compensation because one path always stays undelayed.
+
+## Preset system
+
+The preset strip is in the top header and has the same height as the footer;
+the old main heading is gone. A new instance opens as **New Preset** with a
+clean flag: loading or restoring state does not mark it changed, and `*` only
+appears for real edits. The flag clears when a value returns to its saved state.
+
+The previous arrow, single-row browser button and next arrow form one grouped
+segmented control centred on the editor, with blue enabled arrows and an
+uppercase bold name. Plain **save / save-as / trash** icons sit immediately to
+its right. They use Remix Icon's `save-3`, `file-copy` and `delete-bin` glyphs at
+the same 18 px size as the footer status icons, and grey out when disabled.
+
+- Clicking the name opens the browser popup. Clicking a preset row loads it
+  immediately; double-clicking loads and closes the popup. There is no separate
+  highlight-then-load step.
+- **Save** overwrites the loaded preset. For **New Preset** it opens the same
+  naming dialog used by Save As, but starts with an empty name.
+- The copy icon is **Save As**. It writes current, possibly edited settings
+  under a new name in an existing folder and makes that preset active. It does
+  not create folders; use the folder-add row first. Names may be up to 255
+  Unicode code points. Invalid names are rejected inline and the dialog stays
+  open. An existing target name asks before being overwritten.
+- The pencil on a preset row opens a rename dialog. It moves the preset to a new
+  name in the same folder and updates the loaded identity without touching
+  settings or state. The pencil and trash on a folder row rename or delete that
+  folder; renaming moves its preset files, and deleting removes everything in
+  it. A preset's folder and name come from its file path, not from data stored
+  inside the `.dlpreset` file.
+- Each preset row has a trash icon that deletes the preset after confirmation,
+  and the header **Trash** deletes the loaded preset. Confirmation warns when
+  the target is the loaded preset with unsaved changes.
+- The popup has folder and preset columns. Both scroll with the mouse wheel and
+  have visible, clickable/draggable scrollbars. **All Presets** is the first
+  folder-list item and lists every saved preset, prefixing names with their
+  folder when needed. It and the final folder-add row use a darker button-off
+  background. The folder-add row uses Remix Icon's `folder-add` glyph and
+  selects the new folder after creation.
+- Presets are shared by APP and VST3 in `%LOCALAPPDATA%\Dropbear Loader\Presets`
+  on Windows, with one `.dlpreset` file per preset. The arrows step only through
+  the loaded preset's folder and are disabled when it has no sibling.
+  Confirmation dialogs guard leaving a changed preset, deleting a preset and
+  deleting a folder.
+
+## Model loading and gain matching
+
+- Each band's model button turns blue and shows the loaded filename, or stays
+  dark with **LOAD NAM MODEL** when empty. Clicking opens the file dialog in the
+  loaded model's folder, or the last dialog folder when the slot is empty.
+- The **<** and **>** buttons load the previous or next `.nam` file in the
+  loaded model's folder, wrapping around. They are disabled when the band is
+  inactive, has no model, or the folder has only one `.nam` file.
+- The close-circle icon between the strip and the settings cog unloads the
+  model. The cog opens that model's settings once a model is loaded. The status
+  line under the button shows gain-match status plus **LITE** and **NO IR** as
+  applicable.
+- NAM capture-level metadata is not used. Input level is staged with each
+  band's **Drive** and **Out Level**; use NAM Match with the gain and output
+  controls to set the final level.
+- **Drive** is ±24 dB into that band's NAM model, smoothed to avoid zipper
+  noise. NAM Gain Match is measured before this gain, so Drive deliberately
+  changes how hard the model is driven. **Out Level** is applied after the
+  model, match, EQ and band limit, just before the bands are summed.
+- Automatic model output gain matching (**NAM Match**, on by default in the
+  footer) runs a short built-in training-style sweep through a private copy of
+  the model: 20 Hz to 20 kHz, 3 s, at the plugin's -12 dBFS RMS gain-match
+  reference. The measured gain is stored as a fixed post-model gain, so the
+  audio thread does no level tracking. The result is clamped to ±30 dB and
+  shown in the band's status line.
+- The old model keeps playing during the sweep. The new file and its measured
+  gain are staged together in one audio block, so there is no unnormalized
+  first block.
+- Loading several files in quick succession cancels stale measurements instead
+  of applying later results.
+- Reloading a model, switching model size, or changing the sample rate re-runs
+  the match.
+
+## Tone EQ, band limit and compressor
+
+- Per-model three-band tone EQ: low shelf at 120 Hz, bell at 1.2 kHz and high
+  shelf at 5 kHz, each ±15 dB. Click a band's NAM settings cog to edit **EQ
+  LOW** / **EQ MID** / **EQ HIGH**. All gains start at 0 dB, which is
+  transparent; there is no separate EQ bypass.
+- **Band Limit** is on by default in the footer. In three-band mode it applies
+  low-pass to LOW, high-pass→low-pass to MID and high-pass to HIGH. In two-band
+  mode it applies low-pass and high-pass at the low crossover. One-band mode
+  applies no filter. Compensation bells restore the chosen alignment's summed
+  response as described above.
+- Per-band **POST COMP** sits directly under **BYPASS IR** in the right-hand
+  button column. Clicking the label enables/disables the stage; the small cog
+  opens **Amount**, **Attack**, **Release**, **Ratio** and **Mix**. The cog is
+  dimmed while the compressor is off. Keeping those dials in the pop-up saves a
+  full strip of panel height.
+- The compressor sits after the model, match, EQ and band limit, but before the
+  band level and sum, so each band can be tamed independently before the shared
+  IR. The detector is a 10 ms RMS follower with dB-domain attack/release
+  ballistics and a 6 dB soft knee.
+- **Amount** is the coupled one-knob control. It moves the threshold from -6 dB
+  down to -36 dB and raises makeup gain to hold a -18 dBFS RMS signal within
+  roughly 0.7 dB across the sweep. It behaves the same at any **Mix** setting.
+  Makeup is limited to +18 dB and only applied to the wet path.
+- Defaults are 4:1, 3 ms attack, 600 ms release and 100 % wet. **Amount**
+  defaults to 60 %, putting the threshold near -24 dB with about +4.5 dB
+  makeup, a useful starting point for tightening the low end of a five-string
+  bass. Every band's compressor starts off.
+
+## Shared IRs and final reverb
+
+- Two shared IR slots sit after the block mix. In mono routing a single **MIX**
+  knob crossfades IR A and IR B for the whole signal. Stereo routing shows **L
+  MIX** and **R MIX**; three-amp mode also adds **C MIX** for the centre amp.
+  On first entry to multi-amp mode, mixes default to A for amp 1/L, B for amp
+  2/R and an even A/B blend for the centre; later edits are preserved.
+- Each slot has an **IR A dB** / **IR B dB** trim (±24 dB) applied after IR Gain
+  Match, useful when matching is off or a capture needs manual correction.
+- Slot buttons turn blue and show the loaded filename, or stay dark with **LOAD
+  IR A** / **LOAD IR B**. The arrow buttons load the previous or next `.wav` in
+  the same folder, wrapping around, and are disabled until the slot has an IR
+  and the folder has more than one `.wav`. The close-circle unloads the slot.
+  Clicking a loaded slot's button opens the file dialog in that IR's folder.
+- With only one slot loaded, that IR runs at full level regardless of the mix.
+  Both loaded IRs keep processing while a mix moves, so convolution state stays
+  continuous. The stage is always active when an IR is loaded; the per-block
+  **Bypass IR** flag routes that block around it.
+- Automatic IR gain matching (**IR Match**, on by default in the footer) uses
+  the same offline sweep to measure the IR's gain and apply a fixed correction
+  so its output matches its input (unity), clamped to ±30 dB. The previous IR
+  stays audible until the sweep finishes; the new IR and its gain are swapped
+  in together. The label shows `gain matching...`, then the measured correction
+  (for example `match -4.2 dB`).
+- The separate **REVERB LEVEL** block sits directly under the IR block and runs
+  after the output fold, so it sees the finished stereo pair just before the
+  host outputs and output meter. Load a mono or stereo `.wav` with **LOAD REVERB
+  IR**; the filename turns blue when loaded.
+- A mono reverb IR runs independently on L and R. A stereo IR is a true stereo
+  2×2 reverb: each final input feeds both IR outputs through its own convolution
+  state, and matching outputs are summed. The status line marks stereo files
+  with `STEREO`. Arrows step through other `.wav` files in the same folder and
+  the close-circle unloads it.
+- **REVERB LEVEL** (50 % by default) is how much reverb is added on top of the
+  dry output; 0 % adds none and the dry signal is never attenuated. **HIGH
+  PASS** (20–5000 Hz) and **LOW PASS** (500–20000 Hz) shape the convolution and
+  are fully open at their defaults (20 Hz / 20 kHz). Convolution keeps running
+  at 0 % level so moving the control does not reset its tail. The same **IR
+  Match** flag normalizes this IR too (using the sum of a stereo IR's two
+  outputs), and its status appears under the file strip. The file is staged to
+  every internal path.
+- NAM models and the two shared cabinet IR slots must be mono. The final reverb
+  block accepts mono or stereo WAV IRs; other stereo WAV IR files are rejected
+  with an error dialog. Routing stereo comes from the plugin's input/output
+  toggles or multi-amp mode, not from stereo NAM files.
+- Files are parsed on the UI thread with matching off, or by the matching thread
+  when matching is on. Either way they are swapped into the audio thread in
+  `NamChain::ApplyStaging()`; the audio thread never blocks waiting for a load.
+
+## Meters and gate
+
+- **INPUT** and **OUTPUT** both span -48 to +48 dB in 0.1 dB steps, so 0 dB is
+  the centred detent. Older presets storing INPUT above +48 dB load as +48 dB;
+  parameter IDs and the state format are unchanged.
+- Meters show L/R bars (mono routing duplicates the same signal on both bars),
+  use a -48 to +6 dBFS scale, and highlight -16 to -8 dBFS RMS centred on the
+  -12 dBFS gain-match reference. The RMS fill matches the knob rings and the
+  held peak line matches the knob dots. `0 dB` is a high-contrast marker and the
+  zone above it is muted red. The bottom `-48` label is omitted because it is
+  clipped vertically.
+- A peak at or above 0 dBFS turns the **IN** or **OUT** label background solid
+  red for about 1.5 s, then clears automatically. There are no per-channel clip
+  LEDs and no click-to-clear behavior.
+- The **IN** meter is measured after the gate and INPUT gain: the signal sent to
+  the models. **OUT** is the final post-output-gain, post-reverb level. The IN
+  meter no longer draws a gate-threshold line.
+- The optional noise gate sits ahead of INPUT gain and the splitter. The
+  **THRESHOLD** dial means raw input dBFS. The **GATE** split button toggles it
+  on the left; its cog opens **ATTACK**, **CLOSE FADE**, **DETECT SMOOTH**,
+  **HOLD** and **HYSTERESIS**.
+- Defaults are 1.5 ms attack, 50 ms close fade, 2 ms detector smoothing, 10 ms
+  minimum hold and 6 dB hysteresis. A fast peak path opens the gate; a
+  peak/RMS hold decides when it may close. Noise spikes do not refresh the
+  minimum hold, so palm-muted passages close fully about 50–100 ms after the
+  last note peak. Stereo/three-amp paths share one linked detector but keep
+  independent gain multipliers.
+- Any hiss still audible after the gate closes is the reverb/IR tail.
+
+## State format and compatibility
+
+- Model/IR paths and all parameters are saved in plugin state. The chunk is
+  `DBLR` version 1: a magic value, version, exactly one double per current
+  parameter (79 params), three model paths and three IR paths (A, B and final
+  reverb).
+- This includes stereo routing/mix params, per-path L/C/R mixes, per-IR
+  `IR A dB` / `IR B dB` trims, reverb level and filter corners, crossover
+  alignment selector, SPLIT/AMP mode, amp count, first-entry amp-mix flag and
+  mono-input widening enable/delay.
+- Preset folder/name are not stored in state or `.dlpreset` files. Host state
+  restores a plain **New Preset** identity; a loaded preset gets its identity
+  from the file path.
+- The `EParams` numeric order is fixed by the current state format; changing it
+  requires a `kStateVersion` bump.
+- Dropbear Loader starts at v1 with `kMinMigratableVersion == 1`. There is no
+  legacy migration path: `APLG` chunks, v18/v19 calibration slots and stored
+  preset folder/name strings are deliberately rejected.
+- A wrong magic, unsupported version or truncated chunk is ignored: current
+  plugin state is retained rather than reset to defaults.
+- User-facing name and plugin IDs are **Dropbear Loader**, `DBLR` and `KAUD`.
+  The state magic matches the plugin ID (`DBLR`), and preset files use
+  `.dlpreset` instead of the old AudioPlugin `.apreset`.
+- `SHARED_RESOURCES_SUBPATH` is `DropbearLoader`; the preset root is
+  `Dropbear Loader/Presets` with no legacy fallback.
+
+## Threading, staging and latency
+
+- Gain matching sweeps a private copy of the model or IR on the matching thread,
+  so it never interrupts playback. With matching on, old DSP stays active
+  during the sweep; new file and measured gain are staged in the same audio
+  block with the smoother already settled on that gain.
+- Files are parsed on the UI thread when matching is off, or by the matching
+  thread when matching is on. The audio thread never blocks waiting for a load.
+- NAM models and IRs whose sample rate differs from the host rate are resampled
+  internally. The maximum resampler latency across active model and IR stages
+  is reported to the host with `SetLatency()`. Bands are not delayed to match
+  the slowest stage.
+- The plugin is processed in chunks of up to 512 samples internally, so very
+  large host buffer sizes are split automatically.
+- Widening is a per-path time offset, not added latency. One reference path
+  stays undelayed and the delay is not reported to the host as PDC.
+- The standalone app shows **CPU** and **LATENCY** at the left edge of the
+  full-width footer, each followed by its value. CPU is the share of
+  audio-callback time spent in this plugin's DSP, averaged over about 250 ms.
+  Latency is reported DSP resampler delay plus an estimate of the ASIO/device
+  buffer round trip (input + output, about two buffers). Buffer size is read
+  from the app's `settings.ini` because iPlug2 does not expose the RtAudio
+  stream to plugin code. The VST3 has no on-screen readout and reports only the
+  DSP resampler delay to the host.
+
+## UI implementation notes
+
+- The full-width main-screen footer sits on a slightly darker strip. Standalone
+  CPU and latency readouts are left-aligned at the edge as Remix processor and
+  timer icons with compact numeric values, the labelled **BAND SPLIT** group is
+  in the middle, and **Band Limit** / **NAM Match** / **IR Match** sit on the
+  right.
+- Meter styling is panel-neutral: grey-blue RMS matches knob rings, white peak
+  matches knob dots, the ideal band is muted accent and the >0 dBFS zone is
+  muted red. `MONO` captions under OUTPUT use normal white text because MONO is
+  an active mode, not a disabled state.
+- The generated icon headers are kept complete so upcoming UI changes can use
+  additional glyphs without regenerating them.
+- Text uses the bundled Space Mono Regular font, registered under iPlug2's
+  default `IText` font ID. The fontaudio and Remix Icon glyph fonts are bundled
+  too. The internal font ID is `DropbearLoaderUIFont`.
+- `docs/band-split-topology.svg` is not embedded in the README: it does not
+  fully render and its details are expected to change.
+
+## Project layout and build internals
+
+```text
+CMakeLists.txt                 Root CMake project (3.21+)
+CMakePresets.json              Windows x64 presets for VS 2022 and VS 2026
+src/DropbearLoader/
+  config.h                     Plugin metadata and UI constants
+  DropbearLoader.h/.cpp          Plugin, parameters, UI, state
+  StateFormat.h                DBLR v1 state layout and validation helpers
+  PresetManager.h              Shared named-preset folder/file storage
+  UiControls.h                 Meters, flag buttons, preset header and manager popups
+  DspUtils.h                   Shared coefficients, smoothing, SVF and sweep helpers
+  ReverbStage.h                Final reverb high-pass/low-pass tone pair
+  BandSplitter.h               BW2/LR2/LR4 splitter + alignment-aware band-limit filters
+  BandCompressor.h             Per-band feed-forward compressor
+  NamProcessor.h               NAM/IR loading, slimming and resampling wrapper
+  ModelSweep.h                 Training-style sweep for offline model/IR matching
+  ToneEq.h                     Per-model three-band EQ for model outputs
+  NoiseGate.h                  Optional downward-expander noise gate
+  IconsFontaudio.h             Generated fontaudio icon classes
+  IconsFontRemix.h             Generated Remix Icon classes
+  resources/                   Windows resources + embedded fonts
+external/
+  iPlug2/                      iPlug2 framework (submodule)
+  NeuralAmpModelerCore/        NAM inference core (submodule)
+tests/
+  CMakeLists.txt               First-party DSP/state test target
+  test_main.cpp                DSP and state regression checks
+scripts/setup.ps1              Dependency bootstrap script
+```
+
+CMake target names are `DropbearLoader-app`, `DropbearLoader-vst3` and
+`dropbear_loader_tests`. Outputs are `build/out/DropbearLoader.exe`,
+`build/out/DropbearLoader.vst3` and
+`build/tests/Release/dropbear_loader_tests.exe`.
+
+The repository URL is
+<https://github.com/Koalatee-Audio/Dropbear-Loader>. The project is released
+under the [MIT License](../LICENSE); third-party notices are in
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
