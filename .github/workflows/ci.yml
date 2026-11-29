@@ -1,0 +1,40 @@
+name: Build and test
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    name: Windows x64 (VS 2022)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Initialize dependencies
+        shell: pwsh
+        run: ./scripts/setup.ps1
+
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset windows-x64-vs2022
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build-vs2022 --preset release-vs2022
+
+      - name: Test
+        shell: pwsh
+        run: ./build-vs2022/tests/Release/dropbear_loader_tests.exe
