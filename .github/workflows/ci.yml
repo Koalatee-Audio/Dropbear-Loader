@@ -15,13 +15,13 @@ concurrency:
 
 jobs:
   windows-x64:
-    name: Windows x64 (VS 2022)
+    name: Windows x64 (VS 2026)
     runs-on: windows-latest
     timeout-minutes: 30
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Initialize dependencies
         shell: pwsh
@@ -29,12 +29,12 @@ jobs:
 
       - name: Configure
         shell: pwsh
-        run: cmake --preset windows-x64-vs2022
+        run: cmake --preset windows-x64
 
       - name: Build
         shell: pwsh
-        run: cmake --build build-vs2022 --preset release-vs2022
+        run: cmake --build build --preset release
 
       - name: Test
         shell: pwsh
-        run: ./build-vs2022/tests/Release/dropbear_loader_tests.exe
+        run: ./build/tests/Release/dropbear_loader_tests.exe
