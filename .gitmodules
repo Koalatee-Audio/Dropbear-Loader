@@ -1,0 +1,6 @@
+[submodule "external/iPlug2"]
+	path = external/iPlug2
+	url = https://github.com/iPlug2/iPlug2
+[submodule "external/NeuralAmpModelerCore"]
+	path = external/NeuralAmpModelerCore
+	url = https://github.com/sdatkinson/NeuralAmpModelerCore

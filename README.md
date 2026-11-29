@@ -1,1 +1,231 @@
-# Dropbear-Loader
+# Dropbear Loader
+
+Dropbear Loader is a Windows VST3/standalone guitar and bass processor built on
+[iPlug2](https://github.com/iPlug2/iPlug2). It loads Neural Amp Modeler (`.nam`)
+captures and impulse responses (`.wav`) and runs them either as parallel full-range
+amps or as a multi-band crossover chain.
+
+## Quick start
+
+1. Open the standalone app or load the VST3 in your host.
+2. Choose **AMP** or **SPLIT** with the icon-only selector near the band count.
+   **AMP** is the default and sends full range to one, two or three parallel NAM
+   blocks. **SPLIT** uses one, two or three frequency bands.
+3. Pick **1 / 2 / 3** for the number of active blocks.
+4. In each active block, click **LOAD NAM MODEL** and choose a `.nam` file.
+   Leave **NAM MATCH** enabled unless you want to set levels manually.
+5. Optionally load cabinet/mic IRs with **LOAD IR A** / **LOAD IR B**. Use **MIX**
+   (or **L MIX** / **R MIX** in stereo) to balance them.
+6. Optionally load a room IR in the separate **REVERB LEVEL** block.
+7. Watch the **IN** and **OUT** meters and set **INPUT**/**OUTPUT** so the RMS
+   bar sits in the highlighted band around -12 dBFS.
+8. Save your setup with the preset controls in the top strip.
+
+Every dial shows its current value underneath. Click the value to type an exact
+number; right-clicking a dial opens the same editor.
+
+## Modes and routing
+
+### AMP
+
+AMP mode has no crossover. Each active block receives the full-range signal.
+
+- **1 AMP** uses one block copied to left and right.
+- **2 AMPS** use internal LEFT/RIGHT paths and force stereo output.
+- **3 AMPS** use internal LEFT/CENTER/RIGHT paths. The centre is folded into
+  both outputs at -6 dB; there is no third host output.
+
+### SPLIT
+
+SPLIT mode divides the signal into bands:
+
+- **1 BAND** runs full range through a single block; no crossover is used.
+- **2 BANDS** uses a **Low Split**: LOW and MID + HIGH.
+- **3 BANDS** uses both crossovers: LOW, MID and HIGH.
+
+The footer's **BAND SPLIT** group selects the alignment:
+
+- **BW2**: 12 dB/oct Butterworth, with the natural +3 dB crossover lift.
+- **LR2**: 12 dB/oct, flat sum when the high side is inverted.
+- **LR4**: 24 dB/oct, flat sum, the default.
+
+**Band Limit** reapplies each band's split filter after its model to keep model
+harmonics inside the band and help the bands sum correctly. It has no effect in
+AMP mode.
+
+### Mono and stereo
+
+**INPUT** and **OUTPUT** each have a MONO/STEREO toggle.
+
+- With both off, connected inputs are summed and the result is copied to every
+  output. This is the default for SPLIT and one-amp mode.
+- **INPUT STEREO** feeds the two chains from the first two host channels; a mono
+  source is duplicated. Stereo input locks the output to stereo.
+- **OUTPUT STEREO** sends the two processed chains to outputs 1 and 2. A single
+  connected output receives their average.
+- Multi-amp mode always uses independent internal paths folded into stereo.
+
+With **INPUT MONO** and more than one processed path, the middle and right
+segments of the **OUTPUT** control add stereo widening: a width control and a
+5–15 ms delay on one path. This is off by default, disabled for stereo input,
+and is not reported to the host as plugin delay compensation.
+
+## Controls at a glance
+
+### Top row
+
+- **IN / OUT gain**: both range from -48 to +48 dB in 0.1 dB steps, with 0 dB
+  centred. Older presets above +48 dB load as +48 dB.
+- **IN / OUT meters**: -48 to +6 dBFS with L/R bars. RMS fill and held peak are
+  shown together. The highlighted range is -16 to -8 dBFS RMS, centred on the
+  -12 dBFS gain-match reference.
+- **Clip indication**: a peak at or above 0 dBFS turns the **IN** or **OUT**
+  label background solid red for about 1.5 seconds.
+- **IN meter** shows the signal after the gate and INPUT gain, i.e. what the
+  models receive. **OUT** shows the final post-output-gain, post-reverb signal.
+- **GATE**: enable/disable the gate and set its raw-input dBFS threshold.
+
+### Per block
+
+- **NAM model**: load, browse with the arrow buttons, unload, or open settings.
+  The status line shows gain-match state and model size.
+- **Drive**: -24 to +24 dB into the model. NAM Match is measured before Drive,
+  so Drive intentionally pushes the capture harder.
+- **Out Level**: the block's contribution level after the model, match, EQ and
+  band limit.
+- **NAM Settings**: FULL/LITE size for models that support it, plus three-band
+  EQ: 120 Hz low shelf, 1.2 kHz bell and 5 kHz high shelf, each ±15 dB.
+- **Mute / Solo**: audition blocks. Mute always wins.
+- **Bypass IR**: route this block around the shared IR stage.
+- **POST COMP**: optional compressor after EQ and band limit. Click the label
+  to enable it, then the cog for Amount, Attack, Release, Ratio and Mix.
+
+### Shared stages
+
+- **IR A / IR B**: two cabinet/mic IR slots after the blocks are mixed. In mono,
+  **MIX** crossfades between them. Stereo routing uses **L MIX** / **R MIX**, and
+  three amps also shows **C MIX**. **IR A dB** and **IR B dB** trim each slot.
+- **IR MATCH**: keeps loaded IRs near unity level. It also applies to the final
+  reverb IR.
+- **REVERB LEVEL**: a final room-IR stage after the output fold. **REVERB LEVEL**
+  sets how much wet reverb is added without attenuating the dry signal.
+  **HIGH PASS** and **LOW PASS** shape the reverb tail.
+
+### Footer
+
+- Standalone CPU and latency readouts.
+- **BW2 / LR2 / LR4** crossover alignment selector for SPLIT mode.
+- **Band Limit**, **NAM Match** and **IR Match** master switches.
+
+## Noise gate
+
+The gate sits before INPUT gain. Its threshold reads the raw input level in
+dBFS. The settings cog exposes:
+
+- **ATTACK** (default 1.5 ms): how quickly the gate opens.
+- **CLOSE FADE** (default 50 ms): how long the fade to silence takes.
+- **DETECT SMOOTH** (default 2 ms): smooths the detector.
+- **HOLD** (default 10 ms): minimum time the gate stays open.
+- **HYSTERESIS** (default 6 dB): separation between open and close thresholds.
+
+A fast peak path opens the gate; peak/RMS hold decides when it may close. Noise
+spikes do not refresh the hold, so palm-muted passages close about 50–100 ms
+after the last note peak. Stereo and three-amp paths share one linked detector
+but keep independent gain multipliers.
+
+Any hiss still audible after the gate closes is usually the reverb or IR tail.
+
+## Presets
+
+Preset controls sit in the top strip. A new instance opens as **New Preset**;
+changes add a `*` until saved.
+
+- Click the preset name to browse, then click a preset to load it immediately.
+- **Save** overwrites the loaded preset. **Save As** writes a new named preset
+  in the current folder.
+- The browser includes folder and preset lists, **All Presets**, folder creation,
+  rename and delete actions.
+- Presets are shared by the standalone app and VST3 and live in:
+  `%LOCALAPPDATA%\Dropbear Loader\Presets` on Windows.
+
+Preset files are `.dlpreset` state chunks. Host state stores all parameters and
+file paths, but not the preset folder or name.
+
+### Upgrading from AudioPlugin
+
+Dropbear Loader is a clean break from AudioPlugin. The plugin name, plugin IDs,
+state format and preset extension all changed. Host projects that refer to the
+old VST3 need the Dropbear Loader VST3 inserted again.
+
+Old `.apreset` files and old host state chunks are not loaded. Keep them as a
+backup if needed; start a new preset in Dropbear Loader and save it as
+`.dlpreset`. Old presets under `%LOCALAPPDATA%\AudioPlugin\Presets` are not
+discovered by the new preset browser.
+
+## File requirements and limitations
+
+- Windows 10/11 x64. The VST3 and standalone expose at most stereo host I/O;
+  there is no third host output.
+- NAM models and the two shared cabinet IR slots must be mono. The final reverb
+  slot accepts mono or stereo WAV IRs; stereo files there run as a true 2×2
+  reverb.
+- Sample-rate differences are resampled internally. Reported latency covers
+  the active resampler stages; the standalone also estimates the device buffer
+  round trip in its on-screen readout.
+- Widening uses a time offset with one undelayed reference path, so it is not
+  reported to the host as plugin delay compensation.
+- Audio is processed internally in chunks of up to 512 samples.
+
+## Build from source
+
+The repository is at
+<https://github.com/Koalatee-Audio/Dropbear-Loader>.
+
+Requirements: Visual Studio 2022 or 2026 with Desktop development with C++,
+CMake 3.21+ and Git.
+
+```powershell
+git clone https://github.com/Koalatee-Audio/Dropbear-Loader.git
+cd dropbear-loader
+powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
+```
+
+`scripts/setup.ps1` initializes submodules and downloads the VST3 SDK.
+Implementation notes for maintainers are in
+[docs/technical-reference.md](docs/technical-reference.md).
+
+Build with CMake presets:
+
+```powershell
+# Visual Studio 2026
+cmake --preset windows-x64
+cmake --build build --preset release
+
+# Visual Studio 2022
+cmake --preset windows-x64-vs2022
+cmake --build build-vs2022 --preset release-vs2022
+```
+
+Outputs:
+
+```text
+build/out/DropbearLoader.exe
+build/out/DropbearLoader.vst3
+```
+
+Run the regression checks with:
+
+```powershell
+.\build\tests\Release\dropbear_loader_tests.exe
+```
+
+## License and credits
+
+Dropbear Loader is released under the [MIT License](LICENSE). Third-party
+dependencies and bundled fonts remain under their own licenses; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `LICENSES/`.
+
+Built on [iPlug2](https://github.com/iPlug2/iPlug2) and
+[Neural Amp Modeler Core](https://github.com/sdatkinson/NeuralAmpModelerCore).
+UI text uses Space Mono Regular (SIL OFL 1.1); icon fonts are fontaudio
+(SIL OFL 1.1) and Remix Icon (Apache 2.0).
