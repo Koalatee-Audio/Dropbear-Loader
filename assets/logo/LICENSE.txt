@@ -1,0 +1,17 @@
+Dropbear Loader brand assets
+============================
+
+Copyright (c) 2026 Koalatee Audio. All rights reserved.
+
+The files in this directory (logos, app icons, and any artwork derived from
+them), together with the brand artwork in `src/DropbearLoader/resources/`
+(the `*.ico` files and `dropbear-logo*.png`), are brand assets.
+
+They are NOT covered by the MIT License that applies to the source code in the
+rest of this repository. They are provided so that official Dropbear Loader
+releases can be built and distributed. They may not be used to represent,
+endorse, or promote another product without written permission from Koalatee
+Audio.
+
+The MIT License for the software itself is in the repository root `LICENSE`
+file.

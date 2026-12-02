@@ -67,6 +67,10 @@ const IText kValueText(13.f, EVAlign::Bottom, kTextEntryTextColor);
 const IText kCaptionText(11.f, EAlign::Center, IColor(255, 178, 186, 198));
 const IText kHeaderText(20.f, EAlign::Center, IColor(255, 242, 244, 248));
 const IText kFlagText(12.f, EAlign::Center, IColor(255, 236, 238, 242));
+// Brand lockup in the top-left header strip. The wordmark is deliberately
+// all-caps so it reads as branding rather than another UI label.
+const IText kBrandText(15.f, IColor(255, 242, 244, 248), "SpaceGrotesk", EAlign::Near, EVAlign::Bottom);
+constexpr const char* kBrandName = "DROPBEAR LOADER";
 // Slightly smaller than the flag text so a model filename fits in the button.
 const IText kModelButtonText(11.f, EAlign::Center, IColor(255, 236, 238, 242));
 // Icon-font style for the prev/next carets. 30 px gives a ~3 px stroke, which
@@ -208,6 +212,40 @@ public:
 private:
   IColor mFillColor;
   IColor mBorderColor;
+};
+
+// Brand lockup for the left edge of the header strip: the Dropbear emblem
+// followed by the application name, both vertically centred.
+class BrandHeaderControl final : public IControl
+{
+public:
+  BrandHeaderControl(const IRECT& bounds, const IBitmap& logo, const IText& text, const char* name)
+  : IControl(bounds)
+  , mLogo(logo)
+  , mText(text)
+  , mName(name)
+  {
+    mIgnoreMouse = true;
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    const float logoSize = mRECT.H();
+    const IRECT logoBounds(mRECT.L, mRECT.T, mRECT.L + logoSize, mRECT.B);
+
+    if (mLogo.IsValid())
+      g.DrawBitmap(mLogo, logoBounds, 0, &mBlend);
+
+    // Bottom-align so +1 px font size grows upward while the text baseline stays
+    // at the same optical position as the previous 14 px middle-aligned wordmark.
+    const IRECT textBounds(logoBounds.R + 7.f, mRECT.T, mRECT.R, mRECT.B - 3.f);
+    g.DrawText(mText, mName.Get(), textBounds, &mBlend);
+  }
+
+private:
+  IBitmap mLogo;
+  IText mText;
+  WDL_String mName;
 };
 
 // The footer is a full-width strip at the bottom edge, so it stays square and
@@ -957,6 +995,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // IText styles with no explicit font use DEFAULT_FONT. Register the bundled
     // UI face under that ID before any control is attached.
     pGraphics->LoadFont(DEFAULT_FONT, SPACEMONO_FN);
+    pGraphics->LoadFont("SpaceGrotesk", SPACEGROTESK_FN);
     pGraphics->LoadFont("Fontaudio", FONTAUDIO_FN);
     pGraphics->LoadFont("RemixIcon", REMIXICON_FN);
 
@@ -978,13 +1017,22 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // Icon actions sit to its right without shifting that group off centre.
     const float stripTop = presetHeader.T + 4.f;
     const float stripBottom = presetHeader.B - 4.f;
+
+    // Brand lockup pinned to the left edge. The preset group stays centred, so
+    // the two never collide at the fixed 960 px editor width.
+    const IRECT brandBounds(bounds.L + kFooterSidePadding, stripTop,
+                            bounds.L + kFooterSidePadding + 210.f, stripBottom);
+    pGraphics->AttachControl(new BrandHeaderControl(brandBounds, pGraphics->LoadBitmap(DROPBEAR_LOGO_FN),
+                                                    kBrandText, kBrandName));
+
     const float nameWidth = 280.f;
     const float navWidth = PresetNavControl::kArrowWidth * 2.f + nameWidth;
     const float navLeft = bounds.MW() - navWidth * 0.5f;
     const IRECT presetNav(navLeft, stripTop, navLeft + navWidth, stripBottom);
     // Match the footer's 18 px CPU/timer glyph box and keep the buttons square.
+    // Nudge down 2 px to optically align with the centered preset nav group.
     constexpr float iconSize = 18.f;
-    const float iconTop = stripTop + (stripBottom - stripTop - iconSize) * 0.5f;
+    const float iconTop = stripTop + (stripBottom - stripTop - iconSize) * 0.5f + 2.f;
     const float iconBottom = iconTop + iconSize;
 
     const IRECT presetSave(presetNav.R + 10.f, iconTop, presetNav.R + 10.f + iconSize, iconBottom);
@@ -1803,6 +1851,19 @@ DropbearLoader::~DropbearLoader()
 
   if (mMatchThread.joinable())
     mMatchThread.join();
+
+#if defined(APP_API) && defined(OS_WIN)
+  if (mStandaloneIconBig != nullptr)
+  {
+    DestroyIcon(mStandaloneIconBig);
+    mStandaloneIconBig = nullptr;
+  }
+  if (mStandaloneIconSmall != nullptr)
+  {
+    DestroyIcon(mStandaloneIconSmall);
+    mStandaloneIconSmall = nullptr;
+  }
+#endif
 }
 
 #if IPLUG_DSP
@@ -2760,6 +2821,41 @@ void DropbearLoader::OpenStandaloneAudioSettings()
   // thread that is handling this click.
   if (root != nullptr)
     PostMessageW(root, WM_COMMAND, MAKEWPARAM(ID_PREFERENCES, 0), 0);
+}
+
+void DropbearLoader::ApplyStandaloneIcon()
+{
+  if (mStandaloneIconApplied)
+    return;
+
+  IGraphics* pGraphics = GetUI();
+  if (pGraphics == nullptr)
+    return;
+
+  HWND plugWnd = reinterpret_cast<HWND>(pGraphics->GetWindow());
+  if (plugWnd == nullptr)
+    return;
+
+  HWND root = GetAncestor(plugWnd, GA_ROOT);
+  if (root == nullptr)
+    return;
+
+  const int bigW = GetSystemMetrics(SM_CXICON);
+  const int bigH = GetSystemMetrics(SM_CYICON);
+  const int smallW = GetSystemMetrics(SM_CXSMICON);
+  const int smallH = GetSystemMetrics(SM_CYSMICON);
+
+  mStandaloneIconBig = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON,
+                                                     bigW > 0 ? bigW : 32, bigH > 0 ? bigH : 32, LR_DEFAULTCOLOR));
+  mStandaloneIconSmall = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON,
+                                                       smallW > 0 ? smallW : 16, smallH > 0 ? smallH : 16, LR_DEFAULTCOLOR));
+
+  if (mStandaloneIconBig != nullptr)
+    SendMessageW(root, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(mStandaloneIconBig));
+  if (mStandaloneIconSmall != nullptr)
+    SendMessageW(root, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(mStandaloneIconSmall));
+
+  mStandaloneIconApplied = (mStandaloneIconBig != nullptr) || (mStandaloneIconSmall != nullptr);
 }
 
 void DropbearLoader::ApplyStandaloneDarkMode()
@@ -3923,6 +4019,7 @@ void DropbearLoader::OnIdle()
 #if defined(APP_API)
   UpdateStatusReadout();
 #if defined(OS_WIN)
+  ApplyStandaloneIcon();
   ApplyStandaloneDarkMode();
   CenterStandalonePreferences();
 #endif

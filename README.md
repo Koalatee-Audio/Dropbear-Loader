@@ -223,13 +223,40 @@ Run the regression checks with:
 .\build\tests\Release\dropbear_loader_tests.exe
 ```
 
+## Windows installer
+
+The Windows x64 installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php)
+(6 or 7). After a Release build, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
+```
+
+The script reads the version from `src/DropbearLoader/config.h`, checks for
+`build/out/DropbearLoader.exe` and `build/out/DropbearLoader.vst3`, and writes
+`DropbearLoader-<version>-win-x64-setup.exe` to `build/installer/`.
+The installer lets the user choose the standalone app folder and the VST3
+plugin folder, and can install the VST3 bundle to the common VST3 location by
+default. On uninstall it asks whether to also delete the current user's
+presets and settings in `%LOCALAPPDATA%\Dropbear Loader`. It does not implement
+in-app auto-update; future releases can publish new installer assets.
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds the
+installer and attaches it to the GitHub release.
+
 ## License and credits
 
 Dropbear Loader is released under the [MIT License](LICENSE). Third-party
 dependencies and bundled fonts remain under their own licenses; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `LICENSES/`.
 
+The Dropbear logo and app icon files (`assets/logo/`,
+`src/DropbearLoader/resources/*.ico`, and
+`src/DropbearLoader/resources/dropbear-logo*.png`) are brand assets and are not
+covered by the MIT License; see
+[assets/logo/LICENSE.txt](assets/logo/LICENSE.txt).
+
 Built on [iPlug2](https://github.com/iPlug2/iPlug2) and
 [Neural Amp Modeler Core](https://github.com/sdatkinson/NeuralAmpModelerCore).
-UI text uses Space Mono Regular (SIL OFL 1.1); icon fonts are fontaudio
-(SIL OFL 1.1) and Remix Icon (Apache 2.0).
+UI text uses Space Mono Regular (SIL OFL 1.1); the header wordmark uses Space
+Grotesk Medium (SIL OFL 1.1). Icon fonts are fontaudio (SIL OFL 1.1) and Remix
+Icon (Apache 2.0).

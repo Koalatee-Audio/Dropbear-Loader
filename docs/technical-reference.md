@@ -346,6 +346,11 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 
 ## UI implementation notes
 
+- The top header strip puts the Dropbear emblem and the all-caps
+  **DROPBEAR LOADER** wordmark at the left edge. The emblem is the committed
+  `dropbear-logo.png` / `dropbear-logo@2x.png` pair embedded as `PNG`
+  resources; the centred preset group and the standalone settings cog keep
+  their existing positions.
 - The full-width main-screen footer sits on a slightly darker strip. Standalone
   CPU and latency readouts are left-aligned at the edge as Remix processor and
   timer icons with compact numeric values. The **BAND SPLIT** group is followed
@@ -358,8 +363,9 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 - The generated icon headers are kept complete so upcoming UI changes can use
   additional glyphs without regenerating them.
 - Text uses the bundled Space Mono Regular font, registered under iPlug2's
-  default `IText` font ID. The fontaudio and Remix Icon glyph fonts are bundled
-  too. The internal font ID is `DropbearLoaderUIFont`.
+  default `IText` font ID. The header wordmark uses Space Grotesk Medium,
+  registered as `SpaceGrotesk`. The fontaudio and Remix Icon glyph fonts are
+  bundled too. The internal font ID is `DropbearLoaderUIFont`.
 - `docs/band-split-topology.svg` is not embedded in the README: it does not
   fully render and its details are expected to change.
 
@@ -385,7 +391,7 @@ src/DropbearLoader/
   NoiseGate.h                  Optional downward-expander noise gate
   IconsFontaudio.h             Generated fontaudio icon classes
   IconsFontRemix.h             Generated Remix Icon classes
-  resources/                   Windows resources + embedded fonts
+  resources/                   Windows resources, fonts + logo PNGs
 external/
   iPlug2/                      iPlug2 framework (submodule)
   NeuralAmpModelerCore/        NAM inference core (submodule)
@@ -393,6 +399,8 @@ tests/
   CMakeLists.txt               First-party DSP/state test target
   test_main.cpp                DSP and state regression checks
 scripts/setup.ps1              Dependency bootstrap script
+scripts/package-installer.ps1  Inno Setup packaging script
+installer/DropbearLoader.iss   Inno Setup script for the Windows x64 installer
 ```
 
 CMake target names are `DropbearLoader-app`, `DropbearLoader-vst3` and
@@ -400,7 +408,18 @@ CMake target names are `DropbearLoader-app`, `DropbearLoader-vst3` and
 `build/out/DropbearLoader.vst3` and
 `build/tests/Release/dropbear_loader_tests.exe`.
 
+The app and VST3 bundle embed `resources/dropbear.ico` as `IDI_ICON1`; the
+standalone host also applies it to the root window at runtime. After a Release
+build, `scripts/package-installer.ps1` invokes Inno Setup (6 or 7) and writes
+`build/installer/DropbearLoader-<version>-win-x64-setup.exe`. The installer lets
+the user choose the app folder and the VST3 folder, and its uninstaller can
+optionally delete `%LOCALAPPDATA%\Dropbear Loader` (presets and settings).
+
 The repository URL is
 <https://github.com/Koalatee-Audio/Dropbear-Loader>. The project is released
 under the [MIT License](../LICENSE); third-party notices are in
-[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). The logo and app icon
+files (`assets/logo/`, `src/DropbearLoader/resources/*.ico`, and
+`src/DropbearLoader/resources/dropbear-logo*.png`) are brand assets excluded
+from the MIT License; see
+[`assets/logo/LICENSE.txt`](../assets/logo/LICENSE.txt).

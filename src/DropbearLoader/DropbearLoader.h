@@ -270,9 +270,13 @@ private:
   // applies dark chrome once.
   void OpenStandaloneAudioSettings();
   void ApplyStandaloneDarkMode();
+  void ApplyStandaloneIcon();
   void CenterStandalonePreferences();
   bool mStandaloneDarkModeApplied = false;
+  bool mStandaloneIconApplied = false;
   bool mPreferencesCentered = false;
+  HICON mStandaloneIconBig = nullptr;
+  HICON mStandaloneIconSmall = nullptr;
 #endif
 
   double mCpuProcessSeconds = 0.0;
