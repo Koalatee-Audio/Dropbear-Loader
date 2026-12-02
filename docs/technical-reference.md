@@ -138,18 +138,18 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   line under the button shows gain-match status plus **LITE** and **NO IR** as
   applicable.
 - NAM capture-level metadata is not used. Input level is staged with each
-  band's **Drive** and **Out Level**; use NAM Match with the gain and output
-  controls to set the final level.
+  band's **Drive** and **Out Level**; use the footer's **NAM** output match
+  switch with the gain and output controls to set the final level.
 - **Drive** is ±24 dB into that band's NAM model, smoothed to avoid zipper
   noise. NAM Gain Match is measured before this gain, so Drive deliberately
   changes how hard the model is driven. **Out Level** is applied after the
   model, match, EQ and band limit, just before the bands are summed.
-- Automatic model output gain matching (**NAM Match**, on by default in the
-  footer) runs a short built-in training-style sweep through a private copy of
-  the model: 20 Hz to 20 kHz, 3 s, at the plugin's -12 dBFS RMS gain-match
-  reference. The measured gain is stored as a fixed post-model gain, so the
-  audio thread does no level tracking. The result is clamped to ±30 dB and
-  shown in the band's status line.
+- Automatic model output gain matching (**NAM** in the footer's **OUTPUT MATCH**
+  group, on by default) runs a short built-in training-style sweep through a
+  private copy of the model: 20 Hz to 20 kHz, 3 s, at the plugin's -12 dBFS RMS
+  gain-match reference. The measured gain is stored as a fixed post-model gain,
+  so the audio thread does no level tracking. The result is clamped to ±30 dB
+  and shown in the band's status line.
 - The old model keeps playing during the sweep. The new file and its measured
   gain are staged together in one audio block, so there is no unnormalized
   first block.
@@ -205,13 +205,13 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   Both loaded IRs keep processing while a mix moves, so convolution state stays
   continuous. The stage is always active when an IR is loaded; the per-block
   **Bypass IR** flag routes that block around it.
-- Automatic cabinet IR matching (**CAB MATCH**, on by default in the footer)
-  uses the same offline sweep to measure each IR's gain and apply a fixed
-  correction so its output matches its input (unity), clamped to ±30 dB. The
-  previous IR stays audible until the sweep finishes; the new IR and its gain
-  are swapped in together. The label shows `gain matching...`, then the measured
-  correction (for example `match -4.2 dB`). It applies only to IR A/B, not to
-  the reverb IR.
+- Automatic cabinet IR matching (**CAB** in the footer's **OUTPUT MATCH**
+  group, on by default) uses the same offline sweep to measure each IR's gain
+  and apply a fixed correction so its output matches its input (unity), clamped
+  to ±30 dB. The previous IR stays audible until the sweep finishes; the new IR
+  and its gain are swapped in together. The label shows `gain matching...`, then
+  the measured correction (for example `match -4.2 dB`). It applies only to IR
+  A/B, not to the reverb IR.
 - The separate **REVERB LEVEL** block sits directly under the IR block and runs
   after the output fold, so it sees the finished stereo pair just before the
   host outputs and output meter. Load a mono or stereo `.wav` with **LOAD REVERB
@@ -221,11 +221,11 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   state, and matching outputs are summed. The status line marks stereo files
   with `STEREO`. Arrows step through other `.wav` files in the same folder and
   the close-circle unloads it. The file is staged to every internal path.
-- **REVERB MATCH** is a separate footer toggle, on by default. It measures the
-  reverb IR even while off, so switching it back on is immediate. ON applies the
-  measured gain; OFF uses raw unity gain. **IR TRIM** and **REVERB LEVEL** remain
-  active either way. The status line shows `MATCH OFF`, `matching...`,
-  `match +x.x dB`, and the trim value.
+- **REVERB** is a separate toggle in the footer's **OUTPUT MATCH** group, on by
+  default. It measures the reverb IR even while off, so switching it back on is
+  immediate. ON applies the measured gain; OFF uses raw unity gain. **IR TRIM**
+  and **REVERB LEVEL** remain active either way. The status line shows `MATCH OFF`,
+  `matching...`, `match +x.x dB`, and the trim value.
 - Reverb matching drives a private copy of the IR with a deterministic
   pink-noise-like reference at -12 dBFS RMS for 3 s, plus silence for up to 8 s
   so long tails are included. It measures BS.1770-style K-weighted, gated
@@ -239,18 +239,18 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   default 0 dB. Dry is never attenuated; at 0 dB the matched wet signal targets
   12 LU below dry. Convolution keeps running at -60 dB so moving the control
   does not reset its tail. **IR TRIM** is a ±24 dB manual correction applied
-  after REVERB MATCH and before the send, default 0 dB. **HIGH PASS** (20–5000
-  Hz) and **LOW PASS** (500–20000 Hz) shape the convolution output and are fully
-  open at their defaults (20 Hz / 20 kHz); they are tone controls after the
-  measured match, not part of the measurement. All four reverb dials are
-  disabled when no IR is loaded.
+  after the reverb output match and before the send, default 0 dB. **HIGH PASS**
+  (20–5000 Hz) and **LOW PASS** (500–20000 Hz) shape the convolution output and
+  are fully open at their defaults (20 Hz / 20 kHz); they are tone controls
+  after the measured match, not part of the measurement. All four reverb dials
+  are disabled when no IR is loaded.
 - NAM models and the two shared cabinet IR slots must be mono. The final reverb
   block accepts mono or stereo WAV IRs; other stereo WAV IR files are rejected
   with an error dialog. Routing stereo comes from the plugin's input/output
   toggles or multi-amp mode, not from stereo NAM files.
-- Cabinet IRs are parsed on the UI thread when CAB MATCH is off, or by the
-  matching thread when it is on. The reverb IR is always parsed and measured on
-  the matching thread. Either way it is swapped into the audio thread in
+- Cabinet IRs are parsed on the UI thread when CAB output matching is off, or by
+  the matching thread when it is on. The reverb IR is always parsed and measured
+  on the matching thread. Either way it is swapped into the audio thread in
   `NamChain::ApplyStaging()`; the audio thread never blocks waiting for a load.
 
 ## Meters and gate
@@ -324,9 +324,9 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   and a deterministic loudness measurement. It runs even when `REVERB MATCH` is
   off. The measured gain is published to the audio thread; the toggle only
   chooses between that gain and unity, with trim and send applied after it.
-- Cabinet IRs are parsed on the UI thread when CAB MATCH is off, or by the
-  matching thread when it is on. The reverb IR is always handled by the matching
-  thread. The audio thread never blocks waiting for a load.
+- Cabinet IRs are parsed on the UI thread when CAB output matching is off, or by
+  the matching thread when it is on. The reverb IR is always handled by the
+  matching thread. The audio thread never blocks waiting for a load.
 - NAM models and IRs whose sample rate differs from the host rate are resampled
   internally. The maximum resampler latency across active model and IR stages
   is reported to the host with `SetLatency()`. Bands are not delayed to match
@@ -351,11 +351,13 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   `dropbear-logo.png` / `dropbear-logo@2x.png` pair embedded as `PNG`
   resources; the centred preset group and the standalone settings cog keep
   their existing positions.
-- The full-width main-screen footer sits on a slightly darker strip. Standalone
-  CPU and latency readouts are left-aligned at the edge as Remix processor and
-  timer icons with compact numeric values. The **BAND SPLIT** group is followed
-  by a separate **BAND LIMIT** flag button, then the right group holds **NAM
-  MATCH** / **CAB MATCH** / **REVERB MATCH**.
+- The full-width main-screen footer sits on a slightly darker strip and has
+  three columns. Standalone CPU and latency readouts are left-aligned at the
+  left edge as Remix processor and timer icons. The centred column holds the
+  **BAND SPLIT** label and method strip together with the **BAND LIMIT** flag
+  button. The right column holds the **OUTPUT MATCH** label and its independent
+  **NAM** / **CAB** / **REVERB** toggle segments as one block aligned to the
+  right edge.
 - Meter styling is panel-neutral: grey-blue RMS matches knob rings, white peak
   matches knob dots, the ideal band is muted accent and the >0 dBFS zone is
   muted red. `MONO` captions under OUTPUT use normal white text because MONO is

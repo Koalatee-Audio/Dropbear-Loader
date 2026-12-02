@@ -44,6 +44,32 @@ const IText kPresetCloseIconText(14.f, kPresetPrimaryTextColor, "RemixIcon");
 const IColor kTextEntryFillColor(255, 38, 41, 48);
 const IColor kTextEntryTextColor(255, 225, 228, 234);
 
+// Footer label/segment spacing. Segment strips stay content-sized so their
+// labels never float in extra horizontal space.
+constexpr float kFooterLabelPadding = 8.f;
+constexpr float kFooterSegmentTextPadding = 8.f;
+
+inline float FooterSegmentWidth(IGraphics& g, const IText& text, const char* const* labels, int count)
+{
+  float maxLabelWidth = 0.f;
+
+  for (int i = 0; i < count; i++)
+  {
+    IRECT measured;
+    g.MeasureText(text, labels[i], measured);
+    maxLabelWidth = std::max(maxLabelWidth, measured.W());
+  }
+
+  return maxLabelWidth + kFooterSegmentTextPadding * 2.f;
+}
+
+inline float FooterLabelWidth(IGraphics& g, const IText& text, const char* label)
+{
+  IRECT measured;
+  g.MeasureText(text, label, measured);
+  return measured.W() + kFooterLabelPadding;
+}
+
 inline IText WithTextEntryColors(const IText& text, const IColor& background = kTextEntryFillColor,
                                  const IColor& foreground = kTextEntryTextColor)
 {
@@ -859,6 +885,7 @@ public:
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
     const int selected = GetSelectedMethod();
 
+    UpdateSizes(g);
     g.DrawText(mLabelText, "BAND SPLIT", LabelRect(), pBlend);
 
     for (int i = 0; i < kNumMethods; i++)
@@ -937,19 +964,36 @@ public:
   }
 
 private:
+  void UpdateSizes(IGraphics& g)
+  {
+    mLabelWidth = FooterLabelWidth(g, mLabelText, "BAND SPLIT");
+
+    float maxLabelWidth = 0.f;
+
+    for (int i = 0; i < kNumMethods; i++)
+    {
+      IRECT measured;
+      g.MeasureText(mText, mMethodLabels[i].Get(), measured);
+      maxLabelWidth = std::max(maxLabelWidth, measured.W());
+    }
+
+    mStripWidth = (maxLabelWidth + kFooterSegmentTextPadding * 2.f) * kNumMethods;
+  }
+
   float LabelWidth() const
   {
-    return mRECT.W() * 0.30f;
+    return std::min(mLabelWidth, mRECT.W() * 0.5f);
   }
 
   IRECT LabelRect() const
   {
-    return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth() - 8.f, mRECT.B);
+    return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth(), mRECT.B);
   }
 
   IRECT MethodRect() const
   {
-    return IRECT(mRECT.L + LabelWidth(), mRECT.T, mRECT.R, mRECT.B);
+    const float left = mRECT.L + LabelWidth();
+    return IRECT(left, mRECT.T, std::min(mRECT.R, left + mStripWidth), mRECT.B);
   }
 
   IRECT SegmentRect(int segment) const
@@ -987,12 +1031,15 @@ private:
   IText mText;
   IText mLabelText;
   WDL_String mMethodLabels[kNumMethods];
+  float mLabelWidth = 0.f;
+  float mStripWidth = 0.f;
   int mPressedSegment = -1;
 };
 
 /**
- * Right-hand footer group: the three global gain-match flags. BAND LIMIT is a
- * separate FlagButtonControl beside the crossover alignment selector.
+ * Right-hand footer group: three independent global gain-match toggles.
+ * "OUTPUT MATCH" is drawn as plain white text before the button strip, like the
+ * BAND SPLIT group; the strip itself only contains NAM/CAB/REVERB.
  */
 class FooterMatchControl final : public IControl
 {
@@ -1012,12 +1059,20 @@ public:
     mText = textStyle;
     mText.mAlign = EAlign::Center;
     mText.mVAlign = EVAlign::Middle;
+
+    mLabelText = textStyle;
+    mLabelText.mAlign = EAlign::Near;
+    mLabelText.mFGColor = COLOR_WHITE;
   }
 
   void Draw(IGraphics& g) override
   {
     constexpr float kRadius = 4.f;
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
+    const char* const segmentLabels[kNumSegments] = {"NAM", "CAB", "REVERB"};
+
+    UpdateSizes(g);
+    g.DrawText(mLabelText, "OUTPUT MATCH", LabelRect(), pBlend);
 
     for (int i = 0; i < kNumSegments; i++)
     {
@@ -1044,22 +1099,17 @@ public:
       if (i > 0)
         g.DrawLine(mBorderColor, r.L, mRECT.T + 2.f, r.L, mRECT.B - 2.f, pBlend, 1.f);
 
-      if (i == kNamMatchValIdx)
-        g.DrawText(mText, "NAM MATCH", r, pBlend);
-      else if (i == kCabMatchValIdx)
-        g.DrawText(mText, "CAB MATCH", r, pBlend);
-      else
-        g.DrawText(mText, "REVERB MATCH", r, pBlend);
+      g.DrawText(mText, segmentLabels[i], r, pBlend);
     }
 
-    g.DrawRoundRect(mBorderColor, mRECT, kRadius, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, StripRect(), kRadius, pBlend, 1.f);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
     mPressedSegment = -1;
 
-    if (!mod.L || IsDisabled() || !mRECT.Contains(x, y))
+    if (!mod.L || IsDisabled() || !StripRect().Contains(x, y))
       return;
 
     mPressedSegment = GetSegmentForPoint(x, y);
@@ -1074,7 +1124,7 @@ public:
     if (pressed < 0)
       return;
 
-    if (!mRECT.Contains(x, y) || IsDisabled() || GetSegmentForPoint(x, y) != pressed)
+    if (!StripRect().Contains(x, y) || IsDisabled() || GetSegmentForPoint(x, y) != pressed)
     {
       SetDirty(false);
       return;
@@ -1095,23 +1145,56 @@ public:
   }
 
 private:
+  void UpdateSizes(IGraphics& g)
+  {
+    const char* const segmentLabels[kNumSegments] = {"NAM", "CAB", "REVERB"};
+
+    mLabelWidth = FooterLabelWidth(g, mLabelText, "OUTPUT MATCH");
+    mStripWidth = FooterSegmentWidth(g, mText, segmentLabels, kNumSegments) * kNumSegments;
+  }
+
+  float LabelWidth() const
+  {
+    return std::min(mLabelWidth, mRECT.W() * 0.5f);
+  }
+
+  IRECT LabelRect() const
+  {
+    return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth(), mRECT.B);
+  }
+
+  IRECT StripRect() const
+  {
+    const float left = mRECT.L + LabelWidth();
+    return IRECT(left, mRECT.T, std::min(mRECT.R, left + mStripWidth), mRECT.B);
+  }
+
   IRECT SegmentRect(int segment) const
   {
-    const float width = mRECT.W() / static_cast<float>(kNumSegments);
-    const float left = mRECT.L + static_cast<float>(segment) * width;
-    return IRECT(left, mRECT.T, left + width, mRECT.B);
+    const IRECT strip = StripRect();
+    const float width = strip.W() / static_cast<float>(kNumSegments);
+    const float left = strip.L + static_cast<float>(segment) * width;
+    return IRECT(left, strip.T, left + width, strip.B);
   }
 
   int GetSegmentForPoint(float x, float y) const
   {
-    const float width = mRECT.W() / static_cast<float>(kNumSegments);
-    return std::clamp(static_cast<int>((x - mRECT.L) / width), 0, kNumSegments - 1);
+    const IRECT strip = StripRect();
+
+    if (x < strip.L)
+      return -1;
+
+    const float width = strip.W() / static_cast<float>(kNumSegments);
+    return std::clamp(static_cast<int>((x - strip.L) / width), 0, kNumSegments - 1);
   }
 
   IColor mOnColor;
   IColor mOffColor;
   IColor mBorderColor;
   IText mText;
+  IText mLabelText;
+  float mLabelWidth = 0.f;
+  float mStripWidth = 0.f;
   int mPressedSegment = -1;
 };
 

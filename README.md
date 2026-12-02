@@ -13,11 +13,13 @@ amps or as a multi-band crossover chain.
    blocks. **SPLIT** uses one, two or three frequency bands.
 3. Pick **1 / 2 / 3** for the number of active blocks.
 4. In each active block, click **LOAD NAM MODEL** and choose a `.nam` file.
-   Leave **NAM MATCH** enabled unless you want to set levels manually.
+   Leave **NAM** enabled in the footer's **OUTPUT MATCH** group unless you want to
+   set levels manually.
 5. Optionally load cabinet/mic IRs with **LOAD IR A** / **LOAD IR B**. Use **MIX**
    (or **L MIX** / **R MIX** in stereo) to balance them.
 6. Optionally load a room IR in the separate **REVERB LEVEL** block. Leave
-   **REVERB MATCH** on so different rooms start at a similar ambience level.
+   **REVERB** on in the **OUTPUT MATCH** group so different rooms start at a
+   similar ambience level.
 7. Watch the **IN** and **OUT** meters and set **INPUT**/**OUTPUT** so the RMS
    bar sits in the highlighted band around -12 dBFS.
 8. Save your setup with the preset controls in the top strip.
@@ -90,8 +92,8 @@ and is not reported to the host as plugin delay compensation.
 
 - **NAM model**: load, browse with the arrow buttons, unload, or open settings.
   The status line shows gain-match state and model size.
-- **Drive**: -24 to +24 dB into the model. NAM Match is measured before Drive,
-  so Drive intentionally pushes the capture harder.
+- **Drive**: -24 to +24 dB into the model. NAM output matching is measured before
+  Drive, so Drive intentionally pushes the capture harder.
 - **Out Level**: the block's contribution level after the model, match, EQ and
   band limit.
 - **NAM Settings**: FULL/LITE size for models that support it, plus three-band
@@ -106,7 +108,8 @@ and is not reported to the host as plugin delay compensation.
 - **IR A / IR B**: two cabinet/mic IR slots after the blocks are mixed. In mono,
   **MIX** crossfades between them. Stereo routing uses **L MIX** / **R MIX**, and
   three amps also shows **C MIX**. **IR A dB** and **IR B dB** trim each slot.
-- **CAB MATCH**: keeps cabinet/mic IRs A and B near unity level.
+- **CAB**: in the **OUTPUT MATCH** group, keeps cabinet/mic IRs A and B near
+  unity level.
 - **REVERB LEVEL**: a final room-IR stage after the output fold. The **REVERB
   LEVEL** dial is a dB send from -60 dB (off) to +12 dB, default 0 dB; the dry
   signal is never attenuated. At 0 dB a matched room sits about 12 dB below dry.
@@ -118,7 +121,8 @@ and is not reported to the host as plugin delay compensation.
 - Standalone CPU and latency readouts.
 - **BW2 / LR2 / LR4** crossover alignment selector for SPLIT mode, with a
   separate **Band Limit** toggle beside it.
-- **NAM Match**, **CAB Match** and **Reverb Match** master switches.
+- **OUTPUT MATCH** with independent **NAM**, **CAB** and **REVERB** master
+  switches.
 
 ## Noise gate
 

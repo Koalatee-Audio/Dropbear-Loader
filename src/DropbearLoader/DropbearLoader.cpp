@@ -773,7 +773,6 @@ constexpr float kFooterHeight = 32.f;
 constexpr float kPresetHeaderHeight = kFooterHeight;
 constexpr float kFooterSidePadding = 10.f;
 constexpr float kFooterStatusWidth = 190.f;
-constexpr float kFooterControlGap = 10.f;
 constexpr float kFooterButtonInset = 5.f;
 static_assert(kNumParams == StateFormat::kNumParams, "State format parameter count mismatch");
 
@@ -1364,8 +1363,8 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       WDL_String levelLabel;
       levelLabel.SetFormatted(16, "IR %c dB", slot == 0 ? 'A' : 'B');
       auto* pLevel = MakeEditableKnob(levelRect, slot == 0 ? kIRALevel : kIRBLevel, levelLabel.Get(), kSmallControlStyle);
-      pLevel->SetTooltip("Manual trim for this cabinet IR slot, applied after CAB MATCH. Use it when matching is off or "
-                         "when a capture needs a small level correction.");
+      pLevel->SetTooltip("Manual trim for this cabinet IR slot, applied after output matching. Use it when matching "
+                         "is off or when a capture needs a small level correction.");
       pGraphics->AttachControl(pLevel);
       mIRLevelControls[slot] = pLevel;
 
@@ -1414,8 +1413,8 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                             "dB below the dry signal; -60 dB is effectively off.");
           break;
         case 1:
-          pKnob->SetTooltip("Manual trim after REVERB MATCH and before REVERB LEVEL. Use it to correct an IR you "
-                            "personally find too hot or too quiet.");
+          pKnob->SetTooltip("Manual trim after the reverb output match and before REVERB LEVEL. Use it to correct an "
+                            "IR you personally find too hot or too quiet.");
           break;
         case 2:
           pKnob->SetTooltip("High-pass filter after the reverb convolution. 20 Hz is fully open.");
@@ -1471,21 +1470,30 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const float footerButtonTop = footer.T + kFooterButtonInset;
     const float footerButtonBottom = footer.B - kFooterButtonInset;
 
-    // Status stays left aligned at the edge. The crossover methods get their
-    // own labelled group; the right block owns the global gain-match flags.
+    // Three footer columns: status at the left edge, the complete band-split
+    // group centred, and the output-match block aligned to the right edge.
     const IRECT footerStatus(footer.L + kFooterSidePadding, footerButtonTop,
                              footer.L + kFooterSidePadding + kFooterStatusWidth, footerButtonBottom);
-    const IRECT footerSettings(footerStatus.R + kFooterControlGap, footer.T,
-                               footer.R - kFooterSidePadding, footer.B);
-    constexpr float kFooterSplitWidth = 260.f;
     constexpr float kFooterBandLimitWidth = 92.f;
     constexpr float kFooterGroupGap = 8.f;
-    const IRECT footerSplit(footerSettings.L, footerButtonTop,
-                            footerSettings.L + kFooterSplitWidth, footerButtonBottom);
+
+    const char* const methodLabels[] = {"BW2", "LR2", "LR4"};
+    const char* const matchLabels[] = {"NAM", "CAB", "REVERB"};
+    const float footerSplitLabelWidth = FooterLabelWidth(*pGraphics, kFlagText, "BAND SPLIT");
+    const float footerSplitStripWidth = FooterSegmentWidth(*pGraphics, kFlagText, methodLabels, 3) * 3.f;
+    const float footerSplitGroupWidth =
+      footerSplitLabelWidth + footerSplitStripWidth + kFooterGroupGap + kFooterBandLimitWidth;
+    const float footerMatchWidth = FooterLabelWidth(*pGraphics, kFlagText, "OUTPUT MATCH")
+                                   + FooterSegmentWidth(*pGraphics, kFlagText, matchLabels, 3) * 3.f;
+
+    const float footerSplitLeft = footer.MW() - footerSplitGroupWidth * 0.5f;
+    const IRECT footerSplit(footerSplitLeft, footerButtonTop,
+                            footerSplitLeft + footerSplitLabelWidth + footerSplitStripWidth,
+                            footerButtonBottom);
     const IRECT footerBandLimit(footerSplit.R + kFooterGroupGap, footerButtonTop,
                                 footerSplit.R + kFooterGroupGap + kFooterBandLimitWidth, footerButtonBottom);
-    const IRECT footerRight(footerBandLimit.R + kFooterControlGap, footerButtonTop,
-                            footerSettings.R, footerButtonBottom);
+    const IRECT footerRight(footer.R - kFooterSidePadding - footerMatchWidth, footerButtonTop,
+                            footer.R - kFooterSidePadding, footerButtonBottom);
 
     auto* pStatus = new StatusIconsControl(footerStatus);
 #if defined(APP_API)
@@ -1498,7 +1506,6 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     pGraphics->AttachControl(pStatus);
 #endif
 
-    const char* methodLabels[] = {"BW2", "LR2", "LR4"};
     mFooterSplitMethodControl = new FooterSplitMethodControl(footerSplit, kCrossoverAlign, methodLabels, kFlagText,
                                                              kPostFilterColor, kButtonOffColor);
     mFooterSplitMethodControl->SetTooltip(
@@ -1517,8 +1524,8 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     mFooterMatchControl = new FooterMatchControl(footerRight, kNamGainMatch, kIRGainMatch, kReverbMatchEnable,
                                                  kFlagText, kPostFilterColor, kButtonOffColor);
     mFooterMatchControl->SetTooltip(
-      "NAM MATCH measures each model once. CAB MATCH measures cabinet IRs A/B once for unity output. REVERB MATCH "
-      "measures the final reverb IR to a calibrated ambience level.");
+      "OUTPUT MATCH has three independent switches: NAM measures each model once, CAB measures cabinet IRs A/B once "
+      "for unity output, and REVERB measures the final reverb IR to a calibrated ambience level.");
     pGraphics->AttachControl(mFooterMatchControl, kCtrlFooterMatch);
 
     // Settings layers are attached last so they draw above every panel. The
