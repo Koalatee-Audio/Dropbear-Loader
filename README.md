@@ -17,7 +17,7 @@ amps or as a multi-band crossover chain.
    set levels manually.
 5. Optionally load cabinet/mic IRs with **LOAD IR A** / **LOAD IR B**. Use **MIX**
    (or **L MIX** / **R MIX** in stereo) to balance them.
-6. Optionally load a room IR in the separate **REVERB LEVEL** block. Leave
+6. Optionally load a room IR in the separate **REVERB** block. Leave
    **REVERB** on in the **OUTPUT MATCH** group so different rooms start at a
    similar ambience level.
 7. Watch the **IN** and **OUT** meters and set **INPUT**/**OUTPUT** so the RMS
@@ -87,6 +87,13 @@ and is not reported to the host as plugin delay compensation.
 - **IN meter** shows the signal after the gate and INPUT gain, i.e. what the
   models receive. **OUT** shows the final post-output-gain, post-reverb signal.
 - **GATE**: enable/disable the gate and set its raw-input dBFS threshold.
+- **Auto level** (icon beside a dial's dB value): re-measures offline and sets
+  that dial to the exact value that matches the section's default volume; an
+  unchanged section snaps its dial back to 0.0 dB. The **OUTPUT** dial's
+  button targets the plain signal right after the INPUT knob - feeding -12
+  dBFS leaves the OUT meter around -12 dBFS again, assuming your input peaks
+  around the -12 dBFS target the IN meter highlights. Measurements run in
+  the background; the button lights up while one is running.
 
 ### Per block
 
@@ -95,7 +102,9 @@ and is not reported to the host as plugin delay compensation.
 - **Drive**: -24 to +24 dB into the model. NAM output matching is measured before
   Drive, so Drive intentionally pushes the capture harder.
 - **Out Level**: the block's contribution level after the model, match, EQ and
-  band limit.
+  band limit. Its **auto level** button sets the dial to the exact value that
+  restores the block's default volume (Drive 0 dB, flat NAM EQ, POST COMP off);
+  unchanged settings snap it to 0.0 dB.
 - **NAM Settings**: FULL/LITE size for models that support it, plus three-band
   EQ: 120 Hz low shelf, 1.2 kHz bell and 5 kHz high shelf, each ±15 dB.
 - **Mute / Solo**: audition blocks. Mute always wins.
@@ -108,13 +117,18 @@ and is not reported to the host as plugin delay compensation.
 - **IR A / IR B**: two cabinet/mic IR slots after the blocks are mixed. In mono,
   **MIX** crossfades between them. Stereo routing uses **L MIX** / **R MIX**, and
   three amps also shows **C MIX**. **IR A dB** and **IR B dB** trim each slot.
+  **IR OUT** trims the whole stage, and its **auto level** button sets the dial
+  to the exact value that restores the stage's default volume (IR IN 0 dB,
+  default blend, 0 dB slot trims); unchanged settings snap it to 0.0 dB.
 - **CAB**: in the **OUTPUT MATCH** group, keeps cabinet/mic IRs A and B near
   unity level.
-- **REVERB LEVEL**: a final room-IR stage after the output fold. The **REVERB
-  LEVEL** dial is a dB send from -60 dB (off) to +12 dB, default 0 dB; the dry
+- **REVERB OUT**: a final room-IR stage after the output fold. The **REVERB
+  OUT** dial is a dB send from -60 dB (off) to +12 dB, default 0 dB; the dry
   signal is never attenuated. At 0 dB a matched room sits about 12 dB below dry.
   **IR TRIM** adds ±24 dB of manual correction after matching. **HIGH PASS** and
-  **LOW PASS** shape the reverb tail.
+  **LOW PASS** shape the reverb tail. The **auto level** button sets the dial to
+  the exact value that restores the wet send's default volume (IR TRIM 0 dB,
+  fully open filters); unchanged settings snap it to 0.0 dB.
 
 ### Footer
 

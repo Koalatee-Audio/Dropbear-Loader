@@ -212,7 +212,7 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   and its gain are swapped in together. The label shows `gain matching...`, then
   the measured correction (for example `match -4.2 dB`). It applies only to IR
   A/B, not to the reverb IR.
-- The separate **REVERB LEVEL** block sits directly under the IR block and runs
+- The separate **REVERB** block sits directly under the IR block and runs
   after the output fold, so it sees the finished stereo pair just before the
   host outputs and output meter. Load a mono or stereo `.wav` with **LOAD REVERB
   IR**; the filename turns blue when loaded.
@@ -224,7 +224,7 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 - **REVERB** is a separate toggle in the footer's **OUTPUT MATCH** group, on by
   default. It measures the reverb IR even while off, so switching it back on is
   immediate. ON applies the measured gain; OFF uses raw unity gain. **IR TRIM**
-  and **REVERB LEVEL** remain active either way. The status line shows `MATCH OFF`,
+  and **REVERB OUT** remain active either way. The status line shows `MATCH OFF`,
   `matching...`, `match +x.x dB`, and the trim value.
 - Reverb matching drives a private copy of the IR with a deterministic
   pink-noise-like reference at -12 dBFS RMS for 3 s, plus silence for up to 8 s
@@ -235,7 +235,7 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   sample peak would exceed -1 dBTP. Silent or invalid measurements are rejected.
   The gain is runtime-only: it is recomputed on IR path/load-counter, sample-rate
   and mono/stereo changes, never stored in state.
-- **REVERB LEVEL** is a wet send in dB, from -60 dB (effectively off) to +12 dB,
+- **REVERB OUT** is a wet send in dB, from -60 dB (effectively off) to +12 dB,
   default 0 dB. Dry is never attenuated; at 0 dB the matched wet signal targets
   12 LU below dry. Convolution keeps running at -60 dB so moving the control
   does not reset its tail. **IR TRIM** is a ±24 dB manual correction applied
@@ -243,7 +243,9 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   (20–5000 Hz) and **LOW PASS** (500–20000 Hz) shape the convolution output and
   are fully open at their defaults (20 Hz / 20 kHz); they are tone controls
   after the measured match, not part of the measurement. All four reverb dials
-  are disabled when no IR is loaded.
+  are disabled when no IR is loaded. The parameter's display name was renamed
+  from `Reverb Level` to `Reverb Out`; the parameter ID and state slot are
+  unchanged, so presets and host automation keep working.
 - NAM models and the two shared cabinet IR slots must be mono. The final reverb
   block accepts mono or stereo WAV IRs; other stereo WAV IR files are rejected
   with an error dialog. Routing stereo comes from the plugin's input/output
@@ -252,6 +254,74 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   the matching thread when it is on. The reverb IR is always parsed and measured
   on the matching thread. Either way it is swapped into the audio thread in
   `NamChain::ApplyStaging()`; the audio thread never blocks waiting for a load.
+
+## Auto level
+
+The small magic-wand icon beside a section's dB value readout re-measures
+that section offline and sets its output dial to the normalized value: the dial
+position at which the section plays its default volume. It is designed to
+compose with the footer's **OUTPUT MATCH** switches: matches normalise each
+loaded file once, auto level re-normalises the knob tweaks on top.
+
+- Buttons: one per block next to **OUT LEVEL**, one next to **IR OUT**, one
+  next to **REVERB OUT** and one next to the main **OUTPUT**. A running
+  measurement lights the button blue and disables it until the result lands.
+  A band button is disabled while its panel is inactive; the IR button waits
+  for pending A/B matches, the reverb button for a pending reverb match, and
+  the OUTPUT button for any pending model/IR match.
+- Clicks capture a frozen `AutoLevelSnapshot` (routing, every dial, loaded
+  paths and published match gains) and queue a job on the existing match
+  thread. A second click supersedes the running job via a per-slot generation
+  counter; the loser stops without touching published state. The finished
+  value is applied on the UI thread from `OnIdle()` through
+  `SetParameterValue()` and marks the preset dirty.
+- **OUT LEVEL**: renders the training sweep twice through a private copy of
+  the block (drive, model, NAM match gain, NAM EQ, band limit, post comp),
+  once with the current settings and once with the block defaults (Drive 0 dB,
+  flat EQ, comp off but its parameters kept, exactly like the audio path's
+  disabled state). OUT LEVEL lands on the absolute value that restores the
+  block's default volume, so unchanged settings snap the dial to 0.0 dB and
+  anything that made the block louder lands it at a negative value. Snapped to
+  the 0.1 dB dial grid, correction clamped to ±24 dB.
+- **IR OUT**: renders the sweep twice through private copies of the loaded IR
+  convolutions, with current IR IN / blend / slot trims versus the defaults
+  (IR IN 0 dB, the factory mix parameters for the active routing, 0 dB slot
+  trims). Per-path blends are folded like the output stage (including the
+  three-amp centre fold), so one number covers stereo and multi-amp routing.
+  IR OUT lands on the absolute default-volume value, snapped to the dial grid
+  and clamped to ±24 dB.
+- **REVERB OUT**: renders the pink-noise reference plus the full 8 s tail
+  twice through a private copy of the wet path (reverb IR, HP/LP, output-match
+  gain, trim), with the current IR TRIM / HIGH PASS / LOW PASS versus the
+  defaults (0 dB trim, fully open filters). The gated-loudness difference lands
+  REVERB OUT on the absolute value that restores the default wet send, so
+  unchanged settings snap the dial to 0.0 dB. Snapped to the dial grid,
+  correction clamped to ±24 dB.
+- **OUTPUT**: renders the whole chain once with a private copy of every stage
+  (splitter, per-block model + match + EQ + comp + level, mute/solo fades,
+  widening, the shared IR stage including IR OUT, the output fold at unity
+  OUTPUT gain, and the reverb send), using 3 s of pink noise plus a tail (8 s
+  when a reverb IR is loaded, else 0.25 s). The pink reference is scaled so
+  its sample peak reaches the IN meter's -12 dBFS target, which reproduces
+  material peaking in the meter's ideal band without sampling live input; the
+  non-linear captures then run at the level such material drives them to,
+  rather than the fixed -12 dBFS RMS match reference. The render's total
+  output power is compared against the reference's power, and OUTPUT is set
+  to cancel the chain's broadband RMS gain: feeding -12 dBFS material leaves
+  the OUT meter back around -12 dBFS, roughly the IN meter's reading. Power is
+  used rather than gated loudness so the dial follows the same RMS reference
+  as the NAM and CAB sweep matches instead of chasing the K-weighted
+  spectral shaping of cabs and EQ. This target is absolute, not relative to
+  the current dial; the gate sits before INPUT and is not part of the
+  measurement. Snapped to the dial grid and clamped to the ±48 dB dial
+  range.
+- Band and IR measurements use the same sweep and 0.25 s tail as
+  `DspUtils::MeasureSweepGain`. The reverb measurement reuses
+  `ReverbNormalizer`'s pink reference and gated loudness; the whole-chain
+  measurement reuses the same pink reference but compares broadband power, so
+  it follows the meters' RMS reference. Failures (a model or IR that cannot be
+  re-loaded, an ungated loudness) show the shared error dialog and leave the
+  dial untouched.
 
 ## Meters and gate
 

@@ -12,11 +12,13 @@
 #include <system_error>
 #include <vector>
 
+#include "AutoLevel.h"
 #include "BandCompressor.h"
 #include "BandSplitter.h"
 #include "DspUtils.h"
 #include "GainRange.h"
 #include "IPlugParameter.h"
+#include "MeterMath.h"
 #include "MeterMath.h"
 #include "config.h"
 #include "ModelSweep.h"
@@ -1075,6 +1077,176 @@ void TestReverbSendDbGain()
   CHECK_CLOSE(DspUtils::DbToAmp(12.0), 3.9810717055, 1e-9);
 }
 
+void TestAutoLevelSweepRelativeDb()
+{
+  // A processor that doubles gain in the current pass measures -6 dB against
+  // its own reference pass, regardless of the test signal's spectrum.
+  double relativeDb = 0.0;
+  const AutoLevel::RenderStatus status = AutoLevel::MeasureSweepRelativeDb(
+    48000.0, 256, 30.0, [](bool) {},
+    [](iplug::sample* buffer, int frames, bool reference) {
+      const iplug::sample gain = reference ? iplug::sample(1.0) : iplug::sample(2.0);
+
+      for (int i = 0; i < frames; i++)
+        buffer[i] *= gain;
+    },
+    []() { return false; }, relativeDb);
+
+  CHECK(status == AutoLevel::RenderStatus::Ok);
+  CHECK_CLOSE(relativeDb, -6.0206, 0.01);
+
+  // Differences beyond the caller's cap clamp instead of overflowing a dial.
+  const AutoLevel::RenderStatus clamped = AutoLevel::MeasureSweepRelativeDb(
+    48000.0, 256, 6.0, [](bool) {},
+    [](iplug::sample* buffer, int frames, bool reference) {
+      const iplug::sample gain = reference ? iplug::sample(1.0) : iplug::sample(100.0);
+
+      for (int i = 0; i < frames; i++)
+        buffer[i] *= gain;
+    },
+    []() { return false; }, relativeDb);
+
+  CHECK(clamped == AutoLevel::RenderStatus::Ok);
+  CHECK_CLOSE(relativeDb, -6.0, 1e-9);
+
+  // A cancelled render reports interruption and leaves no result behind.
+  const AutoLevel::RenderStatus interrupted = AutoLevel::MeasureSweepRelativeDb(
+    48000.0, 256, 30.0, [](bool) {}, [](iplug::sample*, int, bool) {}, []() { return true; }, relativeDb);
+
+  CHECK(interrupted == AutoLevel::RenderStatus::Interrupted);
+
+  // A silent section has no level to measure.
+  const AutoLevel::RenderStatus invalid = AutoLevel::MeasureSweepRelativeDb(
+    48000.0, 256, 30.0, [](bool) {},
+    [](iplug::sample* buffer, int frames, bool) {
+      for (int i = 0; i < frames; i++)
+        buffer[i] = iplug::sample(0.0);
+    },
+    []() { return false; }, relativeDb);
+
+  CHECK(invalid == AutoLevel::RenderStatus::Invalid);
+}
+
+void TestAutoLevelSweepStereoRelativeDb()
+{
+  // The stereo fold sums the L/R powers, so doubling both channels is the
+  // same -6 dB as the mono case.
+  double relativeDb = 0.0;
+  const AutoLevel::RenderStatus status = AutoLevel::MeasureSweepStereoRelativeDb(
+    48000.0, 256, 30.0, [](bool) {},
+    [](const iplug::sample* input, int frames, iplug::sample* outL, iplug::sample* outR, bool reference) {
+      const iplug::sample gain = reference ? iplug::sample(1.0) : iplug::sample(2.0);
+
+      for (int i = 0; i < frames; i++)
+      {
+        outL[i] = input[i] * gain;
+        outR[i] = input[i] * gain;
+      }
+    },
+    []() { return false; }, relativeDb);
+
+  CHECK(status == AutoLevel::RenderStatus::Ok);
+  CHECK_CLOSE(relativeDb, -6.0206, 0.01);
+
+  // Asymmetric gains average in the power sum: (2x, 1x) against (1x, 1x)
+  // gives a folded ratio of 2/5, 10*log10(2/5) dB.
+  const AutoLevel::RenderStatus asymmetric = AutoLevel::MeasureSweepStereoRelativeDb(
+    48000.0, 256, 30.0, [](bool) {},
+    [](const iplug::sample* input, int frames, iplug::sample* outL, iplug::sample* outR, bool reference) {
+      for (int i = 0; i < frames; i++)
+      {
+        outL[i] = input[i] * (reference ? iplug::sample(1.0) : iplug::sample(2.0));
+        outR[i] = input[i];
+      }
+    },
+    []() { return false; }, relativeDb);
+
+  CHECK(asymmetric == AutoLevel::RenderStatus::Ok);
+  CHECK_CLOSE(relativeDb, -3.9794, 0.01);
+}
+
+void TestAutoLevelPinkRenderAndLufs()
+{
+  const double sampleRate = 48000.0;
+
+  // The stereo reference is the mono pink reference duplicated at the match
+  // level.
+  const auto reference = AutoLevel::MakeStereoReference(sampleRate);
+  CHECK(reference.first.size() == reference.second.size());
+  CHECK(reference.first.size() == static_cast<size_t>(std::lround(3.0 * sampleRate)));
+  CHECK_CLOSE(Rms(reference.first, 0, static_cast<int>(reference.first.size())),
+              DspUtils::DbToAmp(ReverbNormalizer::kDefaultReferenceDb), 1e-3);
+
+  // The reference can be scaled to an arbitrary RMS, so a non-linear chain
+  // can be measured at its actual operating level.
+  const auto quiet = AutoLevel::MakeStereoReference(sampleRate, -24.0);
+  CHECK_CLOSE(Rms(quiet.first, 0, static_cast<int>(quiet.first.size())), DspUtils::DbToAmp(-24.0), 1e-3);
+
+  // The peak-targeted mapping puts the reference's peak exactly on the
+  // meter's -12 dBFS target, at whatever RMS that implies.
+  const double rmsForTargetPeak = AutoLevel::ReferenceRmsForPeakDb(sampleRate, MeterMath::kTargetDb);
+  const auto peaked = AutoLevel::MakeStereoReference(sampleRate, rmsForTargetPeak);
+  double peakedPeak = 0.0;
+  for (iplug::sample value : peaked.first)
+    peakedPeak = std::max(peakedPeak, std::abs(static_cast<double>(value)));
+  CHECK_CLOSE(20.0 * std::log10(peakedPeak), MeterMath::kTargetDb, 0.01);
+  CHECK(rmsForTargetPeak < MeterMath::kTargetDb);
+
+  // A half-gain section renders 3 s of pink plus the silence tail and lands
+  // 6 dB below a unity render of the same length in gated loudness.
+  std::vector<iplug::sample> currentL;
+  std::vector<iplug::sample> currentR;
+
+  const auto scaleCopy = [](const iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames,
+                            double gain) {
+    for (int i = 0; i < frames; i++)
+    {
+      outL[i] = static_cast<iplug::sample>(gain * input[i]);
+      outR[i] = static_cast<iplug::sample>(gain * input[i]);
+    }
+  };
+
+  const AutoLevel::RenderStatus status = AutoLevel::RenderPinkStereo(
+    sampleRate, 256, 0.25, ReverbNormalizer::kDefaultReferenceDb,
+    [&](const iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+      scaleCopy(input, outL, outR, frames, 0.5);
+    },
+    []() { return false; }, currentL, currentR);
+
+  CHECK(status == AutoLevel::RenderStatus::Ok);
+  CHECK(currentL.size() == reference.first.size() + static_cast<size_t>(std::lround(0.25 * sampleRate)));
+  CHECK(currentR.size() == currentL.size());
+
+  std::vector<iplug::sample> unityL;
+  std::vector<iplug::sample> unityR;
+
+  CHECK(AutoLevel::RenderPinkStereo(
+          sampleRate, 256, 0.25, ReverbNormalizer::kDefaultReferenceDb,
+          [&](const iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+            scaleCopy(input, outL, outR, frames, 1.0);
+          },
+          []() { return false; }, unityL, unityR) == AutoLevel::RenderStatus::Ok);
+
+  double deltaDb = 0.0;
+  CHECK(AutoLevel::LufsDeltaDb(currentL, currentR, unityL, unityR, sampleRate, deltaDb));
+  CHECK_CLOSE(deltaDb, 6.0206, 0.01);
+
+  // Silence is ungated and reports failure rather than a bogus delta.
+  const std::vector<iplug::sample> silent(reference.first.size(), iplug::sample(0));
+  CHECK(!AutoLevel::LufsDeltaDb(silent, silent, unityL, unityR, sampleRate, deltaDb));
+
+  // A cancelled render reports interruption and publishes no samples.
+  std::vector<iplug::sample> cancelledL;
+  std::vector<iplug::sample> cancelledR;
+  const AutoLevel::RenderStatus interrupted =
+    AutoLevel::RenderPinkStereo(sampleRate, 256, 0.25, ReverbNormalizer::kDefaultReferenceDb,
+                                [](const iplug::sample*, iplug::sample*, iplug::sample*, int) {},
+                                []() { return true; }, cancelledL, cancelledR);
+  CHECK(interrupted == AutoLevel::RenderStatus::Interrupted);
+  CHECK(cancelledL.empty());
+  CHECK(cancelledR.empty());
+}
+
 void TestStateRoundTrip()
 {
   constexpr int kNumParams = StateFormat::kNumParams;
@@ -1571,6 +1743,9 @@ int main()
   TestReverbNormalizerGainAndPeak();
   TestReverbNormalizerTailAndSilence();
   TestReverbSendDbGain();
+  TestAutoLevelSweepRelativeDb();
+  TestAutoLevelSweepStereoRelativeDb();
+  TestAutoLevelPinkRenderAndLufs();
   TestStateRoundTrip();
   TestStateV1Migration();
   TestPresetNameSanitizing();

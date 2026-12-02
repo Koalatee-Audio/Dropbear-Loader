@@ -28,6 +28,7 @@
 using namespace iplug;
 using namespace igraphics;
 
+class ActionButtonControl;
 class FooterMatchControl;
 class FooterSplitMethodControl;
 class OutputWidenSplitControl;
@@ -230,7 +231,15 @@ enum ECtrlTags
   kCtrlPresetRename,
   kCtrlPresetCreateFolder,
   // Standalone-only header cog for audio settings.
-  kCtrlAppSettings
+  kCtrlAppSettings,
+  // Auto-level icon buttons: three per-block OUT LEVELs, the shared IR OUT,
+  // the reverb wet send and the main OUTPUT knob.
+  kCtrlAutoLowLevel,
+  kCtrlAutoMidLevel,
+  kCtrlAutoHighLevel,
+  kCtrlAutoIROut,
+  kCtrlAutoReverbOut,
+  kCtrlAutoOutput
 };
 
 class DropbearLoader final : public iplug::Plugin
@@ -290,7 +299,80 @@ private:
   enum class MatchKind
   {
     Model,
-    IR
+    IR,
+    AutoLevel
+  };
+
+  /** Which dial an auto-level job recomputes. */
+  enum class AutoLevelTarget
+  {
+    BandOut,
+    IROut,
+    ReverbOut,
+    MasterOut
+  };
+
+  // Auto-level slots: bands 0-2, shared IR, reverb, main output.
+  static constexpr int kNumAutoLevelSlots = 6;
+  static constexpr int kAutoSlotIROut = 3;
+  static constexpr int kAutoSlotReverbOut = 4;
+  static constexpr int kAutoSlotMasterOut = 5;
+
+  /**
+   * Frozen copy of every setting an auto-level render needs. Captured on the
+   * UI thread when the button is clicked, so a running measurement is immune
+   * to later knob moves; a newer click supersedes it via the generation.
+   */
+  struct AutoLevelSnapshot
+  {
+    DspUtils::RoutingLayout layout;
+    double sampleRate = 48000.0;
+    bool inputStereo = false;
+    bool outputStereo = false;
+    int splitMode = 0;
+    int crossoverAlign = 2;
+    double lowSplitHz = 250.0;
+    double highSplitHz = 3000.0;
+    bool postFilter = true;
+    bool widenEnable = false;
+    double widenMs = 5.0;
+
+    bool namMatch = true;
+    bool lite[kNumBands] = {false, false, false};
+    double driveDb[kNumBands] = {0.0, 0.0, 0.0};
+    double levelDb[kNumBands] = {0.0, 0.0, 0.0};
+    double eqDb[kNumBands][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    bool compEnable[kNumBands] = {false, false, false};
+    double compAttackMs[kNumBands] = {3.0, 3.0, 3.0};
+    double compReleaseMs[kNumBands] = {600.0, 600.0, 600.0};
+    double compRatio[kNumBands] = {4.0, 4.0, 4.0};
+    double compAmount[kNumBands] = {60.0, 60.0, 60.0};
+    double compMix[kNumBands] = {100.0, 100.0, 100.0};
+    bool mute[kNumBands] = {false, false, false};
+    bool solo[kNumBands] = {false, false, false};
+    bool irBypass[kNumBands] = {false, false, false};
+    double namGain[kNumBands] = {1.0, 1.0, 1.0};
+    std::string modelPaths[kNumBands];
+
+    bool irMatch = true;
+    double irInDb = 0.0;
+    double irOutDb = 0.0;
+    double monoMixPercent = 50.0;
+    double leftMixPercent = 0.0;
+    double rightMixPercent = 100.0;
+    double centerMixPercent = 50.0;
+    double irSlotLevelDb[kNumIRSlots] = {0.0, 0.0};
+    double irGain[kNumIRSlots] = {1.0, 1.0};
+    std::string irPaths[kNumIRSlots];
+
+    bool reverbMatch = true;
+    bool reverbStereo = false;
+    double reverbLevelDb = 0.0;
+    double reverbTrimDb = 0.0;
+    double reverbHighPassHz = 20.0;
+    double reverbLowPassHz = 20000.0;
+    double reverbGain = 1.0;
+    std::string reverbPath;
   };
 
   struct MatchJob
@@ -310,6 +392,11 @@ private:
     // keeps playing, so its label and arrow position must stay in sync.
     std::string previousPath;
     int previousCounter = 0;
+    // Auto-level only: which dial to recompute and the frozen settings.
+    AutoLevelTarget autoTarget = AutoLevelTarget::BandOut;
+    int autoSlot = 0;
+    int autoBand = 0;
+    std::unique_ptr<AutoLevelSnapshot> autoSnapshot;
   };
 
   void LoadFile(int band);
@@ -463,6 +550,27 @@ private:
   void RunIRMatch(const MatchJob& job);
   void RunReverbMatch(const MatchJob& job);
 
+  // Per-section auto level: an offline render of that section on the match
+  // thread, applied to the section's output dial from OnIdle().
+  AutoLevelSnapshot CaptureAutoLevelSnapshot();
+  void RequestAutoLevel(int slot);
+  void RunAutoLevelMatch(const MatchJob& job);
+  void FlushAutoLevelResults();
+  void UpdateAutoLevelButtonStates();
+  int AutoLevelParamForSlot(int slot) const;
+
+  // The four section renders. Each returns false and fills \p error on
+  // failure; "interrupted" (superseded or shutting down) returns false with an
+  // empty \p error so no dialog is shown.
+  bool MeasureAutoLevelBand(const AutoLevelSnapshot& snapshot, int band, const std::function<bool()>& isCancelled,
+                            double& levelDbOut, std::string& error);
+  bool MeasureAutoLevelIR(const AutoLevelSnapshot& snapshot, const std::function<bool()>& isCancelled,
+                          double& irOutDbOut, std::string& error);
+  bool MeasureAutoLevelReverb(const AutoLevelSnapshot& snapshot, const std::function<bool()>& isCancelled,
+                              double& reverbOutDbOut, std::string& error);
+  bool MeasureAutoLevelMaster(const AutoLevelSnapshot& snapshot, const std::function<bool()>& isCancelled,
+                              double& outputDbOut, std::string& error);
+
   // Each path owns its DSP state. In the original both-mono mode only path 0
   // runs; its result is copied to every output, so that path is unchanged.
   // Three DSP paths are allocated so three-amp mode can run independent L/C/R
@@ -532,6 +640,15 @@ private:
   std::deque<MatchJob> mMatchThreadQueue;
   std::atomic<bool> mMatchThreadStop{false};
   std::atomic<bool> mShuttingDown{false};
+
+  // Auto-level state, one slot per button: bands 0-2, IR OUT, REVERB OUT and
+  // the main OUTPUT. The generation supersedes a running measurement; the
+  // result is applied on the UI thread from OnIdle().
+  std::atomic<int> mAutoLevelGeneration[kNumAutoLevelSlots];
+  std::atomic<bool> mAutoLevelPending[kNumAutoLevelSlots];
+  std::atomic<bool> mAutoLevelResultReady[kNumAutoLevelSlots];
+  std::atomic<double> mAutoLevelResultDb[kNumAutoLevelSlots];
+  ActionButtonControl* mAutoLevelButtons[kNumAutoLevelSlots] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
 
   WDL_String mModelPaths[kNumBands];
   // Indexes 0/1 are shared IR A/B; index 2 is the final reverb IR.

@@ -1,4 +1,5 @@
 #include "DropbearLoader.h"
+#include "AutoLevel.h"
 #include "DspUtils.h"
 #include "GainRange.h"
 #include "IPlug_include_in_plug_src.h"
@@ -83,6 +84,9 @@ const IText kRemixIconText(14.f, IColor(255, 236, 238, 242), "RemixIcon");
 // Square icon buttons use a slightly larger, explicitly centered glyph so the
 // filled close-circle and cog read clearly at 26 px.
 const IText kRemixIconButtonText(16.f, IColor(255, 242, 244, 248), "RemixIcon", EAlign::Center, EVAlign::Middle);
+// Auto-level buttons sit beside a knob's value readout, so they are the
+// smallest squares in the UI. The magic wand reads as "normalize this".
+const IText kAutoLevelIconText(13.f, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
 
 // The iPlug2 default indicator arc is black, which disappears on our dark
 // panels. kX1 is the knob's indicator-track color in IVStyle; we reuse it for
@@ -543,6 +547,7 @@ const int kStepTags[3][2] = {
   {kCtrlHighPrev, kCtrlHighNext},
 };
 const int kBandHeaderTags[3] = {kCtrlLowHeader, kCtrlMidHeader, kCtrlHighHeader};
+const int kBandAutoLevelTags[3] = {kCtrlAutoLowLevel, kCtrlAutoMidLevel, kCtrlAutoHighLevel};
 const int kSharedIRLabelTags[2] = {kCtrlSharedIRLabelA, kCtrlSharedIRLabelB};
 const int kSharedIRLoadTags[2] = {kCtrlSharedIRLoadA, kCtrlSharedIRLoadB};
 const int kSharedIRStepTags[2][2] = {
@@ -703,6 +708,22 @@ IControl* AttachFlag(IGraphics* pGraphics, const IRECT& bounds, int paramIdx, co
   return pFlag;
 }
 
+// Auto-level icon button: a small square tucked into the bottom-right corner
+// of a knob's cell, beside the editable dB value readout. The caller supplies
+// the slot action (it owns the plugin pointer) and keeps the returned pointer
+// so topology/match updates can dim it and the pending state can light it up
+// while the offline measurement runs.
+ActionButtonControl* AttachAutoLevelButton(IGraphics* pGraphics, int tag, const IRECT& knobCell,
+                                            const char* tooltip, IActionFunction action)
+{
+  const IRECT button(knobCell.R - 17.f, knobCell.B - 17.f, knobCell.R - 1.f, knobCell.B - 1.f);
+  auto* pButton =
+    new ActionButtonControl(button, action, ICON_RI_MAGIC_FILL, kButtonOffColor, kAutoLevelIconText, false);
+  pButton->SetTooltip(tooltip);
+  pGraphics->AttachControl(pButton, tag);
+  return pButton;
+}
+
 struct FileRowTags
 {
   int prev = -1;
@@ -843,6 +864,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     mIRMatchGeneration[slot].store(0);
   }
 
+  for (int slot = 0; slot < kNumAutoLevelSlots; slot++)
+  {
+    mAutoLevelGeneration[slot].store(0);
+    mAutoLevelPending[slot].store(false);
+    mAutoLevelResultReady[slot].store(false);
+    mAutoLevelResultDb[slot].store(0.0);
+  }
+
   GetParam(kInputGain)->InitDouble("Input", 0.0, GainRange::kMinDb, GainRange::kMaxDb, GainRange::kStepDb, "dB");
   GetParam(kLowSplit)->InitDouble("Low Split", 250.0, 40.0, 2000.0, 1.0, "Hz");
   GetParam(kHighSplit)->InitDouble("High Split", 3000.0, 400.0, 16000.0, 1.0, "Hz");
@@ -904,7 +933,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
   // Final reverb IR. The send is calibrated so 0 dB places the matched wet
   // signal about 12 dB below the dry signal. Filter corners start fully open.
-  GetParam(kReverbLevelDb)->InitDouble("Reverb Level", 0.0, -60.0, 12.0, 0.1, "dB");
+  GetParam(kReverbLevelDb)->InitDouble("Reverb Out", 0.0, -60.0, 12.0, 0.1, "dB");
   GetParam(kReverbIRLowPassHz)
     ->InitDouble("Reverb Low Pass", ReverbStage::kDefaultLowPassHz, ReverbStage::kMinLowPassHz,
                  ReverbStage::kMaxLowPassHz, 1.0, "Hz");
@@ -1125,6 +1154,15 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       pGraphics->AttachControl(pKnob);
     }
 
+    mAutoLevelButtons[kAutoSlotMasterOut] = AttachAutoLevelButton(
+      pGraphics, kCtrlAutoOutput, ColumnRect(knobArea, 4, 5, 12.f),
+      "Auto level: measures the whole chain offline and sets OUTPUT so the final level matches what is entering "
+      "right after the INPUT knob - roughly the same dBFS on the OUT meter as on the IN meter. The measurement "
+      "assumes your input peaks around the -12 dBFS target the IN meter highlights. Drive, models, NAM EQ, "
+      "compressors, IRs, widening and the reverb are all included; the gate sits before INPUT and is not "
+      "measured. The button lights up while the background measurement runs.",
+      [this](IControl*) { RequestAutoLevel(kAutoSlotMasterOut); });
+
     const IRECT gateCell = ColumnRect(knobArea, 1, 5, 12.f);
     auto* pGate = new SplitButtonControl(
       IRECT(gateCell.MW() - 48.f, topButtonBottom - 22.f, gateCell.MW() + 48.f, topButtonBottom), kGateEnable, "GATE",
@@ -1236,6 +1274,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       pLevel->SetTooltip("This band's contribution level, applied just before the bands are summed");
       pGraphics->AttachControl(pLevel);
 
+      mAutoLevelButtons[b] = AttachAutoLevelButton(
+        pGraphics, kBandAutoLevelTags[b], levelKnob,
+        "Auto level: re-measures this block offline and sets OUT LEVEL to the exact value that restores the block's "
+        "default volume - Drive 0 dB, flat NAM EQ, POST COMP off. Unchanged settings snap the dial to 0.0 dB; "
+        "tweaks that made the block louder land it at a negative value. The button lights up while the background "
+        "measurement runs.",
+        [this, b](IControl*) { RequestAutoLevel(b); });
+
       const IRECT flagColumn(content.R - 88.f, content.T, content.R, content.T + knobHeight);
       // Four compact rows leave room for POST COMP in the same right-hand
       // column, directly below BYPASS IR. Model size moved into NAM settings.
@@ -1313,8 +1359,17 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const IRECT sharedKnobArea(sharedInner.L, sharedInner.T + 14.f, sharedInner.L + 420.f, sharedInner.T + 110.f);
     pGraphics->AttachControl(MakeEditableKnob(SmallKnobCell(sharedKnobArea, 0, 5), kSharedIRIn, "IR IN",
                                                kSmallControlStyle));
-    pGraphics->AttachControl(MakeEditableKnob(SmallKnobCell(sharedKnobArea, 1, 5), kSharedIROut, "IR OUT",
-                                               kSmallControlStyle));
+    auto* pIROut = MakeEditableKnob(SmallKnobCell(sharedKnobArea, 1, 5), kSharedIROut, "IR OUT", kSmallControlStyle);
+    pIROut->SetTooltip("Output trim for the whole shared IR stage, applied after both slots are blended");
+    pGraphics->AttachControl(pIROut);
+
+    mAutoLevelButtons[kAutoSlotIROut] = AttachAutoLevelButton(
+      pGraphics, kCtrlAutoIROut, SmallKnobCell(sharedKnobArea, 1, 5),
+      "Auto level: re-measures the shared IR stage offline and sets IR OUT to the exact value that restores the "
+      "stage's default volume - IR IN 0 dB, the default A/B blend and 0 dB slot trims. Unchanged settings snap the "
+      "dial to 0.0 dB; tweaks that made the stage louder land it at a negative value. The button lights up while "
+      "the background measurement runs.",
+      [this](IControl*) { RequestAutoLevel(kAutoSlotIROut); });
     const IRECT mixCellLeft = SmallKnobCell(sharedKnobArea, 2, 5);
     const IRECT mixCellCenter = SmallKnobCell(sharedKnobArea, 4, 5);
     const IRECT mixSpan(mixCellLeft.L, mixCellLeft.T, mixCellCenter.R, mixCellCenter.B);
@@ -1391,14 +1446,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       pGraphics->AttachControl(pClear, kSharedIRClearTags[slot]);
     }
 
-    // Final reverb gets its own panel below the shared IR block. REVERB LEVEL is
+    // Final reverb gets its own panel below the shared IR block. REVERB OUT is
     // a calibrated wet send added on top of the dry output, not a crossfade.
     pGraphics->AttachControl(new RoundedPanelControl(reverbRow, kPanelColor, kPanelBorderColor));
 
     const IRECT reverbInner = reverbRow.GetPadded(-10.f);
     const IRECT reverbKnobArea(reverbInner.L, reverbInner.T + 3.f, reverbInner.L + 432.f, reverbInner.B);
     const int reverbKnobParams[4] = {kReverbLevelDb, kReverbTrimDb, kReverbIRHighPassHz, kReverbIRLowPassHz};
-    const char* const reverbKnobLabels[4] = {"REVERB LEVEL", "IR TRIM", "HIGH PASS", "LOW PASS"};
+    const char* const reverbKnobLabels[4] = {"REVERB OUT", "IR TRIM", "HIGH PASS", "LOW PASS"};
     IControl* reverbKnobs[4] = {nullptr, nullptr, nullptr, nullptr};
 
     for (int i = 0; i < 4; i++)
@@ -1413,8 +1468,8 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                             "dB below the dry signal; -60 dB is effectively off.");
           break;
         case 1:
-          pKnob->SetTooltip("Manual trim after the reverb output match and before REVERB LEVEL. Use it to correct an "
-                            "IR you personally find too hot or too quiet.");
+          pKnob->SetTooltip("Manual trim after the reverb output match and before REVERB OUT. Use it to correct "
+                            "an IR you personally find too hot or too quiet.");
           break;
         case 2:
           pKnob->SetTooltip("High-pass filter after the reverb convolution. 20 Hz is fully open.");
@@ -1427,6 +1482,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       pGraphics->AttachControl(pKnob);
       reverbKnobs[i] = pKnob;
     }
+
+    mAutoLevelButtons[kAutoSlotReverbOut] = AttachAutoLevelButton(
+      pGraphics, kCtrlAutoReverbOut, ColumnRect(reverbKnobArea, 0, 4, 10.f),
+      "Auto level: re-measures the reverb wet path offline and sets REVERB OUT to the exact value that restores the "
+      "wet send's default volume - IR TRIM 0 dB with fully open HIGH PASS and LOW PASS. Unchanged settings snap the "
+      "dial to 0.0 dB; tweaks that made the reverb louder land it at a negative value. The button lights up while "
+      "the background measurement runs.",
+      [this](IControl*) { RequestAutoLevel(kAutoSlotReverbOut); });
 
     mReverbLevelControl = reverbKnobs[0];
     mReverbTrimControl = reverbKnobs[1];
@@ -3983,6 +4046,10 @@ void DropbearLoader::OnIdle()
   // matching.
   UpdateMatching();
 
+  // Apply finished auto-level measurements before the label refresh below
+  // restores their buttons in the same idle pass.
+  FlushAutoLevelResults();
+
   // Missing files are reported on the UI thread, one prompt per idle pass.
   FlushFileRecovery();
 
@@ -4844,6 +4911,9 @@ void DropbearLoader::UpdateBandUi()
   pGraphics->DisableControl(kHighSplit, ampMode || splitMode < 2);
   pGraphics->DisableControl(kCrossoverAlign, ampMode);
   pGraphics->DisableControl(kPostFilter, ampMode);
+
+  // Topology changes re-activate or grey out the per-block auto-level buttons.
+  UpdateAutoLevelButtonStates();
 }
 
 void DropbearLoader::UpdateGateUi()
@@ -5212,6 +5282,10 @@ void DropbearLoader::UpdateFileLabels()
     }
   }
 
+  // Label refreshes run whenever a match or auto-level measurement settles, so
+  // they are also the natural place to reconcile the auto-level buttons.
+  UpdateAutoLevelButtonStates();
+
   UpdateRoutingUi();
 }
 
@@ -5521,7 +5595,13 @@ void DropbearLoader::MatchThreadFn()
       mMatchThreadQueue.pop_front();
     }
 
-    if (job.kind == MatchKind::IR)
+    if (job.kind == MatchKind::AutoLevel)
+    {
+      // Skip jobs that a newer auto-level click has already superseded.
+      if (job.generation == mAutoLevelGeneration[job.autoSlot].load())
+        RunAutoLevelMatch(job);
+    }
+    else if (job.kind == MatchKind::IR)
     {
       // Skip jobs that a newer load has already superseded.
       if (job.generation == mIRMatchGeneration[job.irSlot].load())
@@ -5816,6 +5896,1179 @@ void DropbearLoader::RunReverbMatch(const MatchJob& job)
   mIRMatchPending[slot].store(false);
   mIRMatchFailed[slot].store(false);
   mNeedsLabelUpdate.store(true);
+}
+
+// ----------------------------------------------------------------------------
+// Per-section auto level
+// ----------------------------------------------------------------------------
+// Each button re-renders its section offline on the matching thread: once with
+// the current settings and once with the section's defaults (band: Drive 0 dB,
+// flat NAM EQ, POST COMP off; IR: IR IN 0 dB, default blend, 0 dB slot trims;
+// reverb: IR TRIM 0 dB, open filters; master: one render against the raw
+// reference). The dial then lands on the absolute normalized value: unchanged
+// settings snap it back to 0.0 dB, and anything that made the section louder
+// lands it at a negative dB value.
+
+namespace
+{
+// Band/IR/reverb corrections are capped like the matches they compose with;
+// the master dial is capped by its own ±48 dB parameter range.
+constexpr double kAutoLevelMaxCorrectionDb = 24.0;
+
+// Results land on the 0.1 dB dial grid so the readouts match what dragging
+// produces.
+inline double SnapToDialGrid(double valueDb)
+{
+  return std::round(valueDb * 10.0) / 10.0;
+}
+} // namespace
+
+DropbearLoader::AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
+{
+  AutoLevelSnapshot snapshot;
+
+  snapshot.sampleRate = CurrentSampleRate();
+  snapshot.layout = GetRoutingLayout();
+  snapshot.inputStereo = GetParam(kInputStereoMode)->Value() > 0.5;
+  snapshot.outputStereo = GetParam(kOutputStereoMode)->Value() > 0.5;
+  snapshot.splitMode = std::clamp(static_cast<int>(std::lround(GetParam(kSplitMode)->Value())), 0, 2);
+  snapshot.crossoverAlign = std::clamp(static_cast<int>(std::lround(GetParam(kCrossoverAlign)->Value())), 0, 2);
+  snapshot.lowSplitHz = GetParam(kLowSplit)->Value();
+  snapshot.highSplitHz = GetParam(kHighSplit)->Value();
+  snapshot.postFilter = GetParam(kPostFilter)->Value() > 0.5;
+  snapshot.widenEnable = GetParam(kWidenEnable)->Value() > 0.5;
+  snapshot.widenMs = GetParam(kWidenDelayMs)->Value();
+
+  snapshot.namMatch = GetParam(kNamGainMatch)->Value() > 0.5;
+  snapshot.irMatch = GetParam(kIRGainMatch)->Value() > 0.5;
+  snapshot.reverbMatch = GetParam(kReverbMatchEnable)->Value() > 0.5;
+  snapshot.reverbStereo = mReverbIRStereo.load(std::memory_order_acquire);
+
+  for (int b = 0; b < kNumBands; b++)
+  {
+    snapshot.lite[b] = GetParam(kLiteParams[b])->Value() > 0.5;
+    snapshot.driveDb[b] = GetParam(kDriveParams[b])->Value();
+    snapshot.levelDb[b] = GetParam(kLevelParams[b])->Value();
+
+    for (int e = 0; e < 3; e++)
+      snapshot.eqDb[b][e] = GetParam(kEqParams[b][e])->Value();
+
+    snapshot.compEnable[b] = GetParam(kCompParams[b][kCompEnableCtl])->Value() > 0.5;
+    snapshot.compAttackMs[b] = GetParam(kCompParams[b][kCompAttackCtl])->Value();
+    snapshot.compReleaseMs[b] = GetParam(kCompParams[b][kCompReleaseCtl])->Value();
+    snapshot.compRatio[b] = GetParam(kCompParams[b][kCompRatioCtl])->Value();
+    snapshot.compAmount[b] = GetParam(kCompParams[b][kCompAmountCtl])->Value();
+    snapshot.compMix[b] = GetParam(kCompParams[b][kCompMixCtl])->Value();
+    snapshot.mute[b] = GetParam(kMuteParams[b])->Value() > 0.5;
+    snapshot.solo[b] = GetParam(kSoloParams[b])->Value() > 0.5;
+    snapshot.irBypass[b] = GetParam(kIRBypassParams[b])->Value() > 0.5;
+    snapshot.namGain[b] = mNamMatchedGain[b].load(std::memory_order_acquire);
+  }
+
+  snapshot.irInDb = GetParam(kSharedIRIn)->Value();
+  snapshot.irOutDb = GetParam(kSharedIROut)->Value();
+  snapshot.monoMixPercent = GetParam(kSharedIRMix)->Value();
+  snapshot.leftMixPercent = GetParam(kIRMixLeft)->Value();
+  snapshot.rightMixPercent = GetParam(kIRMixRight)->Value();
+  snapshot.centerMixPercent = GetParam(kIRMixCenter)->Value();
+  snapshot.irSlotLevelDb[0] = GetParam(kIRALevel)->Value();
+  snapshot.irSlotLevelDb[1] = GetParam(kIRBLevel)->Value();
+  snapshot.irGain[0] = mIRMatchedGain[0].load(std::memory_order_acquire);
+  snapshot.irGain[1] = mIRMatchedGain[1].load(std::memory_order_acquire);
+
+  snapshot.reverbLevelDb = GetParam(kReverbLevelDb)->Value();
+  snapshot.reverbTrimDb = GetParam(kReverbTrimDb)->Value();
+  snapshot.reverbHighPassHz = GetParam(kReverbIRHighPassHz)->Value();
+  snapshot.reverbLowPassHz = GetParam(kReverbIRLowPassHz)->Value();
+    snapshot.reverbGain = mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire);
+
+  {
+    std::lock_guard<std::mutex> lock(mPathMutex);
+
+    for (int b = 0; b < kNumBands; b++)
+      snapshot.modelPaths[b] = mModelPaths[b].Get() != nullptr ? mModelPaths[b].Get() : "";
+
+    for (int slot = 0; slot < kNumIRSlots; slot++)
+      snapshot.irPaths[slot] = mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
+
+    snapshot.reverbPath = mSharedIRPaths[kReverbIRSlot].Get() != nullptr ? mSharedIRPaths[kReverbIRSlot].Get() : "";
+  }
+
+  return snapshot;
+}
+
+void DropbearLoader::RequestAutoLevel(int slot)
+{
+  if (slot < 0 || slot >= kNumAutoLevelSlots || mShuttingDown.load(std::memory_order_acquire))
+    return;
+
+  // A new click supersedes any running measurement for this slot.
+  const int generation = mAutoLevelGeneration[slot].fetch_add(1) + 1;
+
+  mAutoLevelResultReady[slot].store(false, std::memory_order_release);
+  mAutoLevelPending[slot].store(true, std::memory_order_release);
+
+  MatchJob job;
+  job.kind = MatchKind::AutoLevel;
+  job.generation = generation;
+  job.autoSlot = slot;
+  job.sampleRate = CurrentSampleRate();
+
+  if (slot < kNumBands)
+  {
+    job.autoTarget = AutoLevelTarget::BandOut;
+    job.autoBand = slot;
+  }
+  else if (slot == kAutoSlotIROut)
+  {
+    job.autoTarget = AutoLevelTarget::IROut;
+  }
+  else if (slot == kAutoSlotReverbOut)
+  {
+    job.autoTarget = AutoLevelTarget::ReverbOut;
+  }
+  else
+  {
+    job.autoTarget = AutoLevelTarget::MasterOut;
+  }
+
+  job.autoSnapshot = std::make_unique<AutoLevelSnapshot>(CaptureAutoLevelSnapshot());
+
+  {
+    std::lock_guard<std::mutex> lock(mMatchThreadMutex);
+    mMatchThreadQueue.push_back(std::move(job));
+  }
+
+  // Light the button immediately; the label refresh after completion restores
+  // it in the same pass that reports the new knob value.
+  UpdateAutoLevelButtonStates();
+  mMatchThreadCv.notify_one();
+}
+
+void DropbearLoader::RunAutoLevelMatch(const MatchJob& job)
+{
+  if (job.autoSnapshot == nullptr || mShuttingDown.load())
+    return;
+
+  const int slot = job.autoSlot;
+  const auto isCancelled = [this, slot, &job]() {
+    return mShuttingDown.load() || job.generation != mAutoLevelGeneration[slot].load();
+  };
+
+  double resultDb = 0.0;
+  std::string error;
+  bool ok = false;
+
+  switch (job.autoTarget)
+  {
+    case AutoLevelTarget::BandOut:
+      ok = MeasureAutoLevelBand(*job.autoSnapshot, job.autoBand, isCancelled, resultDb, error);
+      break;
+    case AutoLevelTarget::IROut:
+      ok = MeasureAutoLevelIR(*job.autoSnapshot, isCancelled, resultDb, error);
+      break;
+    case AutoLevelTarget::ReverbOut:
+      ok = MeasureAutoLevelReverb(*job.autoSnapshot, isCancelled, resultDb, error);
+      break;
+    case AutoLevelTarget::MasterOut:
+      ok = MeasureAutoLevelMaster(*job.autoSnapshot, isCancelled, resultDb, error);
+      break;
+  }
+
+  // A newer click (or shutdown) owns the flags now; drop this result silently.
+  if (isCancelled())
+    return;
+
+  if (ok)
+  {
+    mAutoLevelResultDb[slot].store(resultDb, std::memory_order_release);
+    mAutoLevelResultReady[slot].store(true, std::memory_order_release);
+  }
+  else if (!error.empty())
+  {
+    ReportLoadError("Auto level", error);
+  }
+
+  mAutoLevelPending[slot].store(false, std::memory_order_release);
+  mNeedsLabelUpdate.store(true, std::memory_order_release);
+}
+
+bool DropbearLoader::MeasureAutoLevelBand(const AutoLevelSnapshot& snapshot, int band,
+                                          const std::function<bool()>& isCancelled, double& levelDbOut,
+                                          std::string& error)
+{
+  if (band < 0 || band >= kNumBands)
+    return false;
+
+  const double sampleRate = snapshot.sampleRate > 0.0 ? snapshot.sampleRate : 48000.0;
+  const bool hasModel = !snapshot.modelPaths[band].empty();
+
+  // Private copy of this block's chain: the model with its measured match
+  // gain, the tone EQ, the band limit and the post comp. Drive is a scalar
+  // folded into each pass.
+  NamChain chain;
+  std::string stageError;
+
+  if (hasModel)
+  {
+    if (!chain.StageModel(snapshot.modelPaths[band].c_str(), sampleRate, kMatchBlockSize, stageError))
+    {
+      error = "This block's NAM model could not be loaded for the measurement: " + stageError;
+      return false;
+    }
+
+    chain.ApplyStaging();
+    chain.SetSlimmableSize(snapshot.lite[band] ? 0.0 : 1.0);
+    chain.Reset(sampleRate, kMatchBlockSize);
+  }
+
+  ToneEq eq;
+  BandCompressor comp;
+  BandSplitter splitter;
+
+  const bool postFilter = snapshot.postFilter && snapshot.layout.useCrossover;
+
+  eq.Reset(sampleRate);
+  comp.Reset(sampleRate);
+
+  if (postFilter)
+  {
+    splitter.Reset(sampleRate);
+    splitter.SetAlignment(snapshot.crossoverAlign);
+    splitter.SetCrossovers(snapshot.lowSplitHz, snapshot.highSplitHz, true);
+    splitter.SetSplitMode(snapshot.splitMode);
+  }
+
+  const auto resetSection = [&](bool) {
+    if (hasModel)
+      chain.Reset(sampleRate, kMatchBlockSize);
+
+    eq.Reset(sampleRate);
+    comp.Reset(sampleRate);
+
+    if (postFilter)
+      splitter.ResetPostFilters();
+  };
+
+  // One pass of the block: drive -> model -> match -> NAM EQ -> band limit ->
+  // post comp. OUT LEVEL itself is excluded; the measured difference moves
+  // that knob instead.
+  const auto processSection = [&](iplug::sample* buffer, int frames, bool reference) {
+    ScaleBlock(buffer, frames, static_cast<iplug::sample>(DspUtils::DbToAmp(reference ? 0.0 : snapshot.driveDb[band])));
+
+    if (hasModel)
+    {
+      chain.ProcessModel(buffer, frames);
+      ScaleBlock(buffer, frames, static_cast<iplug::sample>(snapshot.namMatch ? snapshot.namGain[band] : 1.0));
+
+      eq.SetGains(reference ? 0.0 : snapshot.eqDb[band][0], reference ? 0.0 : snapshot.eqDb[band][1],
+                  reference ? 0.0 : snapshot.eqDb[band][2]);
+      eq.Process(buffer, frames);
+    }
+
+    if (postFilter)
+      splitter.ProcessPostFilter(band, buffer, buffer, frames);
+
+    // The audio path keeps the comp's parameters while it is disabled, so
+    // only the enable flag differs between the two passes.
+    comp.SetEnabled(reference ? false : snapshot.compEnable[band]);
+    comp.SetParams(snapshot.compAttackMs[band], snapshot.compReleaseMs[band], snapshot.compRatio[band],
+                   snapshot.compAmount[band] / 100.0, snapshot.compMix[band] / 100.0);
+    comp.Process(buffer, frames);
+  };
+
+  double relativeDb = 0.0;
+  const AutoLevel::RenderStatus status =
+    AutoLevel::MeasureSweepRelativeDb(sampleRate, kMatchBlockSize, kAutoLevelMaxCorrectionDb, resetSection,
+                                      processSection, isCancelled, relativeDb);
+
+  if (status == AutoLevel::RenderStatus::Interrupted)
+    return false;
+
+  if (status == AutoLevel::RenderStatus::Invalid)
+  {
+    error = "This block's level could not be measured";
+    return false;
+  }
+
+  // Absolute semantics: the dial lands on the value that restores the
+  // section's default volume (OUT LEVEL 0 dB with Drive 0 dB, flat EQ and the
+  // comp off), so unchanged settings snap it back to 0.0 dB.
+  levelDbOut = std::clamp(SnapToDialGrid(relativeDb), -24.0, 24.0);
+  return true;
+}
+
+bool DropbearLoader::MeasureAutoLevelIR(const AutoLevelSnapshot& snapshot, const std::function<bool()>& isCancelled,
+                                        double& irOutDbOut, std::string& error)
+{
+  const double sampleRate = snapshot.sampleRate > 0.0 ? snapshot.sampleRate : 48000.0;
+  const bool irLoaded[kNumIRSlots] = {!snapshot.irPaths[0].empty(), !snapshot.irPaths[1].empty()};
+
+  if (!irLoaded[0] && !irLoaded[1])
+  {
+    error = "No cabinet IR is loaded, so the IR stage has no level to measure";
+    return false;
+  }
+
+  // One private convolution chain per loaded slot. Every active path feeds it
+  // the same signal in this render, so the convolution result is shared and
+  // only the blend weights differ per path.
+  NamChain chains[kNumIRSlots];
+  std::string stageError;
+
+  for (int slot = 0; slot < kNumIRSlots; slot++)
+  {
+    if (!irLoaded[slot])
+      continue;
+
+    if (!chains[slot].StageIR(snapshot.irPaths[slot].c_str(), sampleRate, kMatchBlockSize, stageError))
+    {
+      error = std::string(slot == 0 ? "IR A" : "IR B") +
+              " could not be loaded for the measurement: " + stageError;
+      return false;
+    }
+
+    chains[slot].ApplyStaging();
+    chains[slot].Reset(sampleRate, kMatchBlockSize);
+  }
+
+  // Default blend: the factory mix values for the active routing (global
+  // 50/50 in mono, A on the left / B on the right per path).
+  const auto mixValues = [&](bool reference) {
+    struct MixValues
+    {
+      double mono;
+      double left;
+      double right;
+      double center;
+    };
+
+    return MixValues{reference ? 50.0 : snapshot.monoMixPercent, reference ? 0.0 : snapshot.leftMixPercent,
+                     reference ? 100.0 : snapshot.rightMixPercent, reference ? 50.0 : snapshot.centerMixPercent};
+  };
+
+  const int activePaths = snapshot.layout.activePaths;
+
+  std::vector<iplug::sample> stage(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+  std::vector<iplug::sample> slotOut[kNumIRSlots] = {
+    std::vector<iplug::sample>(static_cast<size_t>(kMatchBlockSize), iplug::sample(0)),
+    std::vector<iplug::sample>(static_cast<size_t>(kMatchBlockSize), iplug::sample(0)),
+  };
+
+  // One pass of the stage, folded like ProcessBlock's output stage so a
+  // per-path blend collapses into a single comparable power. IR OUT itself is
+  // excluded; the measured difference moves that knob instead.
+  const auto processStage = [&](const iplug::sample* input, int frames, iplug::sample* outL, iplug::sample* outR,
+                                bool reference) {
+    const double inGain = DspUtils::DbToAmp(reference ? 0.0 : snapshot.irInDb);
+    const auto mixes = mixValues(reference);
+
+    for (int i = 0; i < frames; i++)
+      stage[static_cast<size_t>(i)] = static_cast<iplug::sample>(input[i] * inGain);
+
+    for (int slot = 0; slot < kNumIRSlots; slot++)
+    {
+      if (!irLoaded[slot])
+        continue;
+
+      std::copy(stage.begin(), stage.begin() + frames, slotOut[slot].begin());
+      chains[slot].ProcessIR(slotOut[slot].data(), frames);
+    }
+
+    for (int i = 0; i < frames; i++)
+    {
+      double pathOut[kNumPaths] = {0.0, 0.0, 0.0};
+
+      for (int path = 0; path < activePaths; path++)
+      {
+        const auto weights = DspUtils::IRMixWeightsForPath(snapshot.layout, path, irLoaded[0], irLoaded[1], mixes.mono,
+                                                           mixes.left, mixes.right, mixes.center);
+        double value = 0.0;
+
+        for (int slot = 0; slot < kNumIRSlots; slot++)
+        {
+          if (!irLoaded[slot])
+            continue;
+
+          const double slotGain = (snapshot.irMatch ? snapshot.irGain[slot] : 1.0) *
+                                   DspUtils::DbToAmp(reference ? 0.0 : snapshot.irSlotLevelDb[slot]);
+          value += weights[static_cast<size_t>(slot)] * slotGain *
+                   static_cast<double>(slotOut[slot][static_cast<size_t>(i)]);
+        }
+
+        pathOut[path] = value;
+      }
+
+      // Fold exactly like ProcessBlock's output stage.
+      if (activePaths == 1)
+      {
+        outL[i] = outR[i] = static_cast<iplug::sample>(pathOut[0]);
+      }
+      else if (snapshot.layout.ampMode && snapshot.layout.ampCount >= 3)
+      {
+        const double centerGain = DspUtils::CenterDownmixGain();
+        outL[i] = static_cast<iplug::sample>(pathOut[0] + pathOut[1] * centerGain);
+        outR[i] = static_cast<iplug::sample>(pathOut[2] + pathOut[1] * centerGain);
+      }
+      else if (snapshot.layout.ampMode && snapshot.layout.ampCount == 2)
+      {
+        outL[i] = static_cast<iplug::sample>(pathOut[0]);
+        outR[i] = static_cast<iplug::sample>(pathOut[1]);
+      }
+      else if (snapshot.outputStereo)
+      {
+        outL[i] = static_cast<iplug::sample>(pathOut[0]);
+        outR[i] = static_cast<iplug::sample>(pathOut[1]);
+      }
+      else
+      {
+        const double average = (pathOut[0] + pathOut[1]) * 0.5;
+        outL[i] = outR[i] = static_cast<iplug::sample>(average);
+      }
+    }
+  };
+
+  const auto resetStage = [&](bool) {
+    for (int slot = 0; slot < kNumIRSlots; slot++)
+    {
+      if (irLoaded[slot])
+        chains[slot].Reset(sampleRate, kMatchBlockSize);
+    }
+  };
+
+  double relativeDb = 0.0;
+  const AutoLevel::RenderStatus status = AutoLevel::MeasureSweepStereoRelativeDb(
+    sampleRate, kMatchBlockSize, kAutoLevelMaxCorrectionDb, resetStage, processStage, isCancelled, relativeDb);
+
+  if (status == AutoLevel::RenderStatus::Interrupted)
+    return false;
+
+  if (status == AutoLevel::RenderStatus::Invalid)
+  {
+    error = "The shared IR stage's level could not be measured";
+    return false;
+  }
+
+  // Absolute semantics: the dial lands on the value that restores the stage's
+  // default volume (IR OUT 0 dB with IR IN 0 dB, the default blend and 0 dB
+  // slot trims), so unchanged settings snap it back to 0.0 dB.
+  irOutDbOut = std::clamp(SnapToDialGrid(relativeDb), -24.0, 24.0);
+  return true;
+}
+
+bool DropbearLoader::MeasureAutoLevelReverb(const AutoLevelSnapshot& snapshot,
+                                            const std::function<bool()>& isCancelled, double& reverbOutDbOut,
+                                            std::string& error)
+{
+  const double sampleRate = snapshot.sampleRate > 0.0 ? snapshot.sampleRate : 48000.0;
+
+  if (snapshot.reverbPath.empty())
+  {
+    error = "No reverb IR is loaded, so the wet send has no level to measure";
+    return false;
+  }
+
+  // Private copy of the wet path: the reverb convolution plus the HP/LP pair.
+  // The output match gain is identical in both passes, so it cancels; the
+  // measured difference is the trim and filter colour alone.
+  NamChain chain;
+  std::string stageError;
+
+  if (!chain.StageIR(snapshot.reverbPath.c_str(), sampleRate, kMatchBlockSize, stageError, true))
+  {
+    error = "The reverb IR could not be loaded for the measurement: " + stageError;
+    return false;
+  }
+
+  chain.ApplyStaging();
+  chain.Reset(sampleRate, kMatchBlockSize);
+
+  ReverbStage monoFilters[2];
+  ReverbStage stereoFilters[2][2];
+
+  // Frequencies are constant within a pass; SetFrequencies() early-returns
+  // when unchanged, so calling it per block matches the audio path without
+  // ever touching the filter state mid-signal.
+  const auto setFilterFrequencies = [&](bool reference) {
+    const double highPassHz = reference ? ReverbStage::kDefaultHighPassHz : snapshot.reverbHighPassHz;
+    const double lowPassHz = reference ? ReverbStage::kDefaultLowPassHz : snapshot.reverbLowPassHz;
+
+    for (auto& filter : monoFilters)
+      filter.SetFrequencies(highPassHz, lowPassHz);
+
+    for (auto& row : stereoFilters)
+    {
+      for (auto& filter : row)
+        filter.SetFrequencies(highPassHz, lowPassHz);
+    }
+  };
+
+  std::vector<iplug::sample> dry(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+  std::vector<iplug::sample> wetPass0(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+  std::vector<iplug::sample> wetPass1(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+
+  // One pass of the wet path for one pink block, writing the L/R wet pair.
+  const auto processWet = [&](const iplug::sample* input, int frames, iplug::sample* outL, iplug::sample* outR,
+                             bool reference) {
+    setFilterFrequencies(reference);
+    const double trimGain = (snapshot.reverbMatch ? snapshot.reverbGain : 1.0) *
+                            DspUtils::DbToAmp(reference ? 0.0 : snapshot.reverbTrimDb);
+
+    if (snapshot.reverbStereo)
+    {
+      // Both passes see the same mono test block here, so one convolution
+      // result feeds both true-stereo filter banks, exactly like the two
+      // identical per-pass chains in the audio path.
+      std::copy(input, input + frames, dry.begin());
+      chain.ProcessIRToStereo(dry.data(), wetPass0.data(), wetPass1.data(), frames);
+
+      stereoFilters[0][0].Process(wetPass0.data(), frames);
+      stereoFilters[0][1].Process(wetPass1.data(), frames);
+      stereoFilters[1][0].Process(wetPass0.data(), frames);
+      stereoFilters[1][1].Process(wetPass1.data(), frames);
+
+      DspUtils::SumTrueStereoIR(outL, outR, wetPass0.data(), wetPass1.data(), wetPass0.data(), wetPass1.data(),
+                                frames);
+    }
+    else
+    {
+      // The two output channels see the same input, so one convolution and a
+      // copy match the audio path's two identical chains.
+      std::copy(input, input + frames, outL);
+      chain.ProcessIR(outL, frames);
+      std::copy(outL, outL + frames, outR);
+
+      monoFilters[0].Process(outL, frames);
+      monoFilters[1].Process(outR, frames);
+    }
+
+    for (int i = 0; i < frames; i++)
+    {
+      outL[i] = static_cast<iplug::sample>(static_cast<double>(outL[i]) * trimGain);
+      outR[i] = static_cast<iplug::sample>(static_cast<double>(outR[i]) * trimGain);
+    }
+  };
+
+  const auto resetWet = [&](bool reference) {
+    chain.Reset(sampleRate, kMatchBlockSize);
+
+    for (auto& filter : monoFilters)
+      filter.Reset(sampleRate);
+
+    for (auto& row : stereoFilters)
+    {
+      for (auto& filter : row)
+        filter.Reset(sampleRate);
+    }
+
+    setFilterFrequencies(reference);
+  };
+
+  // Match the reverb matcher's render length so long decays are fully counted.
+  std::vector<iplug::sample> currentL;
+  std::vector<iplug::sample> currentR;
+  std::vector<iplug::sample> referenceL;
+  std::vector<iplug::sample> referenceR;
+
+  resetWet(false);
+
+  const AutoLevel::RenderStatus currentStatus = AutoLevel::RenderPinkStereo(
+    sampleRate, kMatchBlockSize, ReverbNormalizer::kMaxTailSeconds, ReverbNormalizer::kDefaultReferenceDb,
+    [&](const iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+      processWet(input, frames, outL, outR, false);
+    },
+    isCancelled, currentL, currentR);
+
+  if (currentStatus != AutoLevel::RenderStatus::Ok)
+    return false;
+
+  resetWet(true);
+
+  const AutoLevel::RenderStatus referenceStatus = AutoLevel::RenderPinkStereo(
+    sampleRate, kMatchBlockSize, ReverbNormalizer::kMaxTailSeconds, ReverbNormalizer::kDefaultReferenceDb,
+    [&](const iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+      processWet(input, frames, outL, outR, true);
+    },
+    isCancelled, referenceL, referenceR);
+
+  if (referenceStatus != AutoLevel::RenderStatus::Ok)
+    return false;
+
+  double deltaDb = 0.0;
+
+  if (!AutoLevel::LufsDeltaDb(currentL, currentR, referenceL, referenceR, sampleRate, deltaDb))
+  {
+    error = "The reverb wet level could not be measured with these filter settings";
+    return false;
+  }
+
+  // Absolute semantics: the dial lands on the value that restores the wet
+  // send's default volume (REVERB OUT 0 dB with IR TRIM 0 dB and fully open
+  // filters), so unchanged settings snap it back to 0.0 dB.
+  reverbOutDbOut = std::clamp(SnapToDialGrid(std::clamp(deltaDb, -kAutoLevelMaxCorrectionDb,
+                                                      kAutoLevelMaxCorrectionDb)),
+                              -60.0, 12.0);
+  return true;
+}
+
+bool DropbearLoader::MeasureAutoLevelMaster(const AutoLevelSnapshot& snapshot,
+                                            const std::function<bool()>& isCancelled, double& outputDbOut,
+                                            std::string& error)
+{
+  const double sampleRate = snapshot.sampleRate > 0.0 ? snapshot.sampleRate : 48000.0;
+  const DspUtils::RoutingLayout& layout = snapshot.layout;
+  const int activeBlocks = layout.activeBlocks;
+  const int activePaths = layout.activePaths;
+  const bool ampMulti = layout.ampMode && layout.ampCount >= 2;
+  const bool postFilter = snapshot.postFilter && layout.useCrossover;
+
+  // Private copies of the whole chain. The block chains are shared across
+  // paths (the mono reference input is duplicated, so every path sees the
+  // same signal); the IR stage owns one chain per path because widening
+  // time-shifts paths against each other.
+  NamChain modelChains[kNumBands];
+  ToneEq eqs[kNumBands];
+  BandCompressor comps[kNumBands];
+  BandSplitter splitter;
+  NamChain irChains[kNumIRSlots][kNumPaths];
+  DspUtils::DelayLine widenWet[kNumPaths];
+  DspUtils::DelayLine widenDry[kNumPaths];
+  NamChain reverbChains[2];
+  ReverbStage reverbMonoFilters[2];
+  ReverbStage reverbStereoFilters[2][2];
+
+  bool hasModel[kNumBands] = {false, false, false};
+  std::string stageError;
+
+  for (int b = 0; b < activeBlocks; b++)
+  {
+    if (snapshot.modelPaths[b].empty())
+      continue;
+
+    if (!modelChains[b].StageModel(snapshot.modelPaths[b].c_str(), sampleRate, kMatchBlockSize, stageError))
+    {
+      error = "This block's NAM model could not be loaded for the measurement: " + stageError;
+      return false;
+    }
+
+    modelChains[b].ApplyStaging();
+    modelChains[b].SetSlimmableSize(snapshot.lite[b] ? 0.0 : 1.0);
+    modelChains[b].Reset(sampleRate, kMatchBlockSize);
+    hasModel[b] = true;
+  }
+
+  const bool irLoaded[kNumIRSlots] = {!snapshot.irPaths[0].empty(), !snapshot.irPaths[1].empty()};
+  const bool anyIR = irLoaded[0] || irLoaded[1];
+
+  for (int slot = 0; slot < kNumIRSlots; slot++)
+  {
+    if (!irLoaded[slot])
+      continue;
+
+    for (int path = 0; path < activePaths; path++)
+    {
+      if (!irChains[slot][path].StageIR(snapshot.irPaths[slot].c_str(), sampleRate, kMatchBlockSize, stageError))
+      {
+        error = std::string(slot == 0 ? "IR A" : "IR B") +
+                " could not be loaded for the measurement: " + stageError;
+        return false;
+      }
+
+      irChains[slot][path].ApplyStaging();
+      irChains[slot][path].Reset(sampleRate, kMatchBlockSize);
+    }
+  }
+
+  const bool hasReverb = !snapshot.reverbPath.empty();
+
+  if (hasReverb)
+  {
+    for (int pass = 0; pass < 2; pass++)
+    {
+      if (!reverbChains[pass].StageIR(snapshot.reverbPath.c_str(), sampleRate, kMatchBlockSize, stageError, true))
+      {
+        error = "The reverb IR could not be loaded for the measurement: " + stageError;
+        return false;
+      }
+
+      reverbChains[pass].ApplyStaging();
+      reverbChains[pass].Reset(sampleRate, kMatchBlockSize);
+    }
+  }
+
+  // Mute/solo resolve once, like blockTarget in ProcessBlock.
+  bool anySolo = false;
+
+  for (int b = 0; b < activeBlocks; b++)
+  {
+    if (snapshot.solo[b])
+      anySolo = true;
+  }
+
+  double blockTarget[kNumBands] = {0.0, 0.0, 0.0};
+
+  for (int b = 0; b < activeBlocks; b++)
+    blockTarget[b] = (!snapshot.mute[b] && (!anySolo || snapshot.solo[b])) ? 1.0 : 0.0;
+
+  const auto resetChain = [&]() {
+    if (layout.useCrossover)
+    {
+      splitter.Reset(sampleRate);
+      splitter.SetAlignment(snapshot.crossoverAlign);
+      splitter.SetCrossovers(snapshot.lowSplitHz, snapshot.highSplitHz, true);
+      splitter.SetSplitMode(snapshot.splitMode);
+    }
+
+    for (int b = 0; b < kNumBands; b++)
+    {
+      if (hasModel[b])
+        modelChains[b].Reset(sampleRate, kMatchBlockSize);
+
+      eqs[b].Reset(sampleRate);
+      comps[b].Reset(sampleRate);
+    }
+
+    for (int slot = 0; slot < kNumIRSlots; slot++)
+    {
+      if (!irLoaded[slot])
+        continue;
+
+      for (int path = 0; path < activePaths; path++)
+        irChains[slot][path].Reset(sampleRate, kMatchBlockSize);
+    }
+
+    for (int path = 0; path < kNumPaths; path++)
+    {
+      widenWet[path].Reset(sampleRate);
+      widenDry[path].Reset(sampleRate);
+    }
+
+    for (int pass = 0; pass < 2; pass++)
+    {
+      if (hasReverb)
+        reverbChains[pass].Reset(sampleRate, kMatchBlockSize);
+    }
+
+    for (auto& filter : reverbMonoFilters)
+    {
+      filter.Reset(sampleRate);
+      filter.SetFrequencies(snapshot.reverbHighPassHz, snapshot.reverbLowPassHz);
+    }
+
+    for (auto& row : reverbStereoFilters)
+    {
+      for (auto& filter : row)
+      {
+        filter.Reset(sampleRate);
+        filter.SetFrequencies(snapshot.reverbHighPassHz, snapshot.reverbLowPassHz);
+      }
+    }
+  };
+
+  std::vector<iplug::sample> bandBuffers[kNumBands];
+  std::vector<iplug::sample> mix[kNumPaths];
+  std::vector<iplug::sample> dryPaths[kNumPaths];
+  std::vector<iplug::sample> irScratch[kNumIRSlots][kNumPaths];
+  std::vector<iplug::sample> reverbDry[2];
+  std::vector<iplug::sample> reverbStereoWet[2][2];
+
+  for (int b = 0; b < kNumBands; b++)
+    bandBuffers[b].assign(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+
+  for (int path = 0; path < kNumPaths; path++)
+  {
+    mix[path].assign(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+    dryPaths[path].assign(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+
+    for (int slot = 0; slot < kNumIRSlots; slot++)
+      irScratch[slot][path].assign(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+  }
+
+  for (int ch = 0; ch < 2; ch++)
+    reverbDry[ch].assign(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+
+  for (auto& row : reverbStereoWet)
+  {
+    for (auto& wet : row)
+      wet.assign(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+  }
+
+  // The full chain for one mono reference block, folded to the final L/R pair.
+  // OUTPUT gain is deliberately excluded: this render measures everything that
+  // comes after INPUT, and the dial is set to cancel exactly that.
+  const auto processChain = [&](const iplug::sample* input, iplug::sample* outL, iplug::sample* outR, int frames) {
+    if (layout.useCrossover)
+    {
+      splitter.Process(input, bandBuffers[0].data(), bandBuffers[1].data(), bandBuffers[2].data(), frames);
+    }
+    else
+    {
+      for (int block = 0; block < activeBlocks; block++)
+        std::copy(input, input + frames, bandBuffers[block].begin());
+    }
+
+    for (int b = 0; b < activeBlocks; b++)
+    {
+      iplug::sample* buffer = bandBuffers[b].data();
+
+      ScaleBlock(buffer, frames, static_cast<iplug::sample>(DspUtils::DbToAmp(snapshot.driveDb[b])));
+
+      if (hasModel[b])
+      {
+        modelChains[b].ProcessModel(buffer, frames);
+        ScaleBlock(buffer, frames, static_cast<iplug::sample>(snapshot.namMatch ? snapshot.namGain[b] : 1.0));
+
+        eqs[b].SetGains(snapshot.eqDb[b][0], snapshot.eqDb[b][1], snapshot.eqDb[b][2]);
+        eqs[b].Process(buffer, frames);
+      }
+
+      if (postFilter)
+        splitter.ProcessPostFilter(b, buffer, buffer, frames);
+
+      comps[b].SetEnabled(snapshot.compEnable[b]);
+      comps[b].SetParams(snapshot.compAttackMs[b], snapshot.compReleaseMs[b], snapshot.compRatio[b],
+                         snapshot.compAmount[b] / 100.0, snapshot.compMix[b] / 100.0);
+      comps[b].Process(buffer, frames);
+
+      ScaleBlock(buffer, frames,
+                 static_cast<iplug::sample>(DspUtils::DbToAmp(snapshot.levelDb[b]) * blockTarget[b]));
+    }
+
+    for (int path = 0; path < activePaths; path++)
+    {
+      std::fill(mix[path].begin(), mix[path].begin() + frames, iplug::sample(0));
+      std::fill(dryPaths[path].begin(), dryPaths[path].begin() + frames, iplug::sample(0));
+
+      for (int block = 0; block < activeBlocks; block++)
+      {
+        if (ampMulti && block != path)
+          continue;
+
+        auto& destination = snapshot.irBypass[block] ? dryPaths[path] : mix[path];
+
+        for (int i = 0; i < frames; i++)
+          destination[static_cast<size_t>(i)] += bandBuffers[block][static_cast<size_t>(i)];
+      }
+    }
+
+    // Widening tap, immediately before the shared IRs like the audio path.
+    for (int path = 0; path < activePaths; path++)
+    {
+      const double delaySamples = DspUtils::WidenDelaySamplesForPath(layout, snapshot.inputStereo,
+                                                                     snapshot.widenEnable, path, snapshot.widenMs,
+                                                                     sampleRate);
+
+      if (delaySamples > 0.0)
+      {
+        widenWet[path].Process(mix[path].data(), frames, delaySamples);
+        widenDry[path].Process(dryPaths[path].data(), frames, delaySamples);
+      }
+      else
+      {
+        widenWet[path].Write(mix[path].data(), frames);
+        widenDry[path].Write(dryPaths[path].data(), frames);
+      }
+    }
+
+    const sample irInGain = static_cast<sample>(DspUtils::DbToAmp(snapshot.irInDb));
+    const sample irOutGain = static_cast<sample>(DspUtils::DbToAmp(snapshot.irOutDb));
+    const double irSlotGain[kNumIRSlots] = {
+      (snapshot.irMatch ? snapshot.irGain[0] : 1.0) * DspUtils::DbToAmp(snapshot.irSlotLevelDb[0]),
+      (snapshot.irMatch ? snapshot.irGain[1] : 1.0) * DspUtils::DbToAmp(snapshot.irSlotLevelDb[1]),
+    };
+
+    for (int path = 0; path < activePaths; path++)
+    {
+      if (!anyIR)
+        continue;
+
+      ScaleBlock(mix[path].data(), frames, irInGain);
+
+      bool processed[kNumIRSlots] = {false, false};
+
+      for (int slot = 0; slot < kNumIRSlots; slot++)
+      {
+        if (!irLoaded[slot])
+          continue;
+
+        std::copy(mix[path].begin(), mix[path].begin() + frames, irScratch[slot][path].begin());
+        irChains[slot][path].ProcessIR(irScratch[slot][path].data(), frames);
+
+        const auto weights = DspUtils::IRMixWeightsForPath(layout, path, irLoaded[0], irLoaded[1],
+                                                           snapshot.monoMixPercent, snapshot.leftMixPercent,
+                                                           snapshot.rightMixPercent, snapshot.centerMixPercent);
+        const double gain = irSlotGain[slot] * weights[static_cast<size_t>(slot)];
+
+        for (int i = 0; i < frames; i++)
+          irScratch[slot][path][static_cast<size_t>(i)] *= static_cast<iplug::sample>(gain);
+
+        processed[slot] = true;
+      }
+
+      for (int i = 0; i < frames; i++)
+      {
+        sample sum = static_cast<sample>(0.0);
+
+        for (int slot = 0; slot < kNumIRSlots; slot++)
+        {
+          if (processed[slot])
+            sum += irScratch[slot][path][static_cast<size_t>(i)];
+        }
+
+        mix[path][static_cast<size_t>(i)] = sum;
+      }
+
+      ScaleBlock(mix[path].data(), frames, irOutGain);
+    }
+
+    // Bypassed blocks rejoin after the IR trims.
+    for (int path = 0; path < activePaths; path++)
+    {
+      for (int i = 0; i < frames; i++)
+        mix[path][static_cast<size_t>(i)] += dryPaths[path][static_cast<size_t>(i)];
+    }
+
+    // Fold to the final pair exactly like ProcessBlock's output stage, with
+    // OUTPUT gain left at unity.
+    if (!layout.ampMode || layout.ampCount == 1)
+    {
+      if (activePaths == 1)
+      {
+        for (int i = 0; i < frames; i++)
+          outL[i] = outR[i] = mix[0][static_cast<size_t>(i)];
+      }
+      else if (snapshot.outputStereo)
+      {
+        for (int i = 0; i < frames; i++)
+        {
+          outL[i] = mix[0][static_cast<size_t>(i)];
+          outR[i] = mix[1][static_cast<size_t>(i)];
+        }
+      }
+      else
+      {
+        for (int i = 0; i < frames; i++)
+        {
+          const sample average = (mix[0][static_cast<size_t>(i)] + mix[1][static_cast<size_t>(i)]) *
+                                 static_cast<sample>(0.5);
+          outL[i] = outR[i] = average;
+        }
+      }
+    }
+    else if (layout.ampCount == 2)
+    {
+      for (int i = 0; i < frames; i++)
+      {
+        outL[i] = mix[0][static_cast<size_t>(i)];
+        outR[i] = mix[1][static_cast<size_t>(i)];
+      }
+    }
+    else
+    {
+      const sample centerGain = static_cast<sample>(DspUtils::CenterDownmixGain());
+
+      for (int i = 0; i < frames; i++)
+      {
+        outL[i] = static_cast<sample>(mix[0][static_cast<size_t>(i)] + mix[1][static_cast<size_t>(i)] * centerGain);
+        outR[i] = static_cast<sample>(mix[2][static_cast<size_t>(i)] + mix[1][static_cast<size_t>(i)] * centerGain);
+      }
+    }
+
+    // The reverb is the last DSP stage, fed by the folded pair.
+    if (hasReverb)
+    {
+      const double wetGain = (snapshot.reverbMatch ? snapshot.reverbGain : 1.0) *
+                             DspUtils::DbToAmp(snapshot.reverbTrimDb) * DspUtils::DbToAmp(snapshot.reverbLevelDb);
+
+      if (snapshot.reverbStereo)
+      {
+        std::copy(outL, outL + frames, reverbDry[0].begin());
+        std::copy(outR, outR + frames, reverbDry[1].begin());
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+          reverbChains[pass].ProcessIRToStereo(pass == 0 ? reverbDry[0].data() : reverbDry[1].data(),
+                                               reverbStereoWet[pass][0].data(), reverbStereoWet[pass][1].data(),
+                                               frames);
+
+          for (int out = 0; out < 2; out++)
+            reverbStereoFilters[pass][out].Process(reverbStereoWet[pass][out].data(), frames);
+        }
+
+        DspUtils::SumTrueStereoIR(outL, outR, reverbStereoWet[0][0].data(), reverbStereoWet[0][1].data(),
+                                  reverbStereoWet[1][0].data(), reverbStereoWet[1][1].data(), frames);
+      }
+      else
+      {
+        for (int ch = 0; ch < 2; ch++)
+        {
+          iplug::sample* wet = ch == 0 ? outL : outR;
+          std::copy(wet, wet + frames, reverbDry[ch].begin());
+          reverbChains[ch].ProcessIR(wet, frames);
+          reverbMonoFilters[ch].Process(wet, frames);
+        }
+      }
+
+      for (int ch = 0; ch < 2; ch++)
+      {
+        iplug::sample* wet = ch == 0 ? outL : outR;
+
+        for (int i = 0; i < frames; i++)
+          wet[i] = static_cast<sample>(static_cast<double>(reverbDry[ch][static_cast<size_t>(i)]) +
+                                       static_cast<double>(wet[i]) * wetGain);
+      }
+    }
+  };
+
+  resetChain();
+
+  // Render the chain once, long enough for the reverb tail when one is
+  // loaded. The reference is scaled so its peak reaches the IN meter's -12
+  // dBFS target: that reproduces material peaking in the meter's ideal band
+  // without sampling live input, so the models run at the level such material
+  // actually drives them to.
+  const double referenceRmsDb = AutoLevel::ReferenceRmsForPeakDb(sampleRate, MeterMath::kTargetDb);
+
+  std::vector<iplug::sample> chainL;
+  std::vector<iplug::sample> chainR;
+
+  const AutoLevel::RenderStatus status =
+    AutoLevel::RenderPinkStereo(sampleRate, kMatchBlockSize,
+                                hasReverb ? ReverbNormalizer::kMaxTailSeconds : AutoLevel::kSweepTailSeconds,
+                                referenceRmsDb, processChain, isCancelled, chainL, chainR);
+
+  if (status != AutoLevel::RenderStatus::Ok)
+    return false;
+
+  // Broadband power matching rather than gated loudness: the OUTPUT dial is
+  // the meter-facing trim, and the plugin's own matches (NAM sweep, CAB
+  // sweep) are RMS-based too. Feeding the pink reference and comparing total
+  // power lands the OUT meters back on the IN level - "-12 dBFS in, -12 dBFS
+  // out" - while gated loudness would chase the K-weighted spectral shaping
+  // of cabs and EQ instead.
+  const auto reference = AutoLevel::MakeStereoReference(sampleRate, referenceRmsDb);
+
+  double referencePower = 0.0;
+  double chainPower = 0.0;
+
+  for (size_t i = 0; i < reference.first.size(); i++)
+  {
+    const double l = static_cast<double>(reference.first[i]);
+    const double r = static_cast<double>(reference.second[i]);
+    referencePower += l * l + r * r;
+  }
+
+  for (size_t i = 0; i < chainL.size(); i++)
+  {
+    const double l = static_cast<double>(chainL[i]);
+    const double r = static_cast<double>(chainR[i]);
+    chainPower += l * l + r * r;
+  }
+
+  if (!(referencePower > 0.0) || !(chainPower > 0.0))
+  {
+    error = "The chain's output level could not be measured";
+    return false;
+  }
+
+  // The chain render includes its own decay tail, so its total energy is the
+  // complete response to the reference block, exactly like the sweep-based
+  // matches include theirs.
+  outputDbOut = std::clamp(SnapToDialGrid(10.0 * std::log10(referencePower / chainPower)),
+                          GainRange::kMinDb, GainRange::kMaxDb);
+  return true;
+}
+
+void DropbearLoader::FlushAutoLevelResults()
+{
+  for (int slot = 0; slot < kNumAutoLevelSlots; slot++)
+  {
+    if (!mAutoLevelResultReady[slot].exchange(false, std::memory_order_acq_rel))
+      continue;
+
+    const int paramIdx = AutoLevelParamForSlot(slot);
+    const double valueDb = mAutoLevelResultDb[slot].load(std::memory_order_acquire);
+
+    // SetParameterValue skips no-op writes; only real moves mark the preset.
+    if (std::fabs(GetParam(paramIdx)->Value() - valueDb) >= 1e-9)
+    {
+      SetParameterValue(paramIdx, valueDb);
+      // SetParameterValue only informs the host, so the bound knob and its
+      // value readout would keep drawing the old value. Push the new value
+      // into every control tied to the parameter.
+      SendParameterValueFromDelegate(paramIdx, valueDb, false);
+      MarkPresetDirty();
+    }
+  }
+}
+
+void DropbearLoader::UpdateAutoLevelButtonStates()
+{
+  IGraphics* pGraphics = GetUI();
+
+  if (pGraphics == nullptr)
+    return;
+
+  const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
+  const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
+  const int splitMode = std::clamp(static_cast<int>(std::lround(GetParam(kSplitMode)->Value())), 0, 2);
+
+  const bool anyIR = mSharedIRChains[0][0].GetStatus().hasIR || mSharedIRChains[1][0].GetStatus().hasIR;
+  const bool hasReverb = mReverbIRChains[0].GetStatus().hasIR;
+
+  for (int slot = 0; slot < kNumAutoLevelSlots; slot++)
+  {
+    auto* pButton = mAutoLevelButtons[slot];
+
+    if (pButton == nullptr)
+      continue;
+
+    bool available = true;
+
+    if (slot < kNumBands)
+    {
+      // The render uses the block's published match gain, so wait for its
+      // own measurement to settle first.
+      available = IsBlockActive(slot, ampMode, ampCount, splitMode) && !mMatchPending[slot].load();
+    }
+    else if (slot == kAutoSlotIROut)
+    {
+      available = anyIR && !mIRMatchPending[0].load() && !mIRMatchPending[1].load();
+    }
+    else if (slot == kAutoSlotReverbOut)
+    {
+      available = hasReverb && !mIRMatchPending[kReverbIRSlot].load();
+    }
+    else
+    {
+      // The whole-chain render folds in every published gain, so it waits for
+      // all pending model/IR measurements.
+      for (int b = 0; b < kNumBands && available; b++)
+        available = !mMatchPending[b].load();
+
+      for (int s = 0; s < kNumIRFiles && available; s++)
+        available = !mIRMatchPending[s].load();
+    }
+
+    const bool pending = mAutoLevelPending[slot].load();
+
+    pButton->SetDisabled(!available || pending);
+    pButton->SetColor(pending ? kPrimaryAccentColor : kButtonOffColor);
+  }
+}
+
+int DropbearLoader::AutoLevelParamForSlot(int slot) const
+{
+  if (slot >= 0 && slot < kNumBands)
+    return kLevelParams[slot];
+
+  if (slot == kAutoSlotIROut)
+    return kSharedIROut;
+
+  if (slot == kAutoSlotReverbOut)
+    return kReverbLevelDb;
+
+  return kOutputGain;
 }
 
 bool DropbearLoader::SerializeState(IByteChunk& chunk) const

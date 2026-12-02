@@ -56,6 +56,7 @@ iplug_add_plugin(DropbearLoader
   SOURCES
     DropbearLoader.cpp
     DropbearLoader.h
+    AutoLevel.h
     BandCompressor.h
     BandSplitter.h
     config.h
