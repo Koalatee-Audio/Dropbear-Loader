@@ -16,8 +16,9 @@
  * instead renders a section twice with the same test signal: once with the
  * current settings and once with the section's default settings, then moves
  * the section's output dial by the measured difference. Band and IR sections
- * use the training sweep (power ratio); the reverb section and the whole
- * chain use the reverb matcher's pink-noise reference and gated loudness.
+ * use the training sweep (power ratio); the reverb section uses the pink-noise
+ * reference with gated loudness, and the whole chain uses stereo pink noise
+ * with total broadband power.
  *
  * Everything here runs on the matching thread, like the existing match jobs.
  */
@@ -257,12 +258,40 @@ RenderStatus MeasureSweepStereoRelativeDb(double sampleRate, int blockSize, doub
   return RenderStatus::Ok;
 }
 
-/** Deterministic pink reference duplicated to L/R, at the requested RMS. */
+/**
+ * Deterministic stereo pink reference at the requested RMS. The default is the
+ * mono reference duplicated to L/R; \p decorrelated uses independent channels
+ * so stereo decorrelation and L/R imbalance can be measured.
+ */
 inline std::pair<std::vector<iplug::sample>, std::vector<iplug::sample>> MakeStereoReference(
-  double sampleRate, double referenceRmsDb = ReverbNormalizer::kDefaultReferenceDb)
+  double sampleRate, double referenceRmsDb = ReverbNormalizer::kDefaultReferenceDb,
+  bool decorrelated = false)
 {
   const double targetRms = std::pow(10.0, referenceRmsDb / 20.0);
-  std::vector<iplug::sample> mono = ReverbNormalizer::MakeReference(sampleRate, targetRms);
+  return ReverbNormalizer::MakeStereoReference(sampleRate, targetRms, decorrelated);
+}
+
+/**
+ * Reference seen by the IN meter, before any chain processing or INPUT gain.
+ * Mono-input routing averages the host inputs and duplicates that average to
+ * both meter bars; stereo routing keeps the two channels separate. Using the
+ * same routing for the power target prevents a decorrelated measurement source
+ * from making a transparent mono chain appear 3 dB quiet.
+ */
+inline std::pair<std::vector<iplug::sample>, std::vector<iplug::sample>> MakeInputMeterReference(
+  const std::pair<std::vector<iplug::sample>, std::vector<iplug::sample>>& reference, bool inputStereo)
+{
+  if (inputStereo || reference.first.size() != reference.second.size())
+    return reference;
+
+  std::vector<iplug::sample> mono(reference.first.size());
+
+  for (size_t i = 0; i < mono.size(); i++)
+  {
+    mono[i] = static_cast<iplug::sample>(
+      (static_cast<double>(reference.first[i]) + static_cast<double>(reference.second[i])) * 0.5);
+  }
+
   return {mono, mono};
 }
 
@@ -270,14 +299,21 @@ inline std::pair<std::vector<iplug::sample>, std::vector<iplug::sample>> MakeSte
  * RMS level at which the pink reference's sample peak reaches \p peakDb. The
  * reference generator is deterministic, so this maps a peak target (the IN
  * meter's reference) onto the render's drive level without sampling live
- * input.
+ * input. \p decorrelated must match the reference used by the render so the
+ * peak is measured across both independent channels. \p inputStereo applies
+ * the same mono averaging as the IN meter before measuring that peak.
  */
-inline double ReferenceRmsForPeakDb(double sampleRate, double peakDb)
+inline double ReferenceRmsForPeakDb(double sampleRate, double peakDb, bool decorrelated = false,
+                                    bool inputStereo = true)
 {
-  const auto reference = MakeStereoReference(sampleRate);
+  const auto reference = MakeStereoReference(sampleRate, ReverbNormalizer::kDefaultReferenceDb, decorrelated);
+  const auto meterReference = MakeInputMeterReference(reference, inputStereo);
   double peak = 0.0;
 
-  for (iplug::sample value : reference.first)
+  for (iplug::sample value : meterReference.first)
+    peak = std::max(peak, std::abs(static_cast<double>(value)));
+
+  for (iplug::sample value : meterReference.second)
     peak = std::max(peak, std::abs(static_cast<double>(value)));
 
   if (!(peak > 1e-12))
@@ -287,17 +323,20 @@ inline double ReferenceRmsForPeakDb(double sampleRate, double peakDb)
 }
 
 /**
- * Renders the pink reference (plus a silent tail of \p tailSeconds, at least
- * the reverb matcher's minimum) through \p processFn into full L/R waveforms.
- * \p referenceRmsDb selects the reference's RMS level, so a non-linear chain
- * can be measured at its actual operating level instead of the fixed match
- * reference. \p processFn receives one mono input block and writes \p frames
- * samples at the two output offsets.
+ * Renders a stereo pink reference (plus a silent tail of \p tailSeconds, at
+ * least the reverb matcher's minimum) through \p processFn into full L/R
+ * waveforms. \p referenceRmsDb selects each channel's RMS level, so a
+ * non-linear chain can be measured at its actual operating level instead of the
+ * fixed match reference. \p decorrelated selects independent L/R noise; false
+ * duplicates the mono reference.
+ *
+ * \p processFn receives one stereo input block and writes \p frames samples at
+ * the two output offsets.
  */
 template <typename ProcessFn, typename CancelledFn>
-RenderStatus RenderPinkStereo(double sampleRate, int blockSize, double tailSeconds, double referenceRmsDb,
-                              ProcessFn processFn, CancelledFn isCancelled, std::vector<iplug::sample>& outL,
-                              std::vector<iplug::sample>& outR)
+RenderStatus RenderPinkStereoInputs(double sampleRate, int blockSize, double tailSeconds, double referenceRmsDb,
+                                    bool decorrelated, ProcessFn processFn, CancelledFn isCancelled,
+                                    std::vector<iplug::sample>& outL, std::vector<iplug::sample>& outR)
 {
   outL.clear();
   outR.clear();
@@ -305,7 +344,7 @@ RenderStatus RenderPinkStereo(double sampleRate, int blockSize, double tailSecon
   if (sampleRate <= 0.0 || blockSize <= 0)
     return RenderStatus::Invalid;
 
-  auto reference = MakeStereoReference(sampleRate, referenceRmsDb);
+  auto reference = MakeStereoReference(sampleRate, referenceRmsDb, decorrelated);
   const int refFrames = static_cast<int>(reference.first.size());
 
   const int minTailFrames = static_cast<int>(std::lround(ReverbNormalizer::kMinTailSeconds * sampleRate));
@@ -315,7 +354,8 @@ RenderStatus RenderPinkStereo(double sampleRate, int blockSize, double tailSecon
   outL.assign(static_cast<size_t>(totalFrames), iplug::sample(0));
   outR.assign(static_cast<size_t>(totalFrames), iplug::sample(0));
 
-  std::vector<iplug::sample> input(static_cast<size_t>(blockSize), iplug::sample(0));
+  std::vector<iplug::sample> inputL(static_cast<size_t>(blockSize), iplug::sample(0));
+  std::vector<iplug::sample> inputR(static_cast<size_t>(blockSize), iplug::sample(0));
 
   int offset = 0;
 
@@ -329,19 +369,81 @@ RenderStatus RenderPinkStereo(double sampleRate, int blockSize, double tailSecon
     }
 
     const int frames = std::min(blockSize, totalFrames - offset);
-    std::fill(input.begin(), input.begin() + frames, iplug::sample(0));
+    std::fill(inputL.begin(), inputL.begin() + frames, iplug::sample(0));
+    std::fill(inputR.begin(), inputR.begin() + frames, iplug::sample(0));
 
     if (offset < refFrames)
     {
-      std::copy(reference.first.begin() + offset,
-                reference.first.begin() + std::min(refFrames, offset + frames), input.begin());
+      const int count = std::min(refFrames - offset, frames);
+      std::copy(reference.first.begin() + offset, reference.first.begin() + offset + count, inputL.begin());
+      std::copy(reference.second.begin() + offset, reference.second.begin() + offset + count, inputR.begin());
     }
 
-    processFn(input.data(), outL.data() + offset, outR.data() + offset, frames);
+    processFn(inputL.data(), inputR.data(), outL.data() + offset, outR.data() + offset, frames);
     offset += frames;
   }
 
   return RenderStatus::Ok;
+}
+
+/**
+ * Legacy mono-input pink render: the mono reference is duplicated to L/R and
+ * \p processFn receives only the left input block.
+ */
+template <typename ProcessFn, typename CancelledFn>
+RenderStatus RenderPinkStereo(double sampleRate, int blockSize, double tailSeconds, double referenceRmsDb,
+                              ProcessFn processFn, CancelledFn isCancelled, std::vector<iplug::sample>& outL,
+                              std::vector<iplug::sample>& outR)
+{
+  return RenderPinkStereoInputs(
+    sampleRate, blockSize, tailSeconds, referenceRmsDb, false,
+    [&](const iplug::sample* inputL, const iplug::sample* /*inputR*/, iplug::sample* renderL,
+        iplug::sample* renderR, int frames) { processFn(inputL, renderL, renderR, frames); },
+    isCancelled, outL, outR);
+}
+
+/** Total L/R sample energy; mismatched or empty channels have no power. */
+inline double StereoPower(const std::vector<iplug::sample>& left, const std::vector<iplug::sample>& right)
+{
+  if (left.empty() || left.size() != right.size())
+    return 0.0;
+
+  double power = 0.0;
+
+  for (size_t i = 0; i < left.size(); i++)
+  {
+    const double l = static_cast<double>(left[i]);
+    const double r = static_cast<double>(right[i]);
+    power += l * l + r * r;
+  }
+
+  return power;
+}
+
+/**
+ * Broadband correction that restores the reference's total L/R energy. The
+ * rendered channels may include a decay tail: every rendered sample counts,
+ * while the finite reference remains the normalization target.
+ */
+inline bool PowerCorrectionDb(const std::vector<iplug::sample>& currentL,
+                              const std::vector<iplug::sample>& currentR,
+                              const std::vector<iplug::sample>& referenceL,
+                              const std::vector<iplug::sample>& referenceR,
+                              double& correctionDbOut)
+{
+  const double referencePower = StereoPower(referenceL, referenceR);
+  const double currentPower = StereoPower(currentL, currentR);
+
+  if (!(referencePower > 0.0) || !(currentPower > 0.0))
+    return false;
+
+  const double correctionDb = 10.0 * std::log10(referencePower / currentPower);
+
+  if (!std::isfinite(correctionDb))
+    return false;
+
+  correctionDbOut = correctionDb;
+  return true;
 }
 
 /**

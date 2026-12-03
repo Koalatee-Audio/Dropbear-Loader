@@ -68,6 +68,7 @@ iplug_add_plugin(DropbearLoader
     NoiseGate.h
     PresetManager.h
     PresetList.h
+    ReverbMix.h
     ReverbNormalizer.h
     ReverbStage.h
     StateFormat.h

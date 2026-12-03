@@ -19,12 +19,12 @@
 #include "GainRange.h"
 #include "IPlugParameter.h"
 #include "MeterMath.h"
-#include "MeterMath.h"
 #include "config.h"
 #include "ModelSweep.h"
 #include "NoiseGate.h"
 #include "PresetManager.h"
 #include "PresetList.h"
+#include "ReverbMix.h"
 #include "ReverbNormalizer.h"
 #include "ReverbStage.h"
 #include "StateFormat.h"
@@ -919,6 +919,59 @@ void TestReverbStageFilters()
   CHECK(energy < 0.5);
 }
 
+void TestTrueStereoReverbFilterMix()
+{
+  constexpr double sampleRate = 48000.0;
+  constexpr int frames = 2048;
+
+  std::vector<iplug::sample> actual[2][2];
+  std::vector<iplug::sample> expected[2][2];
+  ReverbStage actualFilters[2][2];
+  ReverbStage expectedFilters[2][2];
+
+  for (int pass = 0; pass < 2; pass++)
+  {
+    for (int out = 0; out < 2; out++)
+    {
+      actual[pass][out].resize(frames);
+
+      for (int i = 0; i < frames; i++)
+      {
+        const double frequency = 180.0 + 170.0 * (pass * 2 + out);
+        const double phase = 2.0 * 3.14159265358979323846 * frequency * i / sampleRate;
+        actual[pass][out][static_cast<size_t>(i)] =
+          static_cast<iplug::sample>(0.2 * std::sin(phase) + ((i % 251) == 0 ? 0.5 : 0.0));
+      }
+
+      expected[pass][out] = actual[pass][out];
+      actualFilters[pass][out].SetFrequencies(500.0, 5000.0);
+      expectedFilters[pass][out].SetFrequencies(500.0, 5000.0);
+      actualFilters[pass][out].Reset(sampleRate);
+      expectedFilters[pass][out].Reset(sampleRate);
+
+      // Independent reference: each of the four matrix outputs is filtered
+      // exactly once. Applying a second bank here would make this check fail.
+      expectedFilters[pass][out].Process(expected[pass][out].data(), frames);
+    }
+  }
+
+  std::vector<iplug::sample> actualL(frames, iplug::sample(0));
+  std::vector<iplug::sample> actualR(frames, iplug::sample(0));
+  std::vector<iplug::sample> expectedL(frames, iplug::sample(0));
+  std::vector<iplug::sample> expectedR(frames, iplug::sample(0));
+  DspUtils::SumTrueStereoIR(expectedL.data(), expectedR.data(), expected[0][0].data(), expected[0][1].data(),
+                            expected[1][0].data(), expected[1][1].data(), frames);
+
+  ReverbMix::MixTrueStereoPasses(actualFilters, actual[0][0].data(), actual[0][1].data(), actual[1][0].data(),
+                                 actual[1][1].data(), actualL.data(), actualR.data(), frames);
+
+  for (int i = 0; i < frames; i++)
+  {
+    CHECK_CLOSE(actualL[static_cast<size_t>(i)], expectedL[static_cast<size_t>(i)], 1e-12);
+    CHECK_CLOSE(actualR[static_cast<size_t>(i)], expectedR[static_cast<size_t>(i)], 1e-12);
+  }
+}
+
 void TestReverbNormalizerGainAndPeak()
 {
   constexpr double sampleRate = 8000.0;
@@ -1022,6 +1075,76 @@ void TestReverbNormalizerGainAndPeak()
   CHECK(limited.valid);
   CHECK(limited.gainDb < 0.0);
   CHECK(limited.peakDb <= ReverbNormalizer::kDefaultPeakCeilingDb + 1e-6);
+}
+
+void TestReverbNormalizerStereoMeasurement()
+{
+  constexpr double sampleRate = 8000.0;
+  constexpr int blockSize = 512;
+  const auto neverCancelled = []() { return false; };
+  const double targetRms = DspUtils::DbToAmp(ReverbNormalizer::kDefaultReferenceDb);
+
+  const auto reference = ReverbNormalizer::MakeStereoReference(sampleRate, targetRms, true);
+  CHECK(reference.first.size() == reference.second.size());
+  CHECK(reference.first != reference.second);
+  CHECK_CLOSE(Rms(reference.first, 0, static_cast<int>(reference.first.size())), targetRms, 1e-6);
+  CHECK_CLOSE(Rms(reference.second, 0, static_cast<int>(reference.second.size())), targetRms, 1e-6);
+
+  double cross = 0.0;
+  double leftPower = 0.0;
+  double rightPower = 0.0;
+
+  for (size_t i = 0; i < reference.first.size(); i++)
+  {
+    const double left = static_cast<double>(reference.first[i]);
+    const double right = static_cast<double>(reference.second[i]);
+    cross += left * right;
+    leftPower += left * left;
+    rightPower += right * right;
+  }
+
+  CHECK_CLOSE(cross / std::sqrt(leftPower * rightPower), 0.0, 0.1);
+
+  int renderedFrames = 0;
+  const auto unityProcess = [&renderedFrames](const iplug::sample* inputL, const iplug::sample* inputR,
+                                              iplug::sample* outL, iplug::sample* outR, int frames) {
+    std::copy(inputL, inputL + frames, outL);
+    std::copy(inputR, inputR + frames, outR);
+    renderedFrames += frames;
+  };
+
+  const auto unity = ReverbNormalizer::MeasureMatchGainStereo(sampleRate, blockSize, unityProcess, neverCancelled);
+  CHECK(unity.valid);
+  CHECK_CLOSE(unity.gainDb, ReverbNormalizer::kDefaultLevelOffsetDb, 1.0);
+  CHECK(renderedFrames == static_cast<int>(std::lround(
+                            (ReverbNormalizer::kReferenceSeconds + ReverbNormalizer::kMaxTailSeconds) * sampleRate)));
+
+  // Dropping one side removes roughly half the stereo power. Decorrelated
+  // channels have different per-window energies, so loudness gating allows a
+  // small deviation around the ideal 3 dB shift.
+  const auto leftOnly = [](const iplug::sample* inputL, const iplug::sample* /*inputR*/, iplug::sample* outL,
+                           iplug::sample* outR, int frames) {
+    std::copy(inputL, inputL + frames, outL);
+    std::fill(outR, outR + frames, iplug::sample(0));
+  };
+
+  const auto oneSide = ReverbNormalizer::MeasureMatchGainStereo(sampleRate, blockSize, leftOnly, neverCancelled);
+  CHECK(oneSide.valid);
+  CHECK_CLOSE(oneSide.measuredLufs, unity.measuredLufs - 3.0103, 0.5);
+
+  // The side signal proves that the two callback inputs are independent. With
+  // the legacy duplicated reference the same processor is silent and ungated.
+  const auto sideOnly = [](const iplug::sample* inputL, const iplug::sample* inputR, iplug::sample* outL,
+                           iplug::sample* outR, int frames) {
+    for (int i = 0; i < frames; i++)
+    {
+      outL[i] = inputL[i] - inputR[i];
+      outR[i] = iplug::sample(0);
+    }
+  };
+
+  CHECK(ReverbNormalizer::MeasureMatchGainStereo(sampleRate, blockSize, sideOnly, neverCancelled).valid);
+  CHECK(!ReverbNormalizer::MeasureMatchGainStereo(sampleRate, blockSize, sideOnly, neverCancelled, false).valid);
 }
 
 void TestReverbNormalizerTailAndSilence()
@@ -1245,6 +1368,144 @@ void TestAutoLevelPinkRenderAndLufs()
   CHECK(interrupted == AutoLevel::RenderStatus::Interrupted);
   CHECK(cancelledL.empty());
   CHECK(cancelledR.empty());
+}
+
+void TestAutoLevelDecorrelatedReference()
+{
+  constexpr double sampleRate = 8000.0;
+  const auto duplicated = AutoLevel::MakeStereoReference(sampleRate);
+  const auto decorrelated = AutoLevel::MakeStereoReference(sampleRate, ReverbNormalizer::kDefaultReferenceDb, true);
+
+  CHECK(duplicated.first == duplicated.second);
+  CHECK(decorrelated.first != decorrelated.second);
+  CHECK(decorrelated.first.size() == decorrelated.second.size());
+  CHECK_CLOSE(Rms(decorrelated.first, 0, static_cast<int>(decorrelated.first.size())),
+              DspUtils::DbToAmp(ReverbNormalizer::kDefaultReferenceDb), 1e-6);
+  CHECK_CLOSE(Rms(decorrelated.second, 0, static_cast<int>(decorrelated.second.size())),
+              DspUtils::DbToAmp(ReverbNormalizer::kDefaultReferenceDb), 1e-6);
+
+  // The peak-targeted RMS must account for both independent channels.
+  const double rmsForTargetPeak = AutoLevel::ReferenceRmsForPeakDb(sampleRate, MeterMath::kTargetDb, true);
+  const auto peaked = AutoLevel::MakeStereoReference(sampleRate, rmsForTargetPeak, true);
+  double peak = 0.0;
+
+  for (iplug::sample value : peaked.first)
+    peak = std::max(peak, std::abs(static_cast<double>(value)));
+
+  for (iplug::sample value : peaked.second)
+    peak = std::max(peak, std::abs(static_cast<double>(value)));
+
+  CHECK_CLOSE(20.0 * std::log10(peak), MeterMath::kTargetDb, 0.01);
+
+  // Mono input averages the decorrelated source before it reaches the IN
+  // meter. Calibrate that averaged signal, not the louder raw channels.
+  const double monoRmsForTargetPeak = AutoLevel::ReferenceRmsForPeakDb(sampleRate, MeterMath::kTargetDb, true, false);
+  const auto monoPeaked =
+    AutoLevel::MakeInputMeterReference(AutoLevel::MakeStereoReference(sampleRate, monoRmsForTargetPeak, true), false);
+  peak = 0.0;
+
+  for (iplug::sample value : monoPeaked.first)
+    peak = std::max(peak, std::abs(static_cast<double>(value)));
+
+  CHECK_CLOSE(20.0 * std::log10(peak), MeterMath::kTargetDb, 0.01);
+}
+
+void TestAutoLevelStereoRenderAndPower()
+{
+  constexpr double sampleRate = 8000.0;
+  constexpr int blockSize = 256;
+  const auto neverCancelled = []() { return false; };
+  const auto reference = AutoLevel::MakeStereoReference(sampleRate, ReverbNormalizer::kDefaultReferenceDb, true);
+
+  const auto passThrough = [](const iplug::sample* inputL, const iplug::sample* inputR, iplug::sample* outL,
+                              iplug::sample* outR, int frames) {
+    std::copy(inputL, inputL + frames, outL);
+    std::copy(inputR, inputR + frames, outR);
+  };
+
+  std::vector<iplug::sample> currentL;
+  std::vector<iplug::sample> currentR;
+  CHECK(AutoLevel::RenderPinkStereoInputs(sampleRate, blockSize, AutoLevel::kSweepTailSeconds,
+                                          ReverbNormalizer::kDefaultReferenceDb, true, passThrough, neverCancelled,
+                                          currentL, currentR) == AutoLevel::RenderStatus::Ok);
+
+  double inputError = 0.0;
+  double tailPeak = 0.0;
+
+  for (size_t i = 0; i < currentL.size(); i++)
+  {
+    if (i < reference.first.size())
+    {
+      inputError = std::max(inputError, std::abs(static_cast<double>(currentL[i] - reference.first[i])));
+      inputError = std::max(inputError, std::abs(static_cast<double>(currentR[i] - reference.second[i])));
+    }
+    else
+    {
+      tailPeak = std::max(tailPeak, std::abs(static_cast<double>(currentL[i])));
+      tailPeak = std::max(tailPeak, std::abs(static_cast<double>(currentR[i])));
+    }
+  }
+
+  CHECK_CLOSE(inputError, 0.0, 1e-12);
+  CHECK_CLOSE(tailPeak, 0.0, 1e-12);
+
+  // A unity chain remains at 0 dB whether its silent tail is the ordinary
+  // 0.25 s render tail or the full 8 s reverb window.
+  double correctionDb = 999.0;
+  CHECK(AutoLevel::PowerCorrectionDb(currentL, currentR, reference.first, reference.second, correctionDb));
+  CHECK_CLOSE(correctionDb, 0.0, 1e-9);
+
+  // A transparent mono-input chain averages and duplicates the same source as
+  // the IN meter. Using the raw decorrelated channels as its target would
+  // incorrectly produce a +3 dB correction.
+  std::vector<iplug::sample> monoChainL(reference.first.size());
+  std::vector<iplug::sample> monoChainR(reference.first.size());
+
+  for (size_t i = 0; i < reference.first.size(); i++)
+  {
+    const iplug::sample mono = static_cast<iplug::sample>(
+      (static_cast<double>(reference.first[i]) + static_cast<double>(reference.second[i])) * 0.5);
+    monoChainL[i] = mono;
+    monoChainR[i] = mono;
+  }
+
+  const auto monoMeter = AutoLevel::MakeInputMeterReference(reference, false);
+  CHECK(AutoLevel::PowerCorrectionDb(monoChainL, monoChainR, monoMeter.first, monoMeter.second, correctionDb));
+  CHECK_CLOSE(correctionDb, 0.0, 1e-9);
+  const auto stereoMeter = AutoLevel::MakeInputMeterReference(reference, true);
+  CHECK(stereoMeter.first == reference.first);
+  CHECK(stereoMeter.second == reference.second);
+
+  std::vector<iplug::sample> reverbL;
+  std::vector<iplug::sample> reverbR;
+  CHECK(AutoLevel::RenderPinkStereoInputs(sampleRate, blockSize, ReverbNormalizer::kMaxTailSeconds,
+                                          ReverbNormalizer::kDefaultReferenceDb, true, passThrough, neverCancelled,
+                                          reverbL, reverbR) == AutoLevel::RenderStatus::Ok);
+  CHECK(reverbL.size() == reference.first.size() +
+                            static_cast<size_t>(std::lround(ReverbNormalizer::kMaxTailSeconds * sampleRate)));
+  CHECK(AutoLevel::PowerCorrectionDb(reverbL, reverbR, reference.first, reference.second, correctionDb));
+  CHECK_CLOSE(correctionDb, 0.0, 1e-9);
+
+  // Energy at the very end of the 8 s tail is part of the master response.
+  reverbL.back() = iplug::sample(0.25);
+  reverbR.back() = iplug::sample(-0.25);
+  const double expectedTailDb = 10.0 * std::log10(AutoLevel::StereoPower(reference.first, reference.second) /
+                                                AutoLevel::StereoPower(reverbL, reverbR));
+  CHECK(AutoLevel::PowerCorrectionDb(reverbL, reverbR, reference.first, reference.second, correctionDb));
+  CHECK_CLOSE(correctionDb, expectedTailDb, 1e-9);
+  CHECK(correctionDb < 0.0);
+
+  for (size_t i = 0; i < currentL.size(); i++)
+  {
+    currentL[i] = static_cast<iplug::sample>(currentL[i] * 0.5);
+    currentR[i] = static_cast<iplug::sample>(currentR[i] * 0.5);
+  }
+
+  CHECK(AutoLevel::PowerCorrectionDb(currentL, currentR, reference.first, reference.second, correctionDb));
+  CHECK_CLOSE(correctionDb, 6.0206, 0.001);
+
+  const std::vector<iplug::sample> silent(reference.first.size(), iplug::sample(0));
+  CHECK(!AutoLevel::PowerCorrectionDb(silent, silent, reference.first, reference.second, correctionDb));
 }
 
 void TestStateRoundTrip()
@@ -1740,12 +2001,16 @@ int main()
   TestReverbLevelAddsWet();
   TestTrueStereoReverbSum();
   TestReverbStageFilters();
+  TestTrueStereoReverbFilterMix();
   TestReverbNormalizerGainAndPeak();
+  TestReverbNormalizerStereoMeasurement();
   TestReverbNormalizerTailAndSilence();
   TestReverbSendDbGain();
   TestAutoLevelSweepRelativeDb();
   TestAutoLevelSweepStereoRelativeDb();
   TestAutoLevelPinkRenderAndLufs();
+  TestAutoLevelDecorrelatedReference();
+  TestAutoLevelStereoRenderAndPower();
   TestStateRoundTrip();
   TestStateV1Migration();
   TestPresetNameSanitizing();

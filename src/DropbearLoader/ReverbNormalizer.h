@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "IPlugConstants.h"
@@ -27,7 +28,14 @@ constexpr double kDefaultMaxGainDb = 24.0;
 constexpr double kDefaultPeakCeilingDb = -1.0;
 constexpr double kReferenceSeconds = 3.0;
 constexpr double kMaxTailSeconds = 8.0;
+// Used by the auto-level pink render; the reverb match itself always runs the
+// full kMaxTailSeconds so late decays are not cut short.
 constexpr double kMinTailSeconds = 0.25;
+
+// Independent seeds give the stereo reference decorrelated left and right
+// channels while keeping the measurement deterministic.
+constexpr uint32_t kReferenceSeedLeft = 0x12345678u;
+constexpr uint32_t kReferenceSeedRight = 0x9E3779B9u;
 
 struct Result
 {
@@ -121,12 +129,13 @@ private:
 };
 
 /** Deterministic pink-ish noise with a fixed seed, scaled to a target RMS. */
-inline std::vector<iplug::sample> MakeReference(double sampleRate, double targetRms)
+inline std::vector<iplug::sample> MakeReference(double sampleRate, double targetRms,
+                                                uint32_t seed = kReferenceSeedLeft)
 {
   const int frames = std::max(1, static_cast<int>(std::lround(sampleRate * kReferenceSeconds)));
   std::vector<iplug::sample> noise(static_cast<size_t>(frames));
 
-  uint32_t state = 0x12345678u;
+  uint32_t state = seed;
   double b0 = 0.0;
   double b1 = 0.0;
   double b2 = 0.0;
@@ -161,6 +170,24 @@ inline std::vector<iplug::sample> MakeReference(double sampleRate, double target
     value = static_cast<iplug::sample>(static_cast<double>(value) * scale);
 
   return noise;
+}
+
+/**
+ * Deterministic stereo reference at \p targetRms per channel. When
+ * \p decorrelated is false the mono reference is duplicated (the legacy mono
+ * measurement); when true the two channels use independent pink sequences.
+ */
+inline std::pair<std::vector<iplug::sample>, std::vector<iplug::sample>> MakeStereoReference(
+  double sampleRate, double targetRms, bool decorrelated = false)
+{
+  if (!decorrelated)
+  {
+    std::vector<iplug::sample> mono = MakeReference(sampleRate, targetRms);
+    return {mono, mono};
+  }
+
+  return {MakeReference(sampleRate, targetRms, kReferenceSeedLeft),
+          MakeReference(sampleRate, targetRms, kReferenceSeedRight)};
 }
 
 /** Gated integrated loudness of an L/R pair. Returns false when ungated. */
@@ -270,22 +297,18 @@ inline double OversampledPeakDb(const std::vector<iplug::sample>& left,
   return peak > 1e-12 ? 20.0 * std::log10(peak) : -300.0;
 }
 
+namespace detail
+{
 /**
- * Measures the gain that places the convolved reverb at \p levelOffsetDb
- * relative to the reference signal.
- *
- * \p processBlock receives a mono reference block and writes the two outputs.
- * It must not write more than \p frames samples. \p isCancelled is polled at
- * each block so a stale load can stop early.
+ * Shared reverb-match render. \p processBlock receives one stereo input block
+ * and writes the two wet outputs. The render is always 3 s of reference plus
+ * the full fixed tail; the reference's two channels are either duplicated
+ * (legacy mono) or independent (decorrelated stereo).
  */
 template <typename ProcessFn, typename CancelledFn>
-Result MeasureMatchGain(double sampleRate,
-                        int blockSize,
-                        ProcessFn processBlock,
-                        CancelledFn isCancelled,
-                        double levelOffsetDb = kDefaultLevelOffsetDb,
-                        double maxGainDb = kDefaultMaxGainDb,
-                        double peakCeilingDb = kDefaultPeakCeilingDb)
+Result MeasureMatchGainImpl(double sampleRate, int blockSize, bool decorrelatedReference, ProcessFn processBlock,
+                            CancelledFn isCancelled, double levelOffsetDb, double maxGainDb,
+                            double peakCeilingDb)
 {
   Result result;
 
@@ -293,16 +316,18 @@ Result MeasureMatchGain(double sampleRate,
     return result;
 
   const double targetRms = std::pow(10.0, kDefaultReferenceDb / 20.0);
-  const std::vector<iplug::sample> reference = MakeReference(sampleRate, targetRms);
-  const int refFrames = static_cast<int>(reference.size());
-  const int maxTailFrames = static_cast<int>(std::lround(sampleRate * kMaxTailSeconds));
-  const int minTailFrames = static_cast<int>(std::lround(sampleRate * kMinTailSeconds));
-  const int tailFrames = std::clamp(maxTailFrames, minTailFrames, maxTailFrames);
+  const auto referencePair = MakeStereoReference(sampleRate, targetRms, decorrelatedReference);
+  const auto& referenceL = referencePair.first;
+  const auto& referenceR = referencePair.second;
+  const int refFrames = static_cast<int>(referenceL.size());
+  // The tail is intentionally fixed: long reverb decays are always included.
+  const int tailFrames = static_cast<int>(std::lround(sampleRate * kMaxTailSeconds));
   const int totalFrames = refFrames + tailFrames;
 
   std::vector<iplug::sample> wetL(static_cast<size_t>(totalFrames), iplug::sample(0));
   std::vector<iplug::sample> wetR(static_cast<size_t>(totalFrames), iplug::sample(0));
-  std::vector<iplug::sample> input(static_cast<size_t>(blockSize), iplug::sample(0));
+  std::vector<iplug::sample> inputL(static_cast<size_t>(blockSize), iplug::sample(0));
+  std::vector<iplug::sample> inputR(static_cast<size_t>(blockSize), iplug::sample(0));
 
   int offset = 0;
 
@@ -312,21 +337,24 @@ Result MeasureMatchGain(double sampleRate,
       return result;
 
     const int frames = std::min(blockSize, totalFrames - offset);
-    std::fill(input.begin(), input.begin() + frames, iplug::sample(0));
+    std::fill(inputL.begin(), inputL.begin() + frames, iplug::sample(0));
+    std::fill(inputR.begin(), inputR.begin() + frames, iplug::sample(0));
 
     if (offset < refFrames)
-      std::copy(reference.begin() + offset,
-                reference.begin() + std::min(refFrames, offset + frames),
-                input.begin());
+    {
+      const int count = std::min(refFrames - offset, frames);
+      std::copy(referenceL.begin() + offset, referenceL.begin() + offset + count, inputL.begin());
+      std::copy(referenceR.begin() + offset, referenceR.begin() + offset + count, inputR.begin());
+    }
 
-    processBlock(input.data(), wetL.data() + offset, wetR.data() + offset, frames);
+    processBlock(inputL.data(), inputR.data(), wetL.data() + offset, wetR.data() + offset, frames);
     offset += frames;
   }
 
   double referenceLufs = 0.0;
   double measuredLufs = 0.0;
 
-  if (!IntegratedLoudness(reference, reference, sampleRate, referenceLufs) ||
+  if (!IntegratedLoudness(referenceL, referenceR, sampleRate, referenceLufs) ||
       !IntegratedLoudness(wetL, wetR, sampleRate, measuredLufs))
   {
     return result;
@@ -348,5 +376,58 @@ Result MeasureMatchGain(double sampleRate,
   result.measuredLufs = measuredLufs;
   result.peakDb = peakDb + gainDb;
   return result;
+}
+} // namespace detail
+
+/**
+ * Measures the gain that places the convolved reverb at \p levelOffsetDb
+ * relative to a mono reference duplicated to L/R.
+ *
+ * \p processBlock receives a mono reference block and writes the two outputs.
+ * It must not write more than \p frames samples. \p isCancelled is polled at
+ * each block so a stale load can stop early.
+ */
+template <typename ProcessFn, typename CancelledFn>
+Result MeasureMatchGain(double sampleRate,
+                        int blockSize,
+                        ProcessFn processBlock,
+                        CancelledFn isCancelled,
+                        double levelOffsetDb = kDefaultLevelOffsetDb,
+                        double maxGainDb = kDefaultMaxGainDb,
+                        double peakCeilingDb = kDefaultPeakCeilingDb)
+{
+  std::vector<iplug::sample> monoInput(static_cast<size_t>(std::max(blockSize, 0)));
+
+  const auto stereoProcess = [&](const iplug::sample* inputL, const iplug::sample* /*inputR*/,
+                                 iplug::sample* outL, iplug::sample* outR, int frames) {
+    std::copy(inputL, inputL + frames, monoInput.begin());
+    processBlock(monoInput.data(), outL, outR, frames);
+  };
+
+  return detail::MeasureMatchGainImpl(sampleRate, blockSize, false, stereoProcess, isCancelled, levelOffsetDb,
+                                      maxGainDb, peakCeilingDb);
+}
+
+/**
+ * Stereo-input variant of MeasureMatchGain. \p processBlock receives
+ * independent L/R reference blocks, so a true-stereo reverb matrix and L/R
+ * imbalance are measured without assuming the channels are duplicates.
+ *
+ * \p decorrelatedReference chooses independent L/R noise. Pass false to keep
+ * the legacy duplicated-mono reference while still using the stereo process
+ * callback.
+ */
+template <typename ProcessFn, typename CancelledFn>
+Result MeasureMatchGainStereo(double sampleRate,
+                              int blockSize,
+                              ProcessFn processBlock,
+                              CancelledFn isCancelled,
+                              bool decorrelatedReference = true,
+                              double levelOffsetDb = kDefaultLevelOffsetDb,
+                              double maxGainDb = kDefaultMaxGainDb,
+                              double peakCeilingDb = kDefaultPeakCeilingDb)
+{
+  return detail::MeasureMatchGainImpl(sampleRate, blockSize, decorrelatedReference, processBlock, isCancelled,
+                                      levelOffsetDb, maxGainDb, peakCeilingDb);
 }
 } // namespace ReverbNormalizer

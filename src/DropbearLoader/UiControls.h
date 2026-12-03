@@ -84,6 +84,24 @@ inline IRECT InsetTextEntryRect(const IRECT& bounds, float xInset = 2.f, float y
   return bounds.GetPadded(-x, -y, -x, -y);
 }
 
+/**
+ * Largest UTF-8-safe prefix no longer than \p maxBytes. If the byte limit
+ * splits a code point, back up to its leading byte rather than emitting invalid
+ * UTF-8. The caller supplies a limit within the string's existing length.
+ */
+inline int Utf8PrefixBytes(const char* text, int maxBytes)
+{
+  if (text == nullptr)
+    return 0;
+
+  int length = std::max(0, maxBytes);
+
+  while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xC0u) == 0x80u)
+    length--;
+
+  return length;
+}
+
 /** Ellipsizes a list label so long folder/preset names stay inside their column. */
 inline WDL_String FitPresetText(IGraphics& g, const char* value, const IText& text, float maxWidth)
 {
@@ -102,7 +120,7 @@ inline WDL_String FitPresetText(IGraphics& g, const char* value, const IText& te
     const int mid = (low + high) / 2;
     WDL_String trial;
     trial.Set(fitted.Get());
-    trial.SetLen(mid);
+    trial.SetLen(Utf8PrefixBytes(fitted.Get(), mid));
     trial.Append("...");
 
     measure = IRECT(0.f, 0.f, 0.f, 0.f);
@@ -1324,7 +1342,7 @@ private:
       const int mid = (low + high) / 2;
       WDL_String trial;
       trial.Set(mFitted.Get());
-      trial.SetLen(mid);
+      trial.SetLen(Utf8PrefixBytes(mFitted.Get(), mid));
       trial.Append("...");
       IRECT bounds = mRECT;
 

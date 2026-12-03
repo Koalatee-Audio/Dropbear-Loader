@@ -226,12 +226,14 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   immediate. ON applies the measured gain; OFF uses raw unity gain. **IR TRIM**
   and **REVERB OUT** remain active either way. The status line shows `MATCH OFF`,
   `matching...`, `match +x.x dB`, and the trim value.
-- Reverb matching drives a private copy of the IR with a deterministic
-  pink-noise-like reference at -12 dBFS RMS for 3 s, plus silence for up to 8 s
-  so long tails are included. It measures BS.1770-style K-weighted, gated
-  loudness; stereo channels are combined as power (`L² + R²`), never a sample
-  sum that could cancel. The target is the reference loudness minus 12 LU, with
-  the correction clamped to ±24 dB and reduced further when a 4× interpolated
+- Reverb matching drives private per-channel copies of the IR with deterministic,
+  decorrelated L/R pink-noise-like references at -12 dBFS RMS for 3 s, plus a
+  fixed 8 s of silence so the full tail is always included. Mono IRs process L
+  and R independently; stereo IRs use the full true-stereo 2×2 matrix. The
+  measurement uses BS.1770-style K-weighted, gated loudness; stereo channels
+  are combined as power (`L² + R²`), never a sample sum that could cancel. The
+  target is the reference loudness minus 12 LU, with the correction clamped to
+  ±24 dB and reduced further when a 4× interpolated
   sample peak would exceed -1 dBTP. Silent or invalid measurements are rejected.
   The gain is runtime-only: it is recomputed on IR path/load-counter, sample-rate
   and mono/stereo changes, never stored in state.
@@ -290,38 +292,45 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   three-amp centre fold), so one number covers stereo and multi-amp routing.
   IR OUT lands on the absolute default-volume value, snapped to the dial grid
   and clamped to ±24 dB.
-- **REVERB OUT**: renders the pink-noise reference plus the full 8 s tail
-  twice through a private copy of the wet path (reverb IR, HP/LP, output-match
-  gain, trim), with the current IR TRIM / HIGH PASS / LOW PASS versus the
-  defaults (0 dB trim, fully open filters). The gated-loudness difference lands
-  REVERB OUT on the absolute value that restores the default wet send, so
-  unchanged settings snap the dial to 0.0 dB. Snapped to the dial grid,
-  correction clamped to ±24 dB.
-- **OUTPUT**: renders the whole chain once with a private copy of every stage
-  (splitter, per-block model + match + EQ + comp + level, mute/solo fades,
-  widening, the shared IR stage including IR OUT, the output fold at unity
-  OUTPUT gain, and the reverb send), using 3 s of pink noise plus a tail (8 s
-  when a reverb IR is loaded, else 0.25 s). The pink reference is scaled so
-  its sample peak reaches the IN meter's -12 dBFS target, which reproduces
-  material peaking in the meter's ideal band without sampling live input; the
-  non-linear captures then run at the level such material drives them to,
-  rather than the fixed -12 dBFS RMS match reference. The render's total
-  output power is compared against the reference's power, and OUTPUT is set
-  to cancel the chain's broadband RMS gain: feeding -12 dBFS material leaves
-  the OUT meter back around -12 dBFS, roughly the IN meter's reading. Power is
-  used rather than gated loudness so the dial follows the same RMS reference
-  as the NAM and CAB sweep matches instead of chasing the K-weighted
-  spectral shaping of cabs and EQ. This target is absolute, not relative to
-  the current dial; the gate sits before INPUT and is not part of the
-  measurement. Snapped to the dial grid and clamped to the ±48 dB dial
-  range.
-- Band and IR measurements use the same sweep and 0.25 s tail as
-  `DspUtils::MeasureSweepGain`. The reverb measurement reuses
-  `ReverbNormalizer`'s pink reference and gated loudness; the whole-chain
-  measurement reuses the same pink reference but compares broadband power, so
-  it follows the meters' RMS reference. Failures (a model or IR that cannot be
-  re-loaded, an ungated loudness) show the shared error dialog and leave the
-  dial untouched.
+- **REVERB OUT**: renders the decorrelated stereo pink-noise reference plus
+  the fixed 8 s tail twice through private per-channel copies of the wet path
+  (reverb IR, HP/LP, output-match gain, trim), with the current IR TRIM / HIGH
+  PASS / LOW PASS versus the defaults (0 dB trim, fully open filters). Each
+  true-stereo matrix output passes through its own HP/LP pair exactly once. The
+  gated-loudness difference lands REVERB OUT on the absolute value that restores
+  the default wet send, so unchanged settings snap the dial to 0.0 dB. Snapped
+  to the dial grid, correction clamped to ±24 dB.
+- **OUTPUT**: renders the whole chain once with private per-path copies of
+  every stage (splitter, per-block model + match + EQ + comp + level, mute/solo
+  fades, widening, the shared IR stage including IR OUT, the output fold at
+  unity OUTPUT gain, and the reverb send), using 3 s of decorrelated stereo
+  pink noise plus a tail (8 s when a reverb IR is loaded, else 0.25 s). Input
+  routing mirrors the audio path: mono mode averages and duplicates the source,
+  stereo mode preserves L/R, and three-amp mode inserts its centre average.
+  The pink reference is scaled so its sample peak reaches the IN meter's -12
+  dBFS target, which reproduces material peaking in the meter's ideal band
+  without sampling live input; the non-linear captures then run at the level
+  such material drives them to, rather than the fixed -12 dBFS RMS match
+  reference. Every rendered sample, including the full reverb tail, contributes
+  to the output power; that total-response energy is compared against the 3 s
+  reference's power after the same mono/stereo routing seen by the IN meter,
+  and OUTPUT is set to cancel the chain's broadband RMS gain. Feeding -12 dBFS
+  material therefore leaves the OUT meter back around -12 dBFS, roughly the IN
+  meter's reading when INPUT is at 0 dB. INPUT itself
+  is excluded and is never absorbed into the correction. Mute/solo is honoured,
+  so the measurement covers the currently audible chain. Power is used rather
+  than gated loudness so the dial follows the same RMS reference as the NAM and
+  CAB sweep matches instead of chasing the K-weighted spectral shaping of cabs
+  and EQ. This target is absolute, not relative to the current dial; the gate
+  sits before INPUT and is not part of the measurement. Snapped to the dial
+  grid and clamped to the ±48 dB dial range.
+- Band and IR measurements use the same mono sweep and 0.25 s tail as
+  `DspUtils::MeasureSweepGain`; NAM and CAB matching remain mono by nature.
+  Reverb auto level and matching use decorrelated stereo pink references and
+  gated loudness, while the whole-chain measurement uses that stereo reference
+  with broadband power so it follows the meters' RMS reference. Failures (a
+  model or IR that cannot be re-loaded, an ungated loudness) show the shared
+  error dialog and leave the dial untouched.
 
 ## Meters and gate
 
