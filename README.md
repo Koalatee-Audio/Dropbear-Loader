@@ -161,9 +161,14 @@ Any hiss still audible after the gate closes is usually the reverb or IR tail.
 Preset controls sit in the top strip. A new instance opens as **New Preset**;
 changes add a `*` until saved.
 
-- Click the preset name to browse, then click a preset to load it immediately.
-- **Save** overwrites the loaded preset. **Save As** writes a new named preset
-  in the current folder.
+- Click the preset name to browse, then click a preset to load it and close the
+  browser.
+- **Save** overwrites the loaded preset. **Save As** writes a new named preset;
+  pick a folder in the dialog, which defaults to **All Presets** (the root).
+- **New** resets every setting to its default and starts an unnamed preset.
+  **Rename** changes the loaded preset's name. **Reset** discards unsaved edits
+  and reloads the saved preset. New and Reset ask before discarding changes,
+  and buttons grey out when there is nothing to do.
 - The browser includes folder and preset lists, **All Presets**, folder creation,
   rename and delete actions.
 - Presets are shared by the standalone app and VST3 and live in:

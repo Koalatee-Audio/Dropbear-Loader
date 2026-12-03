@@ -239,7 +239,12 @@ enum ECtrlTags
   kCtrlAutoHighLevel,
   kCtrlAutoIROut,
   kCtrlAutoReverbOut,
-  kCtrlAutoOutput
+  kCtrlAutoOutput,
+  // Header preset actions. Appended so the existing tag values stay put;
+  // kCtrlPresetRename is the rename dialog's tag, not this button's.
+  kCtrlPresetNew,
+  kCtrlPresetReset,
+  kCtrlPresetRenameButton
 };
 
 class DropbearLoader final : public iplug::Plugin
@@ -499,6 +504,12 @@ private:
   /** Renames a folder and rewrites each contained preset's stored folder. */
   void RenamePresetFolder(const std::string& oldFolder, const std::string& requestedFolder);
   void SaveCurrentPreset();
+  /** Factory-fresh, unnamed preset; asks before discarding unsaved changes. */
+  void StartNewPreset();
+  /** Reloads the loaded preset's file, discarding unsaved edits after confirmation. */
+  void ResetCurrentPreset();
+  /** Opens the rename dialog for the loaded preset. */
+  void RenameCurrentPreset();
   /** newPreset=true starts with an empty name; false is Save As with a suggested name. */
   void OpenSaveCopyPopup(bool newPreset);
   void OpenPresetRenamePopup(const std::string& folder, const std::string& name);
@@ -683,6 +694,9 @@ private:
   // restore cannot mark a preset as changed just by touching every parameter.
   mutable std::mutex mPresetSnapshotMutex;
   PresetSnapshot mSavedPresetSnapshot;
+  // Factory-default state captured in the constructor, before any host restore.
+  // StartNewPreset() feeds it back through UnserializeState().
+  IByteChunk mDefaultStateChunk;
   // Parameter values are updated from OnParamChange(), which can run on the
   // audio thread. Per-value atomics keep that write lock-free; the UI-thread
   // dirty comparison reads a coherent value for each parameter.

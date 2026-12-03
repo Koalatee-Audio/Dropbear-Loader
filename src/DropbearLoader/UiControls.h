@@ -1564,6 +1564,8 @@ enum class PresetIcon
   Trash,
   Settings,
   Rename,
+  NewPreset,
+  Reset,
   AddFolder,
   Plus,
   Folder,
@@ -1625,6 +1627,8 @@ public:
       case PresetIcon::Trash: return ICON_RI_DELETE_BIN_LINE;
       case PresetIcon::Settings: return ICON_RI_SETTINGS_3_LINE;
       case PresetIcon::Rename: return ICON_RI_PENCIL_LINE;
+      case PresetIcon::NewPreset: return ICON_RI_FILE_ADD_LINE;
+      case PresetIcon::Reset: return ICON_RI_ARROW_GO_BACK_LINE;
       case PresetIcon::AddFolder: return ICON_RI_FOLDER_ADD_LINE;
       default: return nullptr;
     }
@@ -1953,10 +1957,10 @@ private:
 };
 
 /**
- * Preset dropdown. It is a browser with row actions: click a preset to load it,
- * use the pencil/trash to rename or delete it, and do the same on folder rows.
- * All Presets is the first list item and the last item opens a new-folder
- * dialog. Save/Save As/Delete stay in the header strip too.
+ * Preset dropdown. It is a browser with row actions: click a preset to load it
+ * and close the browser, use the pencil/trash to rename or delete it, and do
+ * the same on folder rows. All Presets is the first list item and the last item
+ * opens a new-folder dialog. Save/Save As/Delete stay in the header strip too.
  */
 class PresetManagerPopupControl final : public IContainerBase
 {
@@ -2007,8 +2011,8 @@ public:
     mCurrentPreset = currentPreset;
     mCurrentDirty = dirty;
 
-    // Refreshing the same lists must not move the scroll position, disturb the
-    // click de-dup window or abandon an in-progress thumb drag.
+    // Refreshing the same lists must not move the scroll position or abandon an
+    // in-progress thumb drag.
     mFolderFirst = PresetList::ClampFirst(mFolderFirst, kRows, mFolders.size());
     mPresetFirst = PresetList::ClampFirst(mPresetFirst, kRows, mPresets.size());
 
@@ -2080,36 +2084,12 @@ public:
     }
 
     mRowPress = RowHitAt(x, y);
-
-    // Track the click time here (not on mouse-up) so the double-click handler
-    // sees the same de-dup window as the load action.
-    if (mRowPress.action == RowAction::PresetLoad)
-      mRowPress.shouldLoad = !RepeatPresetClick({mRowPress.folder, mRowPress.name});
-
     SetDirty(false);
   }
 
-  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
-  {
-    if (!mod.L)
-      return;
-
-    const int row = PresetRowAt(x, y);
-
-    if (row < 0 || PresetRenameRect(mPresetList, row).Contains(x, y) ||
-        PresetTrashRect(mPresetList, row).Contains(x, y))
-      return;
-
-    const int index = PresetList::ItemIndex(mPresetFirst, row);
-
-    if (index < 0 || index >= static_cast<int>(mPresets.size()))
-      return;
-
-    // Same key/timing guard as OnMouseDown: a slow second click that was not
-    // suppressed there must not be treated as a fresh load here either.
-    if (RepeatPresetClick(mPresets[static_cast<size_t>(index)]))
-      Hide(true);
-  }
+  // A single click already loads and closes; suppress IControl's default
+  // double-click behaviour (SetValueToDefault) on every row.
+  void OnMouseDblClick(float, float, const IMouseMod&) override {}
 
   void OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) override
   {
@@ -2178,7 +2158,11 @@ public:
           mActions.onDeletePreset(press.folder, press.name);
         break;
       case RowAction::PresetLoad:
-        if (press.shouldLoad && mActions.onPresetSelected)
+        // One click selects the preset and dismisses the browser. Hide first so
+        // a "discard changes?" confirmation is shown over the editor rather
+        // than over the browser's dim backdrop.
+        Hide(true);
+        if (mActions.onPresetSelected)
           mActions.onPresetSelected(press.folder, press.name);
         break;
       default:
@@ -2234,7 +2218,6 @@ private:
     int row = -1;
     std::string folder;
     std::string name;
-    bool shouldLoad = false;
 
     void Clear()
     {
@@ -2242,7 +2225,6 @@ private:
       row = -1;
       folder.clear();
       name.clear();
-      shouldLoad = false;
     }
   };
 
@@ -2260,18 +2242,7 @@ private:
     return true;
   }
 
-  /** Updates and returns the shared 500 ms key de-dup state for preset clicks. */
-  bool RepeatPresetClick(const PresetItem& item)
-  {
-    const std::string key = PresetList::Key(item);
-    const auto now = std::chrono::steady_clock::now();
-    const bool repeat = mLastPresetKey == key && now - mLastPresetClick < std::chrono::milliseconds(500);
-    mLastPresetKey = key;
-    mLastPresetClick = now;
-    return repeat;
-  }
-
-  /** Resolves a point to a row action without changing click/de-dup state. */
+  /** Resolves a point to a row action without changing any click state. */
   RowPress RowHitAt(float x, float y) const
   {
     RowPress press;
@@ -2541,8 +2512,6 @@ private:
   std::string mBrowserFolder;
   std::string mCurrentFolder;
   std::string mCurrentPreset;
-  std::string mLastPresetKey;
-  std::chrono::steady_clock::time_point mLastPresetClick{};
   PresetScrollDragState mScrollDrag;
   RowPress mRowPress;
   bool mCurrentDirty = false;
@@ -2554,9 +2523,11 @@ private:
 };
 
 /**
- * Compact Save As dialog: one name field, one optional folder field and a
- * pick-list. Both entry points save the current settings and activate the
- * result; the caller decides whether to start from an empty name.
+ * Compact Save As dialog: one name field, a Folder label and a pick-list of
+ * existing folders whose highlighted row is the selection. Folders cannot be
+ * created here, so there is no free-text folder entry. Both entry points save
+ * the current settings and activate the result; the caller decides whether to
+ * start from an empty name.
  */
 class PresetSaveCopyPopupControl final : public IContainerBase
 {
@@ -2585,15 +2556,10 @@ public:
     nextFolders.push_back("");
     nextFolders.insert(nextFolders.end(), folders.begin(), folders.end());
 
-    const bool changed = nextFolders != mFolders;
     mFolders = std::move(nextFolders);
+    mSelectedFolder = selectedFolder;
     mFolderFirst = PresetList::ClampFirst(mFolderFirst, kRows, mFolders.size());
-
-    if (changed)
-      ShowSelection(mFolders, selectedFolder, mFolderFirst);
-
-    if (mFolderEntry)
-      mFolderEntry->SetText(selectedFolder.c_str());
+    ShowSelection(mFolders, mSelectedFolder, mFolderFirst);
 
     SetDirty(false);
   }
@@ -2700,7 +2666,7 @@ public:
     const int pressed = mPressedFolderRow;
     mPressedFolderRow = -1;
 
-    if (pressed < 0 || !mFolderEntry || !mRECT.Contains(x, y) || !mPanelBounds.Contains(x, y))
+    if (pressed < 0 || !mRECT.Contains(x, y) || !mPanelBounds.Contains(x, y))
       return;
 
     if (RowAt(x, y, mFolderList, mFolderFirst, mFolders.size()) != pressed)
@@ -2710,7 +2676,7 @@ public:
 
     if (index >= 0 && index < static_cast<int>(mFolders.size()))
     {
-      mFolderEntry->SetText(mFolders[static_cast<size_t>(index)].c_str());
+      mSelectedFolder = mFolders[static_cast<size_t>(index)];
       SetDirty(false);
     }
   }
@@ -2742,19 +2708,15 @@ private:
   {
     const float left = panel.L + 18.f;
     const float right = panel.R - 18.f;
-    const IText fieldText(13.f, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
+    const IText fieldText = FieldText();
 
     mNameLabel = IRECT(left + 8.f, panel.T + 40.f, right - 8.f, panel.T + 54.f);
     mNameEntry = new PresetTextEntryControl(IRECT(left, panel.T + 56.f, right, panel.T + 80.f), "", "Preset name",
                                             fieldText, [this](const char*) { UpdateSaveAvailability(); });
     AddChildControl(mNameEntry);
 
-    mFolderLabel = IRECT(left + 8.f, panel.T + 90.f, right - 8.f, panel.T + 104.f);
-    mFolderEntry = new PresetTextEntryControl(IRECT(left, panel.T + 106.f, right, panel.T + 130.f), "",
-                                              "Folder (blank for root)", fieldText,
-                                              [this](const char*) { UpdateSaveAvailability(); });
-    AddChildControl(mFolderEntry);
-
+    // With no folder field, the label sits just above the selection list.
+    mFolderLabel = IRECT(left + 8.f, panel.T + 116.f, right - 8.f, panel.T + 130.f);
     mFolderList = IRECT(left, panel.T + 140.f, right, panel.T + 140.f + kRows * kRowHeight);
 
     const float buttonTop = panel.B - 38.f;
@@ -2779,7 +2741,7 @@ private:
 
   void Save()
   {
-    const std::string folder = mFolderEntry ? mFolderEntry->GetText() : "";
+    const std::string folder = mSelectedFolder;
     const std::string name = mNameEntry ? mNameEntry->GetText() : "";
 
     if (!PresetManager::IsValidName(name))
@@ -2828,9 +2790,20 @@ private:
     SetDirty(false);
   }
 
+  /** Root is the browser's "All Presets" row, so use that label here too. */
+  static const char* FolderLabel(const std::string& folder)
+  {
+    return folder.empty() ? "All Presets" : folder.c_str();
+  }
+
+  static IText FieldText()
+  {
+    return IText(13.f, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
+  }
+
   void DrawFolderList(IGraphics& g) const
   {
-    const IText rowText(13.f, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
+    const IText rowText = FieldText();
 
     for (int row = 0; row < kRows; row++)
     {
@@ -2841,10 +2814,15 @@ private:
       if (index >= static_cast<int>(mFolders.size()))
         continue;
 
-      const IRECT text(cell.L + 10.f, cell.T, cell.R - 16.f, cell.B);
       const std::string& folder = mFolders[static_cast<size_t>(index)];
-      const WDL_String label = FitPresetText(g, folder.empty() ? "Root" : folder.c_str(), rowText, text.W());
-      g.DrawText(rowText, label.Get(), text);
+      const bool selected = folder == mSelectedFolder;
+
+      if (selected)
+        g.FillRoundRect(kPresetSelectedFillColor, IRECT(cell.L, cell.T + 1.f, cell.R - 14.f, cell.B - 1.f), 3.f);
+
+      const IRECT text(cell.L + 10.f, cell.T, cell.R - 16.f, cell.B);
+      const WDL_String label = FitPresetText(g, FolderLabel(folder), rowText, text.W());
+      g.DrawText(rowText.WithFGColor(selected ? kPresetPrimaryTextColor : rowText.mFGColor), label.Get(), text);
     }
 
     DrawPresetScrollbar(g, mFolderList, mFolderFirst, kRows, mFolders.size());
@@ -2879,8 +2857,8 @@ private:
   IRECT mFolderList;
   Actions mActions;
   std::vector<std::string> mFolders;
+  std::string mSelectedFolder;
   PresetTextEntryControl* mNameEntry = nullptr;
-  PresetTextEntryControl* mFolderEntry = nullptr;
   ActionButtonControl* mSaveButton = nullptr;
   WDL_String mTitle;
   WDL_String mSaveLabel;
@@ -2920,7 +2898,7 @@ public:
   , mPanelBounds(panelBounds)
   , mActions(std::move(actions))
   {
-    mFolderText.Set("Folder: Root");
+    mFolderText.Set("Folder: All Presets");
     SetIgnoreMouse(false);
     mAttachFunc = [this, panelBounds](IContainerBase*, const IRECT&) { Build(panelBounds); };
   }
@@ -2932,7 +2910,7 @@ public:
     mOriginalName = name;
 
     mFolderText.Set("Folder: ");
-    mFolderText.Append(folder.empty() ? "Root" : folder.c_str());
+    mFolderText.Append(folder.empty() ? "All Presets" : folder.c_str());
 
     if (mNameEntry)
       mNameEntry->SetText(name.c_str());

@@ -90,26 +90,46 @@ appears for real edits. The flag clears when a value returns to its saved state.
 
 The previous arrow, single-row browser button and next arrow form one grouped
 segmented control centred on the editor, with blue enabled arrows and an
-uppercase bold name. Plain **save / save-as / trash** icons sit immediately to
-its right. They use Remix Icon's `save-3`, `file-copy` and `delete-bin` glyphs at
-the same 18 px size as the footer status icons, and grey out when disabled.
+uppercase bold name. Plain **new / save / save-as** icons sit immediately to its
+left and **reset / rename / trash** to its right, each group with the same 10 px
+gutter and 3 px spacing, so the selector stays centred. They use Remix Icon's
+`file-add`, `save-3`, `file-copy`, `arrow-go-back`, `pencil` and `delete-bin`
+glyphs at the same 18 px size as the footer status icons, and grey out when
+disabled.
 
 - Clicking the name opens the browser popup. Clicking a preset row loads it
-  immediately; double-clicking loads and closes the popup. There is no separate
-  highlight-then-load step.
+  immediately and closes the popup; clicking outside the panel closes it too.
+  The browser closes before the discard-changes confirmation, so cancelling
+  leaves the editor visible and the browser can be reopened. There is no
+  separate highlight-then-load step.
 - **Save** overwrites the loaded preset. For **New Preset** it opens the same
   naming dialog used by Save As, but starts with an empty name.
 - The copy icon is **Save As**. It writes current, possibly edited settings
-  under a new name in an existing folder and makes that preset active. It does
-  not create folders; use the folder-add row first. Names may be up to 255
-  Unicode code points. Invalid names are rejected inline and the dialog stays
-  open. An existing target name asks before being overwritten.
+  under a new name in an existing folder and makes that preset active. The
+  dialog has a preset-name field, a **Folder** label and a pick-list of existing
+  folders; the highlighted row is the selection. There is no free-text folder
+  entry, so a non-existent folder cannot be entered. The root is labelled
+  **All Presets**, matching the browser, and is always the default selection.
+  It does not create folders; use the folder-add row first. Names may be up to
+  255 Unicode code points. Invalid names are rejected inline and the dialog
+  stays open. An existing target name asks before being overwritten.
+- The header **New** starts a factory-fresh, unnamed preset: every parameter
+  returns to its default, all models and IRs are unloaded, the loaded identity
+  is cleared and the preset is clean. It replays a state chunk captured at
+  construction, before any host restore. With unsaved changes it asks the same
+  discard confirmation as switching presets, and is disabled at a clean,
+  unmodified **New Preset**.
+- The header **Reset** discards unsaved edits by reloading the loaded preset's
+  `.dlpreset` file. It is enabled only while the preset is modified (`*`) and
+  asks the same discard confirmation. The header **Rename** pencil opens the
+  same rename dialog as a browser row for the loaded preset; it is disabled for
+  **New Preset**.
 - The pencil on a preset row opens a rename dialog. It moves the preset to a new
   name in the same folder and updates the loaded identity without touching
-  settings or state. The pencil and trash on a folder row rename or delete that
-  folder; renaming moves its preset files, and deleting removes everything in
-  it. A preset's folder and name come from its file path, not from data stored
-  inside the `.dlpreset` file.
+  settings or state. The dialog labels the root folder **All Presets**. The
+  pencil and trash on a folder row rename or delete that folder; renaming moves
+  its preset files, and deleting removes everything in it. A preset's folder and
+  name come from its file path, not from data stored inside the `.dlpreset` file.
 - Each preset row has a trash icon that deletes the preset after confirmation,
   and the header **Trash** deletes the loaded preset. Confirmation warns when
   the target is the loaded preset with unsaved changes.
@@ -122,8 +142,8 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 - Presets are shared by APP and VST3 in `%LOCALAPPDATA%\Dropbear Loader\Presets`
   on Windows, with one `.dlpreset` file per preset. The arrows step only through
   the loaded preset's folder and are disabled when it has no sibling.
-  Confirmation dialogs guard leaving a changed preset, deleting a preset and
-  deleting a folder.
+  Confirmation dialogs guard leaving a changed preset, starting a new preset,
+  resetting a changed preset, deleting a preset and deleting a folder.
 
 ## Model loading and gain matching
 
@@ -429,7 +449,8 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   **DROPBEAR LOADER** wordmark at the left edge. The emblem is the committed
   `dropbear-logo.png` / `dropbear-logo@2x.png` pair embedded as `PNG`
   resources; the centred preset group and the standalone settings cog keep
-  their existing positions.
+  their existing positions. The left icon group sits between the wordmark and
+  the centred selector without overlapping either.
 - The full-width main-screen footer sits on a slightly darker strip and has
   three columns. Standalone CPU and latency readouts are left-aligned at the
   left edge as Remix processor and timer icons. The centred column holds the

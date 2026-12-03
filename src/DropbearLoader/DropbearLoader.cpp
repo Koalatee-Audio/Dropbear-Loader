@@ -984,6 +984,11 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   GetParam(kIRMixLeft)->InitDouble("IR Mix Left", 0.0, 0.0, 100.0, 0.1, "%");
   GetParam(kIRMixRight)->InitDouble("IR Mix Right", 100.0, 0.0, 100.0, 0.1, "%");
 
+  // Capture the factory-default state while every parameter still holds its
+  // Init value and no model/IR file is loaded. StartNewPreset() restores this
+  // chunk through the normal state-restore path, before any host restore.
+  WriteState(mDefaultStateChunk);
+
   for (int side = 0; side < kNumPaths; side++)
   {
     mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
@@ -1043,7 +1048,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       new HeaderBackgroundControl(presetHeader, kFooterBackgroundColor, kFooterBorderColor));
 
     // Previous / name / next are one segmented group centred on the editor.
-    // Icon actions sit to its right without shifting that group off centre.
+    // Icon actions straddle it on both sides without shifting it off centre.
     const float stripTop = presetHeader.T + 4.f;
     const float stripBottom = presetHeader.B - 4.f;
 
@@ -1064,9 +1069,23 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const float iconTop = stripTop + (stripBottom - stripTop - iconSize) * 0.5f + 2.f;
     const float iconBottom = iconTop + iconSize;
 
-    const IRECT presetSave(presetNav.R + 10.f, iconTop, presetNav.R + 10.f + iconSize, iconBottom);
+    // New / Save / Save As hug the left of the centred selector, mirroring the
+    // 10 px gutter and 3 px spacing of Reset / Rename / Trash on its right. At
+    // the fixed 960 px width the left group spans x=248..308, clear of the brand.
+    const float leftIconsWidth = iconSize * 3.f + 3.f * 2.f;
+    const float leftIconsLeft = presetNav.L - 10.f - leftIconsWidth;
+    const IRECT presetNew(leftIconsLeft, iconTop, leftIconsLeft + iconSize, iconBottom);
+    const IRECT presetSave(presetNew.R + 3.f, iconTop, presetNew.R + 3.f + iconSize, iconBottom);
     const IRECT presetCopy(presetSave.R + 3.f, iconTop, presetSave.R + 3.f + iconSize, iconBottom);
-    const IRECT presetDelete(presetCopy.R + 3.f, iconTop, presetCopy.R + 3.f + iconSize, iconBottom);
+
+    const IRECT presetReset(presetNav.R + 10.f, iconTop, presetNav.R + 10.f + iconSize, iconBottom);
+    const IRECT presetRename(presetReset.R + 3.f, iconTop, presetReset.R + 3.f + iconSize, iconBottom);
+    const IRECT presetDelete(presetRename.R + 3.f, iconTop, presetRename.R + 3.f + iconSize, iconBottom);
+
+    auto* pPresetNew = new PresetIconButtonControl(presetNew, [this](IControl*) { StartNewPreset(); },
+                                                    PresetIcon::NewPreset);
+    pPresetNew->SetTooltip("New: reset to defaults and start an unnamed preset");
+    pGraphics->AttachControl(pPresetNew, kCtrlPresetNew);
 
     auto* pPresetSave = new PresetIconButtonControl(presetSave, [this](IControl*) { SaveCurrentPreset(); },
                                                      PresetIcon::Save);
@@ -1077,6 +1096,16 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                                                      PresetIcon::Copy);
     pPresetCopy->SetTooltip("Save as: store the current settings under a new name or folder, then switch to it");
     pGraphics->AttachControl(pPresetCopy, kCtrlPresetCopy);
+
+    auto* pPresetReset = new PresetIconButtonControl(presetReset, [this](IControl*) { ResetCurrentPreset(); },
+                                                      PresetIcon::Reset);
+    pPresetReset->SetTooltip("Reset: discard unsaved changes and reload the saved preset");
+    pGraphics->AttachControl(pPresetReset, kCtrlPresetReset);
+
+    auto* pPresetRename = new PresetIconButtonControl(presetRename, [this](IControl*) { RenameCurrentPreset(); },
+                                                       PresetIcon::Rename);
+    pPresetRename->SetTooltip("Rename the loaded preset");
+    pGraphics->AttachControl(pPresetRename, kCtrlPresetRenameButton);
 
     auto* pPresetDelete = new PresetIconButtonControl(presetDelete, [this](IControl*) { DeleteCurrentPreset(); },
                                                        PresetIcon::Trash);
@@ -3321,8 +3350,17 @@ void DropbearLoader::FlushFileRecovery()
 
 bool DropbearLoader::PresetSnapshot::operator==(const PresetSnapshot& other) const
 {
-  return params == other.params && models == other.models && irs == other.irs && folder == other.folder &&
-         name == other.name;
+  // Parameters are step-quantised, but a value restored through
+  // SetNormalized()/FromNormalized() can differ from the raw baseline value by
+  // a ULP. Compare with a tolerance well below every parameter step so float
+  // noise cannot make an untouched preset look modified.
+  for (size_t i = 0; i < params.size(); i++)
+  {
+    if (std::fabs(params[i] - other.params[i]) > 1e-9)
+      return false;
+  }
+
+  return models == other.models && irs == other.irs && folder == other.folder && name == other.name;
 }
 
 void DropbearLoader::RefreshPresetParamCache()
@@ -3462,8 +3500,17 @@ void DropbearLoader::RefreshPresetUi()
 
   if (IGraphics* pGraphics = GetUI())
   {
-    if (auto* pDelete = dynamic_cast<PresetIconButtonControl*>(pGraphics->GetControlWithTag(kCtrlPresetDelete)))
-      pDelete->SetDisabled(name.empty());
+    const auto setDisabled = [pGraphics](int tag, bool disabled) {
+      if (auto* pButton = dynamic_cast<PresetIconButtonControl*>(pGraphics->GetControlWithTag(tag)))
+        pButton->SetDisabled(disabled);
+    };
+
+    // New is pointless at a clean, unnamed New Preset; Reset needs a loaded,
+    // modified preset to return to; Rename and Trash need a loaded file.
+    setDisabled(kCtrlPresetNew, name.empty() && !dirty);
+    setDisabled(kCtrlPresetReset, name.empty() || !dirty);
+    setDisabled(kCtrlPresetRenameButton, name.empty());
+    setDisabled(kCtrlPresetDelete, name.empty());
   }
 
   UpdatePresetManagerLists();
@@ -3487,8 +3534,32 @@ void DropbearLoader::RequestPresetChange(std::function<void()> action)
   if (pGraphics == nullptr)
     return;
 
+  std::string folder;
+  std::string name;
+
+  {
+    std::lock_guard<std::mutex> lock(mPresetStateMutex);
+    folder = mPresetFolder;
+    name = mPresetName;
+  }
+
+  // Name the preset being abandoned. Root is the browser's "All Presets" row,
+  // and an unnamed, edited preset is the "New Preset" state.
+  std::string identity;
+
+  if (name.empty())
+    identity = "New Preset";
+  else
+  {
+    identity = folder.empty() ? "All Presets" : folder;
+    identity += " / ";
+    identity += name;
+  }
+
+  const std::string message = "The currently active preset (" + identity + ") has unsaved changes. Discard them?";
+
   const auto guard = mPresetChangeAlive;
-  pGraphics->ShowMessageBox("The currently active preset has unsaved changes. Discard them?", "Unsaved preset changes",
+  pGraphics->ShowMessageBox(message.c_str(), "Unsaved preset changes",
                             kMB_YESNO,
                             [guard, action](EMsgBoxResult result) {
                               if (result == kYES)
@@ -3762,6 +3833,55 @@ void DropbearLoader::SaveCurrentPreset()
   SavePreset(folder, name);
 }
 
+void DropbearLoader::StartNewPreset()
+{
+  // RequestPresetChange() shows the same "unsaved changes. Discard them?"
+  // confirmation used when switching presets, then runs this on the UI thread.
+  RequestPresetChange([this]() {
+    if (UnserializeState(mDefaultStateChunk, 0) < 0)
+    {
+      ReportLoadError("Could not start a new preset", "The default state could not be restored.");
+      return;
+    }
+
+    OnRestoreState();
+    DirtyParametersFromUI();
+  });
+}
+
+void DropbearLoader::ResetCurrentPreset()
+{
+  std::string folder;
+  std::string name;
+
+  {
+    std::lock_guard<std::mutex> lock(mPresetStateMutex);
+    folder = mPresetFolder;
+    name = mPresetName;
+  }
+
+  if (name.empty())
+    return;
+
+  // The active preset's file is the authority for its saved state. Reloading
+  // it also re-establishes the clean baseline, so the '*' clears.
+  RequestPresetChange([this, folder, name]() { LoadPreset(folder, name); });
+}
+
+void DropbearLoader::RenameCurrentPreset()
+{
+  std::string folder;
+  std::string name;
+
+  {
+    std::lock_guard<std::mutex> lock(mPresetStateMutex);
+    folder = mPresetFolder;
+    name = mPresetName;
+  }
+
+  OpenPresetRenamePopup(folder, name);
+}
+
 void DropbearLoader::OpenSaveCopyPopup(bool newPreset)
 {
   IGraphics* pGraphics = GetUI();
@@ -3775,12 +3895,10 @@ void DropbearLoader::OpenSaveCopyPopup(bool newPreset)
   if (!wasHidden)
     return;
 
-  std::string folder;
   std::string name;
 
   {
     std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
     name = mPresetName;
   }
 
@@ -3791,7 +3909,9 @@ void DropbearLoader::OpenSaveCopyPopup(bool newPreset)
     suggested.Append(" Copy");
 
   mSaveCopyPopup->SetNewPreset(newPreset);
-  mSaveCopyPopup->SetFolders(PresetManager::ListFolders(), folder);
+  // "All Presets" (the root) is always preselected. The dialog only lists
+  // folders that already exist, so there is no free-text folder entry.
+  mSaveCopyPopup->SetFolders(PresetManager::ListFolders(), "");
   mSaveCopyPopup->SetName(suggested.Get());
   mSaveCopyPopup->Hide(false);
 }
@@ -4104,9 +4224,18 @@ void DropbearLoader::OnIdle()
 void DropbearLoader::OnParamChange(int paramIdx)
 {
   // Host automation and UI edits both land here. OnParamChange() can run on the
-  // audio thread, so this cache write stays lock-free.
+  // audio thread, so this cache write stays lock-free. iPlug also calls it for
+  // every parameter via OnParamReset(kReset) at startup, without any value
+  // having changed; remember that so those no-ops cannot look like edits.
+  bool valueChanged = false;
+
   if (paramIdx >= 0 && paramIdx < kNumParams)
-    mPresetParamCache[static_cast<size_t>(paramIdx)].store(GetParam(paramIdx)->Value(), std::memory_order_release);
+  {
+    const double value = GetParam(paramIdx)->Value();
+    const double previous = mPresetParamCache[static_cast<size_t>(paramIdx)].load(std::memory_order_acquire);
+    valueChanged = std::fabs(value - previous) > 1e-9;
+    mPresetParamCache[static_cast<size_t>(paramIdx)].store(value, std::memory_order_release);
+  }
 
   // SetParameterValue() already published the value and notified the host;
   // re-running routing decisions here would recurse.
@@ -4114,8 +4243,10 @@ void DropbearLoader::OnParamChange(int paramIdx)
     return;
 
   // The preset load path raises mPresetDirtySuppression so restoring all
-  // parameters is not treated as an edit.
-  MarkPresetDirty();
+  // parameters is not treated as an edit. A startup reset changes no values,
+  // so it must not raise the optimistic dirty flag either.
+  if (valueChanged)
+    MarkPresetDirty();
 
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
@@ -4171,7 +4302,10 @@ void DropbearLoader::OnParamChange(int paramIdx)
   else if (paramIdx == kIRMixLeft || paramIdx == kIRMixRight || paramIdx == kIRMixCenter)
   {
     // Once the user touches an amp mix, later mode switches must not reset it.
-    if (ampMode && !mApplyingAmpMixDefaults)
+    // OnParamReset(kReset) walks every parameter without changing them; letting
+    // that touch flip kAmpMixInitialized would make a fresh "New Preset" look
+    // modified and trigger the discard prompt on the first preset selection.
+    if (valueChanged && ampMode && !mApplyingAmpMixDefaults)
       SetParameterValue(kAmpMixInitialized, 1.0);
   }
   else if (paramIdx == kInputStereoMode)
