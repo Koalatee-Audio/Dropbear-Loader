@@ -44,6 +44,32 @@ const IText kPresetCloseIconText(14.f, kPresetPrimaryTextColor, "RemixIcon");
 const IColor kTextEntryFillColor(255, 38, 41, 48);
 const IColor kTextEntryTextColor(255, 225, 228, 234);
 
+// Footer label/segment spacing. Segment strips stay content-sized so their
+// labels never float in extra horizontal space.
+constexpr float kFooterLabelPadding = 8.f;
+constexpr float kFooterSegmentTextPadding = 8.f;
+
+inline float FooterSegmentWidth(IGraphics& g, const IText& text, const char* const* labels, int count)
+{
+  float maxLabelWidth = 0.f;
+
+  for (int i = 0; i < count; i++)
+  {
+    IRECT measured;
+    g.MeasureText(text, labels[i], measured);
+    maxLabelWidth = std::max(maxLabelWidth, measured.W());
+  }
+
+  return maxLabelWidth + kFooterSegmentTextPadding * 2.f;
+}
+
+inline float FooterLabelWidth(IGraphics& g, const IText& text, const char* label)
+{
+  IRECT measured;
+  g.MeasureText(text, label, measured);
+  return measured.W() + kFooterLabelPadding;
+}
+
 inline IText WithTextEntryColors(const IText& text, const IColor& background = kTextEntryFillColor,
                                  const IColor& foreground = kTextEntryTextColor)
 {
@@ -56,6 +82,24 @@ inline IRECT InsetTextEntryRect(const IRECT& bounds, float xInset = 2.f, float y
   const float x = std::min(xInset, bounds.W() * 0.25f);
   const float y = std::min(yInset, bounds.H() * 0.25f);
   return bounds.GetPadded(-x, -y, -x, -y);
+}
+
+/**
+ * Largest UTF-8-safe prefix no longer than \p maxBytes. If the byte limit
+ * splits a code point, back up to its leading byte rather than emitting invalid
+ * UTF-8. The caller supplies a limit within the string's existing length.
+ */
+inline int Utf8PrefixBytes(const char* text, int maxBytes)
+{
+  if (text == nullptr)
+    return 0;
+
+  int length = std::max(0, maxBytes);
+
+  while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xC0u) == 0x80u)
+    length--;
+
+  return length;
 }
 
 /** Ellipsizes a list label so long folder/preset names stay inside their column. */
@@ -76,7 +120,7 @@ inline WDL_String FitPresetText(IGraphics& g, const char* value, const IText& te
     const int mid = (low + high) / 2;
     WDL_String trial;
     trial.Set(fitted.Get());
-    trial.SetLen(mid);
+    trial.SetLen(Utf8PrefixBytes(fitted.Get(), mid));
     trial.Append("...");
 
     measure = IRECT(0.f, 0.f, 0.f, 0.f);
@@ -859,6 +903,7 @@ public:
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
     const int selected = GetSelectedMethod();
 
+    UpdateSizes(g);
     g.DrawText(mLabelText, "BAND SPLIT", LabelRect(), pBlend);
 
     for (int i = 0; i < kNumMethods; i++)
@@ -937,19 +982,36 @@ public:
   }
 
 private:
+  void UpdateSizes(IGraphics& g)
+  {
+    mLabelWidth = FooterLabelWidth(g, mLabelText, "BAND SPLIT");
+
+    float maxLabelWidth = 0.f;
+
+    for (int i = 0; i < kNumMethods; i++)
+    {
+      IRECT measured;
+      g.MeasureText(mText, mMethodLabels[i].Get(), measured);
+      maxLabelWidth = std::max(maxLabelWidth, measured.W());
+    }
+
+    mStripWidth = (maxLabelWidth + kFooterSegmentTextPadding * 2.f) * kNumMethods;
+  }
+
   float LabelWidth() const
   {
-    return mRECT.W() * 0.30f;
+    return std::min(mLabelWidth, mRECT.W() * 0.5f);
   }
 
   IRECT LabelRect() const
   {
-    return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth() - 8.f, mRECT.B);
+    return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth(), mRECT.B);
   }
 
   IRECT MethodRect() const
   {
-    return IRECT(mRECT.L + LabelWidth(), mRECT.T, mRECT.R, mRECT.B);
+    const float left = mRECT.L + LabelWidth();
+    return IRECT(left, mRECT.T, std::min(mRECT.R, left + mStripWidth), mRECT.B);
   }
 
   IRECT SegmentRect(int segment) const
@@ -987,24 +1049,27 @@ private:
   IText mText;
   IText mLabelText;
   WDL_String mMethodLabels[kNumMethods];
+  float mLabelWidth = 0.f;
+  float mStripWidth = 0.f;
   int mPressedSegment = -1;
 };
 
 /**
- * Right-hand footer group: BAND LIMIT and the two global gain-match flags.
- * BAND LIMIT can be dimmed independently in AMP mode without disabling the
- * rest of the group.
+ * Right-hand footer group: three independent global gain-match toggles.
+ * "OUTPUT MATCH" is drawn as plain white text before the button strip, like the
+ * BAND SPLIT group; the strip itself only contains NAM/CAB/REVERB.
  */
 class FooterMatchControl final : public IControl
 {
 public:
-  static constexpr int kBandLimitValIdx = 0;
-  static constexpr int kNamMatchValIdx = 1;
-  static constexpr int kIrMatchValIdx = 2;
+  static constexpr int kNamMatchValIdx = 0;
+  static constexpr int kCabMatchValIdx = 1;
+  static constexpr int kReverbMatchValIdx = 2;
+  static constexpr int kNumSegments = 3;
 
-  FooterMatchControl(const IRECT& bounds, int bandLimitIdx, int namMatchIdx, int irMatchIdx,
+  FooterMatchControl(const IRECT& bounds, int namMatchIdx, int cabMatchIdx, int reverbMatchIdx,
                      const IText& textStyle, const IColor& onColor, const IColor& offColor)
-  : IControl(bounds, {bandLimitIdx, namMatchIdx, irMatchIdx})
+  : IControl(bounds, {namMatchIdx, cabMatchIdx, reverbMatchIdx})
   , mOnColor(onColor)
   , mOffColor(offColor)
   , mBorderColor(190, 12, 14, 18)
@@ -1012,30 +1077,25 @@ public:
     mText = textStyle;
     mText.mAlign = EAlign::Center;
     mText.mVAlign = EVAlign::Middle;
-  }
 
-  void SetBandLimitDisabled(bool disabled)
-  {
-    mBandLimitDisabled = disabled;
-    SetDirty(false);
+    mLabelText = textStyle;
+    mLabelText.mAlign = EAlign::Near;
+    mLabelText.mFGColor = COLOR_WHITE;
   }
 
   void Draw(IGraphics& g) override
   {
     constexpr float kRadius = 4.f;
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
-    IBlend grayed = mBlend;
-    grayed.mWeight = GRAYED_ALPHA;
+    const char* const segmentLabels[kNumSegments] = {"NAM", "CAB", "REVERB"};
 
-    const bool limitOn = GetValue(kBandLimitValIdx) > 0.5;
-    const bool namOn = GetValue(kNamMatchValIdx) > 0.5;
-    const bool irOn = GetValue(kIrMatchValIdx) > 0.5;
+    UpdateSizes(g);
+    g.DrawText(mLabelText, "OUTPUT MATCH", LabelRect(), pBlend);
 
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < kNumSegments; i++)
     {
       const IRECT r = SegmentRect(i);
-      const bool active = i == 0 ? limitOn : i == 1 ? namOn : irOn;
-      const IBlend* pSegBlend = i == 0 && mBandLimitDisabled ? &grayed : pBlend;
+      const bool active = GetValue(i) > 0.5;
       float tl = 0.f;
       float tr = 0.f;
       float bl = 0.f;
@@ -1046,41 +1106,31 @@ public:
         tl = kRadius;
         bl = kRadius;
       }
-      if (i == 2)
+      if (i == kNumSegments - 1)
       {
         tr = kRadius;
         br = kRadius;
       }
 
-      g.FillRoundRect(active ? mOnColor : mOffColor, r, tl, tr, bl, br, pSegBlend);
+      g.FillRoundRect(active ? mOnColor : mOffColor, r, tl, tr, bl, br, pBlend);
 
       if (i > 0)
         g.DrawLine(mBorderColor, r.L, mRECT.T + 2.f, r.L, mRECT.B - 2.f, pBlend, 1.f);
 
-      if (i == 0)
-        g.DrawText(mText, "BAND LIMIT", r, pSegBlend);
-      else if (i == 1)
-        g.DrawText(mText, "NAM MATCH", r, pBlend);
-      else
-        g.DrawText(mText, "IR MATCH", r, pBlend);
+      g.DrawText(mText, segmentLabels[i], r, pBlend);
     }
 
-    g.DrawRoundRect(mBorderColor, mRECT, kRadius, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, StripRect(), kRadius, pBlend, 1.f);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
     mPressedSegment = -1;
 
-    if (!mod.L || IsDisabled() || !mRECT.Contains(x, y))
+    if (!mod.L || IsDisabled() || !StripRect().Contains(x, y))
       return;
 
-    const int segment = GetSegmentForPoint(x, y);
-
-    if (segment == 0 && mBandLimitDisabled)
-      return;
-
-    mPressedSegment = segment;
+    mPressedSegment = GetSegmentForPoint(x, y);
     SetDirty(false);
   }
 
@@ -1092,8 +1142,7 @@ public:
     if (pressed < 0)
       return;
 
-    if (!mRECT.Contains(x, y) || IsDisabled() || GetSegmentForPoint(x, y) != pressed ||
-        (pressed == 0 && mBandLimitDisabled))
+    if (!StripRect().Contains(x, y) || IsDisabled() || GetSegmentForPoint(x, y) != pressed)
     {
       SetDirty(false);
       return;
@@ -1114,25 +1163,57 @@ public:
   }
 
 private:
+  void UpdateSizes(IGraphics& g)
+  {
+    const char* const segmentLabels[kNumSegments] = {"NAM", "CAB", "REVERB"};
+
+    mLabelWidth = FooterLabelWidth(g, mLabelText, "OUTPUT MATCH");
+    mStripWidth = FooterSegmentWidth(g, mText, segmentLabels, kNumSegments) * kNumSegments;
+  }
+
+  float LabelWidth() const
+  {
+    return std::min(mLabelWidth, mRECT.W() * 0.5f);
+  }
+
+  IRECT LabelRect() const
+  {
+    return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth(), mRECT.B);
+  }
+
+  IRECT StripRect() const
+  {
+    const float left = mRECT.L + LabelWidth();
+    return IRECT(left, mRECT.T, std::min(mRECT.R, left + mStripWidth), mRECT.B);
+  }
+
   IRECT SegmentRect(int segment) const
   {
-    const float width = mRECT.W() / 3.f;
-    const float left = mRECT.L + static_cast<float>(segment) * width;
-    return IRECT(left, mRECT.T, left + width, mRECT.B);
+    const IRECT strip = StripRect();
+    const float width = strip.W() / static_cast<float>(kNumSegments);
+    const float left = strip.L + static_cast<float>(segment) * width;
+    return IRECT(left, strip.T, left + width, strip.B);
   }
 
   int GetSegmentForPoint(float x, float y) const
   {
-    const float width = mRECT.W() / 3.f;
-    return std::clamp(static_cast<int>((x - mRECT.L) / width), 0, 2);
+    const IRECT strip = StripRect();
+
+    if (x < strip.L)
+      return -1;
+
+    const float width = strip.W() / static_cast<float>(kNumSegments);
+    return std::clamp(static_cast<int>((x - strip.L) / width), 0, kNumSegments - 1);
   }
 
   IColor mOnColor;
   IColor mOffColor;
   IColor mBorderColor;
   IText mText;
+  IText mLabelText;
+  float mLabelWidth = 0.f;
+  float mStripWidth = 0.f;
   int mPressedSegment = -1;
-  bool mBandLimitDisabled = false;
 };
 
 /**
@@ -1261,7 +1342,7 @@ private:
       const int mid = (low + high) / 2;
       WDL_String trial;
       trial.Set(mFitted.Get());
-      trial.SetLen(mid);
+      trial.SetLen(Utf8PrefixBytes(mFitted.Get(), mid));
       trial.Append("...");
       IRECT bounds = mRECT;
 

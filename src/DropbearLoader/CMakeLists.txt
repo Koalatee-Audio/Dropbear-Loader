@@ -56,6 +56,7 @@ iplug_add_plugin(DropbearLoader
   SOURCES
     DropbearLoader.cpp
     DropbearLoader.h
+    AutoLevel.h
     BandCompressor.h
     BandSplitter.h
     config.h
@@ -67,6 +68,8 @@ iplug_add_plugin(DropbearLoader
     NoiseGate.h
     PresetManager.h
     PresetList.h
+    ReverbMix.h
+    ReverbNormalizer.h
     ReverbStage.h
     StateFormat.h
     ToneEq.h

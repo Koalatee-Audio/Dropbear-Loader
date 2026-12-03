@@ -21,6 +21,8 @@
 #define ICON_RI_FILE_COPY_FILL "\xEE\xB3\x94"
 #define ICON_RI_FILE_COPY_LINE "\xEE\xB3\x95"
 #define ICON_RI_FOLDER_ADD_LINE "\xEE\xB5\x9A"
+#define ICON_RI_MAGIC_FILL "\xEE\xBB\xA9"
+#define ICON_RI_MAGIC_LINE "\xEE\xBB\xAA"
 #define ICON_RI_PENCIL_LINE "\xEE\xBF\xA0"
 #define ICON_RI_SAVE_3_FILL "\xEF\x82\xB0"
 #define ICON_RI_SAVE_3_LINE "\xEF\x82\xB1"

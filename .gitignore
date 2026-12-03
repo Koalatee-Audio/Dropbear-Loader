@@ -408,3 +408,8 @@ FodyWeavers.xsd
 # User-local CMake presets
 CMakeUserPresets.json
 
+# Local agent workspace
+/.agent/
+
+# Local packaging output
+/build/installer/

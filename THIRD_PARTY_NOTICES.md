@@ -89,6 +89,20 @@ appear in a build tree.
 The font file is bundled unmodified. It is used for all UI text that does not
 use an icon font.
 
+## Space Grotesk
+
+- Font: `src/DropbearLoader/resources/fonts/space-grotesk-medium.ttf` (Medium,
+  static TTF)
+- Designer: Florian Karsten
+- Project: https://github.com/floriankarsten/space-grotesk
+- Source: https://github.com/google/fonts/tree/main/ofl/spacegrotesk
+- Copyright 2020 The Space Grotesk Project Authors
+  (https://github.com/floriankarsten/space-grotesk)
+- License: SIL Open Font License, Version 1.1 (see
+  `LICENSES/SpaceGrotesk-OFL.txt`)
+
+The font file is bundled unmodified. It is used only for the header wordmark.
+
 ## fontaudio
 
 - Font: `src/DropbearLoader/resources/fonts/fontaudio.ttf`

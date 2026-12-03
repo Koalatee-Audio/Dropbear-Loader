@@ -13,10 +13,13 @@ amps or as a multi-band crossover chain.
    blocks. **SPLIT** uses one, two or three frequency bands.
 3. Pick **1 / 2 / 3** for the number of active blocks.
 4. In each active block, click **LOAD NAM MODEL** and choose a `.nam` file.
-   Leave **NAM MATCH** enabled unless you want to set levels manually.
+   Leave **NAM** enabled in the footer's **OUTPUT MATCH** group unless you want to
+   set levels manually.
 5. Optionally load cabinet/mic IRs with **LOAD IR A** / **LOAD IR B**. Use **MIX**
    (or **L MIX** / **R MIX** in stereo) to balance them.
-6. Optionally load a room IR in the separate **REVERB LEVEL** block.
+6. Optionally load a room IR in the separate **REVERB** block. Leave
+   **REVERB** on in the **OUTPUT MATCH** group so different rooms start at a
+   similar ambience level.
 7. Watch the **IN** and **OUT** meters and set **INPUT**/**OUTPUT** so the RMS
    bar sits in the highlighted band around -12 dBFS.
 8. Save your setup with the preset controls in the top strip.
@@ -84,15 +87,24 @@ and is not reported to the host as plugin delay compensation.
 - **IN meter** shows the signal after the gate and INPUT gain, i.e. what the
   models receive. **OUT** shows the final post-output-gain, post-reverb signal.
 - **GATE**: enable/disable the gate and set its raw-input dBFS threshold.
+- **Auto level** (icon beside a dial's dB value): re-measures offline and sets
+  that dial to the exact value that matches the section's default volume; an
+  unchanged section snaps its dial back to 0.0 dB. The **OUTPUT** dial's
+  button targets the plain signal right after the INPUT knob - feeding -12
+  dBFS leaves the OUT meter around -12 dBFS again, assuming your input peaks
+  around the -12 dBFS target the IN meter highlights. Measurements run in
+  the background; the button lights up while one is running.
 
 ### Per block
 
 - **NAM model**: load, browse with the arrow buttons, unload, or open settings.
   The status line shows gain-match state and model size.
-- **Drive**: -24 to +24 dB into the model. NAM Match is measured before Drive,
-  so Drive intentionally pushes the capture harder.
+- **Drive**: -24 to +24 dB into the model. NAM output matching is measured before
+  Drive, so Drive intentionally pushes the capture harder.
 - **Out Level**: the block's contribution level after the model, match, EQ and
-  band limit.
+  band limit. Its **auto level** button sets the dial to the exact value that
+  restores the block's default volume (Drive 0 dB, flat NAM EQ, POST COMP off);
+  unchanged settings snap it to 0.0 dB.
 - **NAM Settings**: FULL/LITE size for models that support it, plus three-band
   EQ: 120 Hz low shelf, 1.2 kHz bell and 5 kHz high shelf, each ±15 dB.
 - **Mute / Solo**: audition blocks. Mute always wins.
@@ -105,17 +117,26 @@ and is not reported to the host as plugin delay compensation.
 - **IR A / IR B**: two cabinet/mic IR slots after the blocks are mixed. In mono,
   **MIX** crossfades between them. Stereo routing uses **L MIX** / **R MIX**, and
   three amps also shows **C MIX**. **IR A dB** and **IR B dB** trim each slot.
-- **IR MATCH**: keeps loaded IRs near unity level. It also applies to the final
-  reverb IR.
-- **REVERB LEVEL**: a final room-IR stage after the output fold. **REVERB LEVEL**
-  sets how much wet reverb is added without attenuating the dry signal.
-  **HIGH PASS** and **LOW PASS** shape the reverb tail.
+  **IR OUT** trims the whole stage, and its **auto level** button sets the dial
+  to the exact value that restores the stage's default volume (IR IN 0 dB,
+  default blend, 0 dB slot trims); unchanged settings snap it to 0.0 dB.
+- **CAB**: in the **OUTPUT MATCH** group, keeps cabinet/mic IRs A and B near
+  unity level.
+- **REVERB OUT**: a final room-IR stage after the output fold. The **REVERB
+  OUT** dial is a dB send from -60 dB (off) to +12 dB, default 0 dB; the dry
+  signal is never attenuated. At 0 dB a matched room sits about 12 dB below dry.
+  **IR TRIM** adds ±24 dB of manual correction after matching. **HIGH PASS** and
+  **LOW PASS** shape the reverb tail. The **auto level** button sets the dial to
+  the exact value that restores the wet send's default volume (IR TRIM 0 dB,
+  fully open filters); unchanged settings snap it to 0.0 dB.
 
 ### Footer
 
 - Standalone CPU and latency readouts.
-- **BW2 / LR2 / LR4** crossover alignment selector for SPLIT mode.
-- **Band Limit**, **NAM Match** and **IR Match** master switches.
+- **BW2 / LR2 / LR4** crossover alignment selector for SPLIT mode, with a
+  separate **Band Limit** toggle beside it.
+- **OUTPUT MATCH** with independent **NAM**, **CAB** and **REVERB** master
+  switches.
 
 ## Noise gate
 
@@ -149,7 +170,8 @@ changes add a `*` until saved.
   `%LOCALAPPDATA%\Dropbear Loader\Presets` on Windows.
 
 Preset files are `.dlpreset` state chunks. Host state stores all parameters and
-file paths, but not the preset folder or name.
+file paths, but not the preset folder or name. Presets saved by earlier versions
+load automatically; their old reverb level is converted to the new dB scale.
 
 ### Upgrading from AudioPlugin
 
@@ -219,13 +241,40 @@ Run the regression checks with:
 .\build\tests\Release\dropbear_loader_tests.exe
 ```
 
+## Windows installer
+
+The Windows x64 installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php)
+(6 or 7). After a Release build, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
+```
+
+The script reads the version from `src/DropbearLoader/config.h`, checks for
+`build/out/DropbearLoader.exe` and `build/out/DropbearLoader.vst3`, and writes
+`DropbearLoader-<version>-win-x64-setup.exe` to `build/installer/`.
+The installer lets the user choose the standalone app folder and the VST3
+plugin folder, and can install the VST3 bundle to the common VST3 location by
+default. On uninstall it asks whether to also delete the current user's
+presets and settings in `%LOCALAPPDATA%\Dropbear Loader`. It does not implement
+in-app auto-update; future releases can publish new installer assets.
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds the
+installer and attaches it to the GitHub release.
+
 ## License and credits
 
 Dropbear Loader is released under the [MIT License](LICENSE). Third-party
 dependencies and bundled fonts remain under their own licenses; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `LICENSES/`.
 
+The Dropbear logo and app icon files (`assets/logo/`,
+`src/DropbearLoader/resources/*.ico`, and
+`src/DropbearLoader/resources/dropbear-logo*.png`) are brand assets and are not
+covered by the MIT License; see
+[assets/logo/LICENSE.txt](assets/logo/LICENSE.txt).
+
 Built on [iPlug2](https://github.com/iPlug2/iPlug2) and
 [Neural Amp Modeler Core](https://github.com/sdatkinson/NeuralAmpModelerCore).
-UI text uses Space Mono Regular (SIL OFL 1.1); icon fonts are fontaudio
-(SIL OFL 1.1) and Remix Icon (Apache 2.0).
+UI text uses Space Mono Regular (SIL OFL 1.1); the header wordmark uses Space
+Grotesk Medium (SIL OFL 1.1). Icon fonts are fontaudio (SIL OFL 1.1) and Remix
+Icon (Apache 2.0).
