@@ -1,5 +1,5 @@
 ﻿; Dropbear Loader Inno Setup installer (Windows x64)
-; Build with: iscc /DMyAppVersion=0.5.0 installer\DropbearLoader.iss
+; Build with: iscc /DMyAppVersion=0.5.1 installer\DropbearLoader.iss
 
 #ifndef MyAppVersion
 #define MyAppVersion "0.0.0"
