@@ -413,3 +413,4 @@ CMakeUserPresets.json
 
 # Local packaging output
 /build/installer/
+build-release.cmd
