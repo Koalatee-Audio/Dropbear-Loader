@@ -30,19 +30,19 @@ OutputDir=..\build\installer
 OutputBaseFilename=DropbearLoader-{#MyAppVersion}-win-x64-setup
 Compression=lzma
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 PrivilegesRequired=admin
 UninstallDisplayIcon={app}\{#MyAppExeName}
-SetupIconFile=..\src\DropbearLoader\resources\dropbear.ico
+SetupIconFile=..\src\DropbearLoader\resources\dropbear-badge.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "installvst3"; Description: "Install VST3 plugin"; GroupDescription: "Plugin formats:"; Flags: checkedonce
+Name: "installvst3"; Description: "Install VST3 plugin"; GroupDescription: "Plugin formats:"
 
 [Files]
 Source: "..\build\out\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
