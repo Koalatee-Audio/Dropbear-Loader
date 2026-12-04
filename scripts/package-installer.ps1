@@ -34,7 +34,7 @@ if (-not $ISCC) {
   $ISCC = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
 if (-not $ISCC -or -not (Test-Path $ISCC)) {
-  throw "Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6 or 7 or pass -ISCC <path>."
+  throw "Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6.6+ (7 recommended) or pass -ISCC <path>."
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $BuildDir 'installer') | Out-Null

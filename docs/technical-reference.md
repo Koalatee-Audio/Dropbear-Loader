@@ -510,9 +510,13 @@ CMake target names are `DropbearLoader-app`, `DropbearLoader-vst3` and
 `build/out/DropbearLoader.vst3` and
 `build/tests/Release/dropbear_loader_tests.exe`.
 
-The app and VST3 bundle embed `resources/dropbear.ico` as `IDI_ICON1`; the
-standalone host also applies it to the root window at runtime. After a Release
-build, `scripts/package-installer.ps1` invokes Inno Setup (6 or 7) and writes
+The app and VST3 bundle embed `resources/dropbear-badge.ico` as `IDI_ICON1`;
+the standalone host also applies it to the root window at runtime, and the
+installer uses the same badge via `SetupIconFile`. The badge is a theme-neutral
+dark rounded tile behind the white moon, legible on both light and dark
+taskbars. `WizardStyle=modern dynamic` makes the installer follow the Windows
+light/dark setting, which requires Inno Setup 6.6 or later. After a Release
+build, `scripts/package-installer.ps1` invokes Inno Setup (6.6+ or 7) and writes
 `build/installer/DropbearLoader-<version>-win-x64-setup.exe`. The installer lets
 the user choose the app folder and the VST3 folder, and its uninstaller can
 optionally delete `%LOCALAPPDATA%\Dropbear Loader` (presets and settings).

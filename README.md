@@ -249,7 +249,7 @@ Run the regression checks with:
 ## Windows installer
 
 The Windows x64 installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php)
-(6 or 7). After a Release build, run:
+6.6 or later (7 recommended). After a Release build, run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
