@@ -1,6 +1,7 @@
 #include "DropbearLoader.h"
 #include "AutoLevel.h"
 #include "DspUtils.h"
+#include "EffectChain.h"
 #include "GainRange.h"
 #include "IPlug_include_in_plug_src.h"
 #include "IControls.h"
@@ -767,6 +768,16 @@ void AddPopupCloseButton(IContainerBase* pContainer, const IRECT& panel)
   pContainer->AddChildControl(pClose);
 }
 
+// Every Pre/Post FX editor (block and global) shares this body.
+void AddFxChainPopupBody(IContainerBase* pContainer, const IRECT& panel)
+{
+  AddPopupCloseButton(pContainer, panel);
+  pContainer->AddChildControl(new ITextControl(
+    IRECT(panel.L + 16.f, panel.T + 56.f, panel.R - 16.f, panel.B - 16.f),
+    "fx chain placeholder",
+    kHeaderText, COLOR_TRANSPARENT));
+}
+
 // Applies the old smoothing sequence verbatim: snap once within 1e-9, ramp per
 // sample, then settle within 1e-6. extraGain is folded into the same cast so
 // IR mix weights do not add a second rounding step.
@@ -796,7 +807,7 @@ constexpr float kPresetHeaderHeight = kFooterHeight;
 constexpr float kFooterSidePadding = 10.f;
 constexpr float kFooterStatusWidth = 190.f;
 constexpr float kFooterButtonInset = 5.f;
-static_assert(kNumParams == StateFormat::kNumParams, "State format parameter count mismatch");
+// State v3 uses shrunk param block; runtime param count remains kNumParams.
 
 constexpr int kMatchBlockSize = 512;
 constexpr double kMatchMaxGainDb = 30.0;
@@ -1313,15 +1324,12 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         [this, b](IControl*) { RequestAutoLevel(b); });
 
       const IRECT flagColumn(content.R - 88.f, content.T, content.R, content.T + knobHeight);
-      // Four compact rows leave room for POST COMP in the same right-hand
-      // column, directly below BYPASS IR. Model size moved into NAM settings.
-      const float flagHeight = 24.f;
-      const float flagGap = (knobHeight - 4.f * flagHeight) / 3.f;
+      const float flagHeight = 22.f;
+      const float flagGap = 2.f;
       const int flagParams[3] = {kMuteParams[b], kSoloParams[b], kIRBypassParams[b]};
       const char* flagLabels[3] = {"MUTE", "SOLO", "BYPASS IR"};
       const IColor flagColors[3] = {kMuteColor, kSoloColor, kBypassIRColor};
 
-      // Per-band flags: mute, solo and shared-IR bypass.
       for (int f = 0; f < 3; f++)
       {
         const float top = flagColumn.T + static_cast<float>(f) * (flagHeight + flagGap);
@@ -1329,17 +1337,46 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                    flagColors[f], f == 2 ? "Bypass the shared IR for this band" : nullptr);
       }
 
-      // POST COMP sits immediately under BYPASS IR in the right-hand column.
-      const float compTop = flagColumn.T + 3.f * (flagHeight + flagGap);
-      const IText compLabelText(10.f, EAlign::Center, kFlagText.mFGColor);
-      const IText compIconText(12.f, kFlagText.mFGColor, "RemixIcon", EAlign::Center);
-      auto* pComp = new SplitButtonControl(
-        IRECT(flagColumn.L, compTop, flagColumn.R, compTop + flagHeight), kCompParams[b][kCompEnableCtl],
-        "POST COMP", kCompColor, kButtonOffColor, compLabelText, compIconText,
-        [this, b](IControl*) { OpenCompPopup(b); });
-      pComp->SetTooltip("Click the left side to enable/disable this band's post-compressor; once enabled, click the "
-                        "cog to edit its amount, attack, release, ratio and mix");
-      pGraphics->AttachControl(pComp);
+      const IText fxLabelText(9.f, EAlign::Center, kFlagText.mFGColor);
+      const IText fxIconText(11.f, kFlagText.mFGColor, "RemixIcon", EAlign::Center);
+      const float preTop = flagColumn.T + 3.f * (flagHeight + flagGap);
+      const float postTop = preTop + flagHeight + flagGap;
+      auto* pPreFx = new SplitButtonControl(
+        IRECT(flagColumn.L, preTop, flagColumn.R, preTop + flagHeight), -1,
+        "PRE FX", kPostFilterColor, kButtonOffColor, fxLabelText, fxIconText,
+        [this, b](IControl*) {
+          if (!mBlockPre[b][0].enabled) return;
+          OpenBlockPreFxPopup(b);
+        },
+        [this, b](IControl* ctrl) {
+          const bool en = !(mBlockPre[b][0].enabled);
+          for (int pth = 0; pth < kNumPaths; pth++) mBlockPre[b][pth].enabled = en;
+          SyncBlockPreChainRuntimeForBand(b);
+          MarkPresetDirty();
+          if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
+        });
+      pPreFx->SetOn(mBlockPre[b][0].enabled);
+      pPreFx->SetTooltip("Click left side to toggle Pre FX chain; cog opens editor");
+      pGraphics->AttachControl(pPreFx);
+      mBlockPreFxButtons[b] = pPreFx;
+      auto* pPostFx = new SplitButtonControl(
+        IRECT(flagColumn.L, postTop, flagColumn.R, postTop + flagHeight), -1,
+        "POST FX", kCompColor, kButtonOffColor, fxLabelText, fxIconText,
+        [this, b](IControl* ctrl) {
+          if (!mBlockPost[b][0].enabled) return;
+          OpenBlockPostFxPopup(b);
+        },
+        [this, b](IControl* ctrl) {
+          const bool en = !(mBlockPost[b][0].enabled);
+          for (int pth = 0; pth < kNumPaths; pth++) mBlockPost[b][pth].enabled = en;
+          SyncBlockPostChainRuntimeForBand(b);
+          MarkPresetDirty();
+          if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
+        });
+      pPostFx->SetOn(mBlockPost[b][0].enabled);
+      pPostFx->SetTooltip("Click left side to toggle Post FX chain; cog opens editor when enabled");
+      pGraphics->AttachControl(pPostFx);
+      mBlockPostFxButtons[b] = pPostFx;
 
       const float y = knobRect.B + 6.f;
       const float stepWidth = 26.f;
@@ -1621,47 +1658,44 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       "for unity output, and REVERB measures the final reverb IR to a calibrated ambience level.");
     pGraphics->AttachControl(mFooterMatchControl, kCtrlFooterMatch);
 
-    // Settings layers are attached last so they draw above every panel. The
-    // compressor layer keeps its five dials; the NAM layer holds the model size
-    // selector and the three tone EQ bands that used to clutter the main panel.
-    for (int b = 0; b < kNumBands; b++)
+    // Global FX buttons (toggle + cog)
     {
-      const IRECT panel(bounds.MW() - 240.f, bounds.MH() - 102.f,
-                        bounds.MW() + 240.f, bounds.MH() + 102.f);
-
-      const WDL_String title = CompPopupTitle(b, initialAmpMode, initialAmpCount, initialSplitMode);
-
-      auto* pPopup = new SettingsPopupControl(
-        bounds, panel, title.Get(), [this, b, panel](IContainerBase* pContainer, const IRECT&) {
-          AddPopupCloseButton(pContainer, panel);
-
-          const IVStyle popupStyle = MakePopupStyle();
-
-          const IRECT dialArea(panel.L + 14.f, panel.T + 48.f, panel.R - 14.f, panel.B - 16.f);
-          constexpr int kNumCompDials = kNumCompCtls - 1;
-          int dialParams[kNumCompDials];
-          const char* const dialLabels[kNumCompDials] = {"AMOUNT", "ATTACK", "RELEASE", "RATIO", "MIX"};
-
-          for (int c = 0; c < kNumCompDials; c++)
-          {
-            dialParams[c] = kCompParams[b][kCompEnableCtl + 1 + c];
-            auto* pKnob = MakeEditableKnob(ColumnRect(dialArea, c, kNumCompDials, 8.f), dialParams[c], dialLabels[c],
-                                           popupStyle);
-
-            if (c == 0)
-              pKnob->SetTooltip("Coupled compression: lowers the threshold and raises makeup gain together, "
-                                "keeping the level near -18 dBFS RMS even");
-            else if (c == kCompRatioCtl - kCompEnableCtl - 1)
-              pKnob->SetTooltip("Compression ratio (4:1 by default)");
-
-            pContainer->AddChildControl(pKnob);
-          }
-        });
-
-      pGraphics->AttachControl(pPopup);
-      pPopup->Hide(true);
-      mCompPopups[b] = pPopup;
+      const float gw = 86.f;
+      const float gg = 4.f;
+      const IRECT gpre(footerRight.L - gw - gg - gw, footerButtonTop, footerRight.L - gw - gg, footerButtonBottom);
+      const IRECT gpost(footerRight.L - gw, footerButtonTop, footerRight.L, footerButtonBottom);
+      const IText fxLabelText(8.f, EAlign::Center, kFlagText.mFGColor);
+      const IText fxIconText(10.f, kFlagText.mFGColor, "RemixIcon", EAlign::Center);
+      auto* pGPre = new SplitButtonControl(gpre, -1, "G PRE FX", kPostFilterColor, kButtonOffColor, fxLabelText, fxIconText, [this](IControl*) {
+        if (!mGlobalPre[0].enabled) return;
+        OpenGlobalPreFxPopup();
+      }, [this](IControl* ctrl) {
+        const bool en = !mGlobalPre[0].enabled;
+        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPre[pth].enabled = en;
+        MarkPresetDirty();
+        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
+      });
+      pGPre->SetOn(mGlobalPre[0].enabled);
+      pGPre->SetTooltip("Click left to toggle Global Pre FX; cog opens editor when enabled");
+      pGraphics->AttachControl(pGPre);
+      mGlobalPreFxButton = pGPre;
+      auto* pGPost = new SplitButtonControl(gpost, -1, "G POST FX", kCompColor, kButtonOffColor, fxLabelText, fxIconText, [this](IControl*) {
+        if (!mGlobalPost[0].enabled) return;
+        OpenGlobalPostFxPopup();
+      }, [this](IControl* ctrl) {
+        const bool en = !mGlobalPost[0].enabled;
+        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPost[pth].enabled = en;
+        MarkPresetDirty();
+        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
+      });
+      pGPost->SetOn(mGlobalPost[0].enabled);
+      pGPost->SetTooltip("Click left to toggle Global Post FX (wet-only); cog opens editor when enabled");
+      pGraphics->AttachControl(pGPost);
+      mGlobalPostFxButton = pGPost;
     }
+
+    // Settings layers are attached last so they draw above every panel.
+    // Old comp popups removed (PostComp now in Post FX chain)
 
     for (int b = 0; b < kNumBands; b++)
     {
@@ -1720,6 +1754,44 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       pGraphics->AttachControl(pPopup);
       pPopup->Hide(true);
       mNamPopups[b] = pPopup;
+    }
+
+    // Block Pre/Post FX popups (minimal)
+    for (int b = 0; b < kNumBands; b++)
+    {
+      const IRECT panel(bounds.MW() - 260.f, bounds.MH() - 100.f, bounds.MW() + 260.f, bounds.MH() + 100.f);
+      {
+        auto* pPopup = new SettingsPopupControl(bounds, panel, "PRE FX (this block)", [panel](IContainerBase* pContainer, const IRECT&) {
+          AddFxChainPopupBody(pContainer, panel);
+        });
+        pGraphics->AttachControl(pPopup);
+        pPopup->Hide(true);
+        mBlockPreFxPopups[b] = pPopup;
+      }
+      {
+        auto* pPopup = new SettingsPopupControl(bounds, panel, "POST FX (this block)", [panel](IContainerBase* pContainer, const IRECT&) {
+          AddFxChainPopupBody(pContainer, panel);
+        });
+        pGraphics->AttachControl(pPopup);
+        pPopup->Hide(true);
+        mBlockPostFxPopups[b] = pPopup;
+      }
+    }
+    // Global Pre/Post popups
+    {
+      const IRECT panel(bounds.MW() - 220.f, bounds.MH() - 80.f, bounds.MW() + 220.f, bounds.MH() + 80.f);
+      auto* pPre = new SettingsPopupControl(bounds, panel, "GLOBAL PRE FX", [panel](IContainerBase* pContainer, const IRECT&) {
+        AddFxChainPopupBody(pContainer, panel);
+      });
+      pGraphics->AttachControl(pPre);
+      pPre->Hide(true);
+      mGlobalPreFxPopup = pPre;
+      auto* pPost = new SettingsPopupControl(bounds, panel, "GLOBAL POST FX", [panel](IContainerBase* pContainer, const IRECT&) {
+        AddFxChainPopupBody(pContainer, panel);
+      });
+      pGraphics->AttachControl(pPost);
+      pPost->Hide(true);
+      mGlobalPostFxPopup = pPost;
     }
 
     // The threshold dial stays in the top row; the remaining gate timing and
@@ -2034,9 +2106,14 @@ void DropbearLoader::ResetAudioState(double sampleRate)
       std::clamp(static_cast<int>(std::lround(GetParam(kCrossoverAlign)->Value())), 0, 2));
     mSplitters[side].SetCrossovers(GetParam(kLowSplit)->Value(), GetParam(kHighSplit)->Value(), true);
     mGates[side].Reset(sampleRate);
+    mGlobalPre[side].Reset(sampleRate);
+    mGlobalPost[side].Reset(sampleRate);
 
     for (int b = 0; b < kNumBands; b++)
-      mCompressors[b][side].Reset(sampleRate);
+    {
+      mBlockPre[b][side].Reset(sampleRate);
+      mBlockPost[b][side].Reset(sampleRate);
+    }
   }
 
   for (int b = 0; b < kNumBands; b++)
@@ -2464,7 +2541,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     blockTarget[b] = (!muted && (!anySolo || soloed)) ? 1.0 : 0.0;
   }
 
-  // Compressor, gate and splitter settings are block constant; their state is
+  // Gate, splitter and EQ settings are block constant; their state is
   // per path so parallel chains cannot share a detector or filter memory.
   for (int path = 0; path < kNumPaths; path++)
   {
@@ -2494,12 +2571,18 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       if (!blockPathActive)
         continue;
 
-      mCompressors[b][path].SetEnabled(GetParam(kCompParams[b][kCompEnableCtl])->Value() > 0.5);
-      mCompressors[b][path].SetParams(GetParam(kCompParams[b][kCompAttackCtl])->Value(),
-                                      GetParam(kCompParams[b][kCompReleaseCtl])->Value(),
-                                      GetParam(kCompParams[b][kCompRatioCtl])->Value(),
-                                      GetParam(kCompParams[b][kCompAmountCtl])->Value() / 100.0,
-                                      GetParam(kCompParams[b][kCompMixCtl])->Value() / 100.0);
+      // Sync PostComp in BlockPost chain from params (first node if PostComp)
+      if (!mBlockPost[b][path].nodes.empty() && mBlockPost[b][path].nodes[0].type == EffectType::PostComp)
+      {
+        auto& pc = mBlockPost[b][path].nodes[0].postComp;
+        pc.enabled = (GetParam(kCompParams[b][kCompEnableCtl])->Value() > 0.5);
+        pc.amount = GetParam(kCompParams[b][kCompAmountCtl])->Value();
+        pc.attackMs = GetParam(kCompParams[b][kCompAttackCtl])->Value();
+        pc.releaseMs = GetParam(kCompParams[b][kCompReleaseCtl])->Value();
+        pc.ratio = GetParam(kCompParams[b][kCompRatioCtl])->Value();
+        pc.mix = GetParam(kCompParams[b][kCompMixCtl])->Value();
+        mBlockPost[b][path].SyncNodesToRuntime(mSampleRate.load(std::memory_order_acquire));
+      }
 
       // The EQ stage is always active: 0 dB on all three bands is transparent.
       mModelEq[b][path].SetGains(GetParam(kEqParams[b][0])->Value(), GetParam(kEqParams[b][1])->Value(),
@@ -2509,7 +2592,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     // Inactive blocks receive no detector input. Flush them so switching back to
     // a wider topology cannot resume from a stale envelope.
     for (int b = activeBlocks; b < kNumBands; b++)
-      mCompressors[b][path].Flush();
+      mBlockPost[b][path].Flush();
   }
 
   // Each active block is processed once. In split mode every path owns all its
@@ -2519,33 +2602,27 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     const NamChain::Status status = mBands[block][path].GetStatus();
     const bool hasModel = status.hasModel;
 
+    // Per-block Pre FX
+    mBlockPre[block][path].Process(blockBuffer, numFrames);
+
     // Per-block drive into the model, smoothed so knob changes do not zipper.
-    // NAM Gain Match is measured before this gain.
     ApplySmoothedGain(blockBuffer, numFrames, mDriveSmoother[block][path],
                       DBToAmp(GetParam(kDriveParams[block])->Value()));
 
     if (hasModel)
       mBands[block][path].ProcessModel(blockBuffer, numFrames);
 
-    // Apply the fixed gain measured offline from the sweep, ramping smoothly
-    // so model changes and newly finished matches do not click.
     const double targetNamGain = (hasModel && namGainMatch) ? mNamMatchedGain[block].load() : 1.0;
     ApplySmoothedGain(blockBuffer, numFrames, mNamMatchSmoother[block][path], targetNamGain);
 
-    // Each model output has its own three-band tone EQ. It is transparent at
-    // the default 0 dB gains, so there is no separate bypass control.
     if (hasModel)
       mModelEq[block][path].Process(blockBuffer, numFrames);
 
-    // Optional band limit: re-apply the same crossover filter that split this
-    // band, removing out-of-band harmonics from the model. AMP mode is full
-    // range, so no filter is applied there.
     if (postFilter)
       mSplitters[path].ProcessPostFilter(block, blockBuffer, blockBuffer, numFrames);
 
-    // Compress this block before its level/fade is applied and before the
-    // blocks are summed and sent to the shared IR stage.
-    mCompressors[block][path].Process(blockBuffer, numFrames);
+    // Per-block Post FX (contains PostComp)
+    mBlockPost[block][path].Process(blockBuffer, numFrames);
 
     for (int i = 0; i < numFrames; i++)
       blockBuffer[i] *= blockGain[block] * static_cast<sample>(mBandFadeSmoother[block][path].Step(blockTarget[block]));
@@ -2621,7 +2698,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         mInput[path][i] *= inputGain;
     }
 
-    // Meter the post-gain, post-gate model input. Three-amp mode meters the
+    // Meter the post-gain, post-gate model input (before Global Pre). Three-amp mode meters the
     // outer L/R paths.
     {
       iplug::sample* inL = mInputMeterBuffer.data();
@@ -2645,6 +2722,12 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
 
       iplug::sample* inPtrs[2] = {inL, inR};
       mInputMeterSender.ProcessBlock(inPtrs, numFrames, kCtrlInputMeter, 2, 0);
+    }
+
+    // Global Pre FX (per path)
+    for (int path = 0; path < activePaths; path++)
+    {
+      mGlobalPre[path].Process(mInput[path].data(), numFrames);
     }
 
     if (layout.useCrossover)
@@ -2732,6 +2815,12 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         mWidenDelayWet[path].Write(mMix[path].data(), numFrames);
         mWidenDelayDry[path].Write(mDry[path].data(), numFrames);
       }
+    }
+
+    // Global Post FX (wet-only, before IR)
+    for (int path = 0; path < activePaths; path++)
+    {
+      mGlobalPost[path].Process(mMix[path].data(), numFrames);
     }
 
     for (int path = 0; path < activePaths; path++)
@@ -3634,6 +3723,7 @@ void DropbearLoader::LoadPreset(const std::string& folder, const std::string& na
   SetPresetBaseline();
   OnRestoreState();
   DirtyParametersFromUI();
+  RefreshFxButtonStates();
   mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
@@ -4140,14 +4230,23 @@ void DropbearLoader::UpdatePresetManagerLists()
   mPresetPopup->SetLists(PresetManager::ListFolders(), browserFolder, presets, selectedFolder, selectedName, dirty);
 }
 
+void DropbearLoader::RefreshFxButtonStates()
+{
+  for (int b = 0; b < kNumBands; b++)
+  {
+    if (mBlockPreFxButtons[b])
+      mBlockPreFxButtons[b]->SetOn(mBlockPre[b][0].enabled);
+    if (mBlockPostFxButtons[b])
+      mBlockPostFxButtons[b]->SetOn(mBlockPost[b][0].enabled);
+  }
+  if (mGlobalPreFxButton) mGlobalPreFxButton->SetOn(mGlobalPre[0].enabled);
+  if (mGlobalPostFxButton) mGlobalPostFxButton->SetOn(mGlobalPost[0].enabled);
+}
+
 void DropbearLoader::UpdatePopupAvailability()
 {
   for (int b = 0; b < kNumBands; b++)
   {
-    if (mCompPopups[b] && !mCompPopups[b]->IsHidden() &&
-        GetParam(kCompParams[b][kCompEnableCtl])->Value() <= 0.5)
-      mCompPopups[b]->Hide(true);
-
     if (mNamPopups[b] && !mNamPopups[b]->IsHidden() && !BandHasModel(b))
       mNamPopups[b]->Hide(true);
   }
@@ -4203,6 +4302,7 @@ void DropbearLoader::OnIdle()
   if (routingUiRequested || topologyChanged || inputMode != mLastInputMode || outputMode != mLastOutputMode)
     UpdateRoutingUi();
 
+  RefreshFxButtonStates();
   UpdatePopupAvailability();
   UpdateHostLatency();
 
@@ -4821,33 +4921,35 @@ void DropbearLoader::ClearReverbIR()
   mNeedsLabelUpdate.store(true);
 }
 
-void DropbearLoader::OpenCompPopup(int band)
+
+void DropbearLoader::OpenBlockPreFxPopup(int band)
 {
-  if (band < 0 || band >= kNumBands)
-    return;
+  if (band < 0 || band >= kNumBands) return;
+  CloseSettingsPopups();
+  if (mBlockPreFxPopups[band])
+    mBlockPreFxPopups[band]->Hide(!mBlockPreFxPopups[band]->IsHidden());
+}
 
-  // The cog is inert while the compressor is off; keep the guard here too so
-  // host automation cannot open a settings dialog for an inactive stage.
-  if (GetParam(kCompParams[band][kCompEnableCtl])->Value() <= 0.5)
-    return;
+void DropbearLoader::OpenBlockPostFxPopup(int band)
+{
+  if (band < 0 || band >= kNumBands) return;
+  CloseSettingsPopups();
+  if (mBlockPostFxPopups[band])
+    mBlockPostFxPopups[band]->Hide(!mBlockPostFxPopups[band]->IsHidden());
+}
 
-  for (int i = 0; i < kNumBands; i++)
-  {
-    if (mCompPopups[i] && i != band)
-      mCompPopups[i]->Hide(true);
+void DropbearLoader::OpenGlobalPreFxPopup()
+{
+  CloseSettingsPopups();
+  if (mGlobalPreFxPopup)
+    mGlobalPreFxPopup->Hide(!mGlobalPreFxPopup->IsHidden());
+}
 
-    if (mNamPopups[i])
-      mNamPopups[i]->Hide(true);
-  }
-
-  if (mGatePopup)
-    mGatePopup->Hide(true);
-
-  if (mPresetPopup)
-    mPresetPopup->Hide(true);
-
-  if (mCompPopups[band])
-    mCompPopups[band]->Hide(!mCompPopups[band]->IsHidden());
+void DropbearLoader::OpenGlobalPostFxPopup()
+{
+  CloseSettingsPopups();
+  if (mGlobalPostFxPopup)
+    mGlobalPostFxPopup->Hide(!mGlobalPostFxPopup->IsHidden());
 }
 
 void DropbearLoader::OpenNamPopup(int band)
@@ -4863,9 +4965,8 @@ void DropbearLoader::OpenNamPopup(int band)
   {
     if (mNamPopups[i] && i != band)
       mNamPopups[i]->Hide(true);
-
-    if (mCompPopups[i])
-      mCompPopups[i]->Hide(true);
+    if (mBlockPreFxPopups[i]) mBlockPreFxPopups[i]->Hide(true);
+    if (mBlockPostFxPopups[i]) mBlockPostFxPopups[i]->Hide(true);
   }
 
   if (mGatePopup)
@@ -4887,11 +4988,9 @@ void DropbearLoader::OpenGatePopup()
 
   for (int i = 0; i < kNumBands; i++)
   {
-    if (mCompPopups[i])
-      mCompPopups[i]->Hide(true);
-
-    if (mNamPopups[i])
-      mNamPopups[i]->Hide(true);
+    if (mNamPopups[i]) mNamPopups[i]->Hide(true);
+    if (mBlockPreFxPopups[i]) mBlockPreFxPopups[i]->Hide(true);
+    if (mBlockPostFxPopups[i]) mBlockPostFxPopups[i]->Hide(true);
   }
 
   if (mPresetPopup)
@@ -4905,27 +5004,17 @@ void DropbearLoader::CloseSettingsPopups()
 {
   for (int i = 0; i < kNumBands; i++)
   {
-    if (mCompPopups[i])
-      mCompPopups[i]->Hide(true);
-
-    if (mNamPopups[i])
-      mNamPopups[i]->Hide(true);
+    if (mNamPopups[i]) mNamPopups[i]->Hide(true);
+    if (mBlockPreFxPopups[i]) mBlockPreFxPopups[i]->Hide(true);
+    if (mBlockPostFxPopups[i]) mBlockPostFxPopups[i]->Hide(true);
   }
-
-  if (mGatePopup)
-    mGatePopup->Hide(true);
-
-  if (mPresetPopup)
-    mPresetPopup->Hide(true);
-
-  if (mSaveCopyPopup)
-    mSaveCopyPopup->Hide(true);
-
-  if (mRenamePopup)
-    mRenamePopup->Hide(true);
-
-  if (mCreateFolderPopup)
-    mCreateFolderPopup->Hide(true);
+  if (mGlobalPreFxPopup) mGlobalPreFxPopup->Hide(true);
+  if (mGlobalPostFxPopup) mGlobalPostFxPopup->Hide(true);
+  if (mGatePopup) mGatePopup->Hide(true);
+  if (mPresetPopup) mPresetPopup->Hide(true);
+  if (mSaveCopyPopup) mSaveCopyPopup->Hide(true);
+  if (mRenamePopup) mRenamePopup->Hide(true);
+  if (mCreateFolderPopup) mCreateFolderPopup->Hide(true);
 }
 
 // Shared by the topology refresh and the file-label refresh: both need the
@@ -4977,6 +5066,24 @@ void DropbearLoader::ApplyBandEnabledState(IGraphics* pGraphics, int band, bool 
     pGraphics->DisableControl(kCompParams[band][c], !active);
 }
 
+void DropbearLoader::SyncBlockPreChainRuntimeForBand(int band)
+{
+  if (band < 0 || band >= kNumBands)
+    return;
+  const double sr = mSampleRate.load(std::memory_order_acquire);
+  for (int path = 0; path < kNumPaths; path++)
+    mBlockPre[band][path].SyncNodesToRuntime(sr);
+}
+
+void DropbearLoader::SyncBlockPostChainRuntimeForBand(int band)
+{
+  if (band < 0 || band >= kNumBands)
+    return;
+  const double sr = mSampleRate.load(std::memory_order_acquire);
+  for (int path = 0; path < kNumPaths; path++)
+    mBlockPost[band][path].SyncNodesToRuntime(sr);
+}
+
 void DropbearLoader::UpdateBandUi()
 {
   const int splitMode = std::clamp(static_cast<int>(std::lround(GetParam(kSplitMode)->Value())), 0, 2);
@@ -5008,13 +5115,6 @@ void DropbearLoader::UpdateBandUi()
       pText->SetText(active ? kHeaderText : kHeaderText.WithFGColor(kDisabledHeaderColor));
       pText->SetBackgroundColor(active ? kBandColors[b] : kDisabledHeaderBackgroundColor);
       pText->SetDirty(true);
-    }
-
-    // Dialog headings keep the block's role name even while the panel is off.
-    if (mCompPopups[b])
-    {
-      const WDL_String popupTitle = CompPopupTitle(b, ampMode, ampCount, splitMode);
-      mCompPopups[b]->SetTitle(popupTitle.Get());
     }
 
     if (mNamPopups[b])
@@ -7287,10 +7387,14 @@ bool DropbearLoader::SerializePresetState(IByteChunk& chunk, const std::string& 
 
 bool DropbearLoader::WriteState(IByteChunk& chunk) const
 {
-  std::vector<double> values(static_cast<size_t>(NParams()), 0.0);
-
+  std::array<double, StateFormat::kNumParamsV3> values{};
+  int out = 0;
   for (int i = 0; i < NParams(); i++)
-    values[static_cast<size_t>(i)] = GetParam(i)->Value();
+  {
+    if (StateFormat::IsV2CompParamIndex(i))
+      continue;
+    values[static_cast<size_t>(out++)] = GetParam(i)->Value();
+  }
 
   std::array<std::string, StateFormat::kNumModelPaths> modelPaths;
   std::array<std::string, StateFormat::kNumIRPaths> irPaths;
@@ -7305,42 +7409,87 @@ bool DropbearLoader::WriteState(IByteChunk& chunk) const
       irPaths[static_cast<size_t>(slot)] = mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
   }
 
-  return StateFormat::WriteState(chunk, values.data(), NParams(), modelPaths, irPaths);
+  StateFormat::ChainSet chains;
+  for (int path = 0; path < 3; path++)
+  {
+    chains.globalPre[path] = mGlobalPre[path];
+    chains.globalPost[path] = mGlobalPost[path];
+  }
+  for (int b = 0; b < 3; b++)
+    for (int path = 0; path < 3; path++)
+    {
+      chains.blockPre[b][path] = mBlockPre[b][path];
+      chains.blockPost[b][path] = mBlockPost[b][path];
+    }
+
+  return StateFormat::WriteState(chunk, values.data(), modelPaths, irPaths, chains);
 }
 
 int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
 {
-  std::vector<double> values(static_cast<size_t>(NParams()), 0.0);
+  IByteChunk mutableChunk;
+  mutableChunk.PutBytes(chunk.GetData(), chunk.Size());
+  std::array<double, StateFormat::kNumParamsV3> values63{};
   std::array<std::string, StateFormat::kNumModelPaths> modelPaths;
   std::array<std::string, StateFormat::kNumIRPaths> irPaths;
-  const int endPos = StateFormat::ReadState(chunk, startPos, NParams(), values.data(), modelPaths, irPaths);
+  StateFormat::ChainSet chains;
+  const int endPos = StateFormat::ReadState(mutableChunk, startPos, values63.data(), modelPaths, irPaths, chains);
 
   if (endPos < 0)
     return -1;
 
-  // Restoring a host state or a preset is not a user edit. The RAII guard also
-  // covers nested forced writes made by ApplyAmpMixDefaultsIfNeeded().
   const PresetDirtySuppression suppress(*this);
 
+  // apply v3 params back into full param set (fill comp defaults)
+  int inIdx = 0;
   for (int i = 0; i < NParams(); i++)
-    GetParam(i)->Set(values[static_cast<size_t>(i)]);
+  {
+    if (StateFormat::IsV2CompParamIndex(i))
+    {
+      // keep defaults in param objects (not used), but set sensible defaults
+      int which = (i - 40) % 6;
+      if (which == 0) GetParam(i)->Set(0.0);
+      else if (which == 1) GetParam(i)->Set(BandCompressor::kDefaultAmountPercent);
+      else if (which == 2) GetParam(i)->Set(BandCompressor::kDefaultAttackMs);
+      else if (which == 3) GetParam(i)->Set(BandCompressor::kDefaultReleaseMs);
+      else if (which == 4) GetParam(i)->Set(BandCompressor::kDefaultRatio);
+      else GetParam(i)->Set(BandCompressor::kDefaultMixPercent);
+    }
+    else
+    {
+      GetParam(i)->Set(values63[static_cast<size_t>(inIdx++)]);
+    }
+  }
 
-  // Keep restored state consistent with UI/DSP routing invariants.
+  // apply chains
+  const double sr = mSampleRate.load(std::memory_order_acquire);
+  for (int path = 0; path < 3; path++)
+  {
+    mGlobalPre[path] = chains.globalPre[path];
+    mGlobalPre[path].SyncNodesToRuntime(sr);
+    mGlobalPost[path] = chains.globalPost[path];
+    mGlobalPost[path].SyncNodesToRuntime(sr);
+  }
+  for (int b = 0; b < 3; b++)
+    for (int path = 0; path < 3; path++)
+    {
+      mBlockPre[b][path] = chains.blockPre[b][path];
+      mBlockPre[b][path].SyncNodesToRuntime(sr);
+      mBlockPost[b][path] = chains.blockPost[b][path];
+      mBlockPost[b][path].SyncNodesToRuntime(sr);
+    }
+
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
   const bool inputStereo = GetParam(kInputStereoMode)->Value() > 0.5;
   bool outputStereo = GetParam(kOutputStereoMode)->Value() > 0.5;
 
   mOutputLockedByAmpMode = DspUtils::EnforceAmpModeRoutingInvariant(ampMode, ampCount, outputStereo);
-
   if (mOutputLockedByAmpMode)
     SetParameterValue(kOutputStereoMode, 1.0);
-
   mOutputLockedByInputStereo = DspUtils::EnforceStereoRoutingInvariant(inputStereo, outputStereo);
-
   if (mOutputLockedByInputStereo)
     SetParameterValue(kOutputStereoMode, 1.0);
-
   ApplyAmpMixDefaultsIfNeeded();
 
   OnParamReset(kPresetRecall);
@@ -7348,32 +7497,26 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
 
   for (int b = 0; b < kNumBands; b++)
   {
-    // Clear first so a missing or failed file cannot leave stale DSP behind.
     ClearModel(b);
-
-    const std::string& path = modelPaths[static_cast<size_t>(b)];
-
-    if (!path.empty())
-      StageFile(b, path.c_str());
+    const std::string& pathm = modelPaths[static_cast<size_t>(b)];
+    if (!pathm.empty())
+      StageFile(b, pathm.c_str());
   }
 
   for (int slot = 0; slot < kNumIRFiles; slot++)
   {
-    const std::string& path = irPaths[static_cast<size_t>(slot)];
-
+    const std::string& pathir = irPaths[static_cast<size_t>(slot)];
     if (slot < kNumIRSlots)
     {
       ClearSharedIR(slot);
-
-      if (!path.empty())
-        StageSharedIR(slot, path.c_str());
+      if (!pathir.empty())
+        StageSharedIR(slot, pathir.c_str());
     }
     else
     {
       ClearReverbIR();
-
-      if (!path.empty())
-        StageReverbIR(path.c_str());
+      if (!pathir.empty())
+        StageReverbIR(pathir.c_str());
     }
   }
 
@@ -7381,8 +7524,6 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
 
   {
     std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    // v20 has no stored identity. A host restore opens as "New Preset";
-    // LoadPreset() overwrites this with the file path it came from.
     mPresetFolder.clear();
     mPresetName.clear();
     mPresetBrowserFolder.clear();

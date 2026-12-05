@@ -8,18 +8,18 @@ Implementation and behavior notes for maintainers. The user-facing guide is in
 ### SPLIT
 
 ```text
-input -> gate -> input gain -> split mode (BW2 / LR2 / LR4)
-  +-- LP(low)  -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+
-  +-- HP(low) -> LP(high) -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+-> mix -> widen tap -> IR A/B blend -> trim -> output gain -> fold
-  +-- HP(low) -> HP(high) -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+
+input -> gate -> input gain -> [after input gain, after IN meter: Global Pre FX] -> split mode (BW2 / LR2 / LR4)
+  +-- LP(low)  -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> band limit -> [Block Post FX] -> out level --+
+  +-- HP(low) -> LP(high) -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> band limit -> [Block Post FX] -> out level --+-> mix -> widen tap -> [Global Post FX, wet-only] -> IR A/B blend -> trim -> output gain -> fold
+  +-- HP(low) -> HP(high) -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> band limit -> [Block Post FX] -> out level --+
 ```
 
 ### AMP
 
 ```text
-input -> gate -> input gain -> +-> LEFT   -> drive -> NAM -> match -> EQ -> comp -> out level -> widen 1/2 -> IR -> OUT 1 / L
-                              +-> CENTER -> drive -> NAM -> match -> EQ -> comp -> out level -> no widen -> IR -> folded into L/R x0.5 (3 amps)
-                              +-> RIGHT  -> drive -> NAM -> match -> EQ -> comp -> out level -> widen full -> IR -> OUT 2 / R
+input -> gate -> input gain -> [Global Pre FX] -> +-> LEFT   -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> [Block Post FX] -> out level -> widen 1/2 -> [Global Post FX, wet-only] -> IR -> OUT 1 / L
+                              +-> CENTER -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> [Block Post FX] -> out level -> no widen -> [Global Post FX, wet-only] -> IR -> folded into L/R x0.5 (3 amps)
+                              +-> RIGHT  -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> [Block Post FX] -> out level -> widen full -> [Global Post FX, wet-only] -> IR -> OUT 2 / R
   1 amp uses a single block copied to L/R; 2 amps use LEFT/RIGHT; 3 amps fold CENTER into both sides.
   Final stage (both topologies): folded L/R -> reverb IR (mono per side or true-stereo 2x2) -> HP/LP -> REVERB MATCH gain (or unity) -> IR TRIM -> dB send -> dry + wet -> OUT 1/2
 ```
@@ -442,6 +442,11 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   from the app's `settings.ini` because iPlug2 does not expose the RtAudio
   stream to plugin code. The VST3 has no on-screen readout and reports only the
   DSP resampler delay to the host.
+
+## Effect chains (UI)
+
+- Per-block **PRE FX** / **POST FX** buttons open minimal editors (placeholders in this pass); Post FX chain is the new home for PostComp after migration.
+- Footer **GLOBAL PRE** / **GLOBAL POST** buttons open minimal global chain editors (Global Post is wet-only before IR by design).
 
 ## UI implementation notes
 

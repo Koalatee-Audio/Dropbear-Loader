@@ -1385,12 +1385,13 @@ public:
 
   SplitButtonControl(const IRECT& bounds, int paramIdx, const char* label, const IColor& onColor,
                          const IColor& offColor, const IText& textStyle, const IText& iconStyle,
-                         IActionFunction settingsFunc)
+                         IActionFunction settingsFunc, IActionFunction toggleFunc = nullptr)
   : IControl(bounds, paramIdx)
   , mOnColor(onColor)
   , mOffColor(offColor)
   , mBorderColor(190, 12, 14, 18)
   , mSettingsFunc(std::move(settingsFunc))
+  , mToggleFunc(std::move(toggleFunc))
   {
     mText = textStyle;
     mText.mVAlign = EVAlign::Middle;
@@ -1399,16 +1400,17 @@ public:
     mLabel.Set(label);
   }
 
+  void SetOn(bool on) { mExternalOn = on; SetDirty(false); }
+  void SetOnColor(const IColor& c) { mOnColor = c; SetDirty(false); }
+
   void Draw(IGraphics& g) override
   {
-    const bool on = GetValue() > 0.5;
+    const bool on = (GetParamIdx() >= 0) ? (GetValue() > 0.5) : mExternalOn;
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
     const IColor fill = on ? mOnColor : mOffColor;
     const IRECT labelRect(mRECT.L, mRECT.T, mRECT.R - kCogWidth, mRECT.B);
     const IRECT cogRect(mRECT.R - kCogWidth, mRECT.T, mRECT.R, mRECT.B);
 
-    // Round only the outside edges; the shared edge stays square like the
-    // attached file buttons. iPlug2's corner overload takes TL, TR, BL, BR.
     constexpr float kRadius = 4.f;
     g.FillRoundRect(fill, labelRect, kRadius, 0.f, kRadius, 0.f, pBlend);
     g.FillRoundRect(fill.WithContrast(-0.12f), cogRect, 0.f, kRadius, 0.f, kRadius, pBlend);
@@ -1417,7 +1419,6 @@ public:
 
     g.DrawText(mText, mLabel.Get(), labelRect, pBlend);
 
-    // The cog is only actionable while the stage is enabled, so dim it when off.
     const IText iconText =
       on ? mIconText : mIconText.WithFGColor(IColor(255, 118, 126, 138));
     g.DrawText(iconText, ICON_RI_SETTINGS_3_FILL, cogRect, pBlend);
@@ -1445,14 +1446,15 @@ public:
 
     if (pressed == Segment::Cog)
     {
-      // The label stays live so the user can switch the stage on; settings are
-      // only available once it is actually processing.
-      if (GetValue() > 0.5 && mSettingsFunc)
+      if (mSettingsFunc)
         mSettingsFunc(this);
     }
     else
     {
-      SetValueFromUserInput(GetValue() > 0.5 ? 0.0 : 1.0);
+      if (mToggleFunc)
+        mToggleFunc(this);
+      else
+        SetValueFromUserInput(GetValue() > 0.5 ? 0.0 : 1.0);
     }
   }
 
@@ -1485,6 +1487,8 @@ private:
   IText mIconText;
   WDL_String mLabel;
   IActionFunction mSettingsFunc;
+  IActionFunction mToggleFunc;
+  bool mExternalOn = false;
   Segment mPressed = Segment::None;
 };
 

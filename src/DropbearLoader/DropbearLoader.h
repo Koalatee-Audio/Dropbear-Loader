@@ -6,6 +6,7 @@
 #include "BandCompressor.h"
 #include "BandSplitter.h"
 #include "DspUtils.h"
+#include "EffectChain.h"
 #include "NamProcessor.h"
 #include "NoiseGate.h"
 #include "ReverbStage.h"
@@ -38,6 +39,7 @@ class PresetNavControl;
 class PresetRenamePopupControl;
 class PresetSaveCopyPopupControl;
 class SettingsPopupControl;
+class SplitButtonControl;
 
 const int kNumPresets = 1;
 
@@ -156,10 +158,9 @@ enum EParams
   kNumParams
 };
 
-// Keep the state reader/writer and the parameter enum on the same count.
-static_assert(kNumParams == StateFormat::kNumParams, "State format parameter count mismatch");
-static_assert(kReverbLevelDb == StateFormat::kLegacyReverbLevelIndex,
-              "Reverb level must keep the old kReverbIRMix state slot");
+// Serialized param counts differ by version (v3 drops old comp params). Keep this for legacy index.
+static_assert(kReverbLevelDb == StateFormat::kLegacyReverbLevelIndexV2,
+              "Reverb level must keep the old kReverbIRMix state slot in v2 layout");
 
 enum ECtrlTags
 {
@@ -534,10 +535,16 @@ private:
   void ResetAudioState(double sampleRate);
   void ApplyReverbStage(iplug::sample* left, iplug::sample* right, int nFrames);
   void UpdateBandUi();
+  void SyncBlockPreChainRuntimeForBand(int band);
+  void SyncBlockPostChainRuntimeForBand(int band);
+  void RefreshFxButtonStates();
   void UpdateGateUi();
   void UpdateRoutingUi();
   void UpdatePopupAvailability();
-  void OpenCompPopup(int band);
+  void OpenBlockPreFxPopup(int band);
+  void OpenBlockPostFxPopup(int band);
+  void OpenGlobalPreFxPopup();
+  void OpenGlobalPostFxPopup();
   void OpenNamPopup(int band);
   void OpenGatePopup();
   void CloseSettingsPopups();
@@ -598,7 +605,11 @@ private:
   ReverbStage mReverbStereoFilters[2][2];
   BandSplitter mSplitters[kNumPaths];
   NoiseGate mGates[kNumPaths];
-  BandCompressor mCompressors[kNumBands][kNumPaths];
+  // Effect chains
+  EffectChain mGlobalPre[kNumPaths];
+  EffectChain mGlobalPost[kNumPaths];
+  EffectChain mBlockPre[kNumBands][kNumPaths];
+  EffectChain mBlockPost[kNumBands][kNumPaths];
 
   ToneEq mModelEq[kNumBands][kNumPaths];
   bool mPostFilterEnabled = true;
@@ -751,7 +762,14 @@ private:
 
   // One compressor, one NAM settings layer per band, plus the gate timing
   // layer; only one is open at a time. Global settings now live in the footer.
-  SettingsPopupControl* mCompPopups[kNumBands] = {nullptr, nullptr, nullptr};
+  SettingsPopupControl* mBlockPreFxPopups[kNumBands] = {nullptr, nullptr, nullptr};
+  SettingsPopupControl* mBlockPostFxPopups[kNumBands] = {nullptr, nullptr, nullptr};
+  SettingsPopupControl* mGlobalPreFxPopup = nullptr;
+  SettingsPopupControl* mGlobalPostFxPopup = nullptr;
+  SplitButtonControl* mBlockPreFxButtons[kNumBands] = {nullptr, nullptr, nullptr};
+  SplitButtonControl* mBlockPostFxButtons[kNumBands] = {nullptr, nullptr, nullptr};
+  SplitButtonControl* mGlobalPreFxButton = nullptr;
+  SplitButtonControl* mGlobalPostFxButton = nullptr;
   SettingsPopupControl* mNamPopups[kNumBands] = {nullptr, nullptr, nullptr};
   SettingsPopupControl* mGatePopup = nullptr;
   // Children of popup layers: IGraphics::DisableControl() only walks top-level
