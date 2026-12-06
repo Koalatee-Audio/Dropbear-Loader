@@ -29,8 +29,20 @@
 using namespace iplug;
 using namespace igraphics;
 
+// Identifies which chain group the FX pedal editor is showing.
+enum class FxChainScope
+{
+  GlobalPre,
+  GlobalPost,
+  BlockPre,
+  BlockPost
+};
+
 class ActionButtonControl;
+class BpmControl;
 class FooterMatchControl;
+class FxPedalBoardControl;
+struct FxBoardCallbacks;
 class FooterSplitMethodControl;
 class OutputWidenSplitControl;
 class PresetCreateFolderPopupControl;
@@ -98,27 +110,7 @@ enum EParams
   kLowDrive,
   kMidDrive,
   kHighDrive,
-  // Per-band compressor before the bands are summed, six controls per band:
-  // enable, coupled amount, attack, release, ratio and wet/dry mix.
-  kLowCompEnable,
-  kLowCompAmount,
-  kLowCompAttack,
-  kLowCompRelease,
-  kLowCompRatio,
-  kLowCompMix,
-  kMidCompEnable,
-  kMidCompAmount,
-  kMidCompAttack,
-  kMidCompRelease,
-  kMidCompRatio,
-  kMidCompMix,
-  kHighCompEnable,
-  kHighCompAmount,
-  kHighCompAttack,
-  kHighCompRelease,
-  kHighCompRatio,
-  kHighCompMix,
-  // Global noise-gate timing. Appended so existing parameter IDs stay fixed.
+  // Global noise-gate timing.
   kGateAttack,
   kGateCloseFade,
   kGateDetectSmooth,
@@ -155,12 +147,14 @@ enum EParams
   // Manual trim after automatic reverb matching, plus the match enable flag.
   kReverbTrimDb,
   kReverbMatchEnable,
+  // Tempo. In plugin builds the DAW BPM is used; in standalone the value is
+  // editable in the footer. Future time-based effects read CurrentBpm().
+  kBpm,
   kNumParams
 };
 
-// Serialized param counts differ by version (v3 drops old comp params). Keep this for legacy index.
-static_assert(kReverbLevelDb == StateFormat::kLegacyReverbLevelIndexV2,
-              "Reverb level must keep the old kReverbIRMix state slot in v2 layout");
+static_assert(kNumParams == StateFormat::kNumParams,
+              "StateFormat::kNumParams must match the EParams count");
 
 enum ECtrlTags
 {
@@ -348,12 +342,6 @@ private:
     double driveDb[kNumBands] = {0.0, 0.0, 0.0};
     double levelDb[kNumBands] = {0.0, 0.0, 0.0};
     double eqDb[kNumBands][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
-    bool compEnable[kNumBands] = {false, false, false};
-    double compAttackMs[kNumBands] = {3.0, 3.0, 3.0};
-    double compReleaseMs[kNumBands] = {600.0, 600.0, 600.0};
-    double compRatio[kNumBands] = {4.0, 4.0, 4.0};
-    double compAmount[kNumBands] = {60.0, 60.0, 60.0};
-    double compMix[kNumBands] = {100.0, 100.0, 100.0};
     bool mute[kNumBands] = {false, false, false};
     bool solo[kNumBands] = {false, false, false};
     bool irBypass[kNumBands] = {false, false, false};
@@ -545,6 +533,15 @@ private:
   void OpenBlockPostFxPopup(int band);
   void OpenGlobalPreFxPopup();
   void OpenGlobalPostFxPopup();
+  void OpenFxChainPopup(FxChainScope scope, int band);
+  FxBoardCallbacks MakeFxBoardCallbacks(FxChainScope scope, int band);
+  const EffectChain* FxChainFor(FxChainScope scope, int band) const;
+  void ApplyFxChainEdit(FxChainScope scope, int band, const EffectChain& edited, bool structural);
+  void ApplyPendingFxEdit(double sampleRate);
+  void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex,
+                           const std::function<void(const char*)>& onChosen);
+  void RefreshConvolutionIRs();
+  double CurrentBpm() const;
   void OpenNamPopup(int band);
   void OpenGatePopup();
   void CloseSettingsPopups();
@@ -760,12 +757,34 @@ private:
   int mLastInputMode = -1;
   int mLastOutputMode = -1;
 
-  // One compressor, one NAM settings layer per band, plus the gate timing
-  // layer; only one is open at a time. Global settings now live in the footer.
-  SettingsPopupControl* mBlockPreFxPopups[kNumBands] = {nullptr, nullptr, nullptr};
-  SettingsPopupControl* mBlockPostFxPopups[kNumBands] = {nullptr, nullptr, nullptr};
-  SettingsPopupControl* mGlobalPreFxPopup = nullptr;
-  SettingsPopupControl* mGlobalPostFxPopup = nullptr;
+  // A single FX pedal-board popup is shared by all chain targets; opening a
+  // cog rebinds its callbacks to that chain group.
+  SettingsPopupControl* mFxChainPopup = nullptr;
+  FxPedalBoardControl* mFxBoard = nullptr;
+  BpmControl* mBpmControl = nullptr;
+  std::atomic<double> mCurrentBpm{120.0};
+
+  // Chain edits are staged on the UI thread and applied on the audio thread so
+  // the DSP never reads a vector/effect state being reallocated mid-block.
+  struct FxPendingEdit
+  {
+    FxChainScope scope = FxChainScope::BlockPost;
+    int band = 0;
+    bool enabled = false;
+    std::vector<EffectNode> nodes;
+    bool structural = false;
+    // Decoded IRs, indexed by node (only filled for structural edits).
+    std::vector<std::vector<float>> irSamples;
+    std::vector<int> irFrames;
+    std::vector<int> irChannels;
+  };
+  std::atomic<bool> mNeedsFxEdit{false};
+  std::mutex mFxEditMutex;
+  FxPendingEdit mFxEdit;
+  // Set from the audio thread / state load; serviced on the UI thread in OnIdle
+  // because decoding WAV IRs is not realtime-safe.
+  std::atomic<bool> mNeedsConvolutionIRRefresh{false};
+
   SplitButtonControl* mBlockPreFxButtons[kNumBands] = {nullptr, nullptr, nullptr};
   SplitButtonControl* mBlockPostFxButtons[kNumBands] = {nullptr, nullptr, nullptr};
   SplitButtonControl* mGlobalPreFxButton = nullptr;

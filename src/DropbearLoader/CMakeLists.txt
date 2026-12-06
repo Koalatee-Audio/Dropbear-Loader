@@ -61,6 +61,8 @@ iplug_add_plugin(DropbearLoader
     BandSplitter.h
     config.h
     DspUtils.h
+    EffectChain.h
+    FxPedalBoardControl.h
     IconsFontaudio.h
     IconsFontRemix.h
     ModelSweep.h
@@ -74,6 +76,9 @@ iplug_add_plugin(DropbearLoader
     StateFormat.h
     ToneEq.h
     UiControls.h
+    effects/IEffect.h
+    effects/CompressorEffect.h
+    effects/ConvolutionReverbEffect.h
     resources/resource.h
   RESOURCES
     resources/fonts/space-mono-regular.ttf

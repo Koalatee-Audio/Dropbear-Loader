@@ -10,45 +10,29 @@
 #include "EffectChain.h"
 
 /**
- * State format versions:
- * - v1: 79 params + 3 model paths + 3 IR paths (legacy reverb percent migrated)
- * - v2: 81 params (added IR trim + reverb match) + paths (reverb level now dB slot)
- * - v3: shrunk param block (63) + 3 model paths + 3 IR paths + effect chains (8 chains)
+ * State format v1 - the clean pre-release baseline.
+ *
+ * There is deliberately NO migration. This is the only user and the project is
+ * pre-release, so older development chunks (v1-v4 of the previous format),
+ * `APLG` state and stored preset folder/name strings are simply rejected.
+ * Presets must be re-saved from this build (a backup of the old ones is kept
+ * under .agent/temp/effect-integration/).
+ *
+ * Layout: magic (int), version (int), kNumParams doubles, three model paths,
+ * three IR paths, then all effect chains (Global Pre/Post per path and Block
+ * Pre/Post per band/path).
  */
 namespace StateFormat
 {
 constexpr int kStateMagic = 0x44424C52; // 'DBLR'
-constexpr int kStateVersion = 3;
+constexpr int kStateVersion = 1;
 constexpr int kMinMigratableVersion = 1;
 
-constexpr int kNumParamsV2 = 81;
-constexpr int kNumParamsV1 = 79;
-constexpr int kLegacyReverbLevelIndexV2 = 76;
-constexpr int kNumParamsV3 = 63;
+// Must equal DropbearLoader::kNumParams (checked with a static_assert there).
+constexpr int kNumParams = 64;
 
 constexpr int kNumModelPaths = 3;
 constexpr int kNumIRPaths = 3;
-
-inline bool IsV2CompParamIndex(int idx)
-{
-  return idx >= 40 && idx <= 57; // 18 params
-}
-
-inline void V2ParamsToV3Params(const double* v2Params, double* v3Params)
-{
-  int out = 0;
-  for (int i = 0; i < kNumParamsV2; i++)
-  {
-    if (IsV2CompParamIndex(i))
-      continue;
-    v3Params[out++] = v2Params[i];
-  }
-}
-
-inline void V3ParamsFromV2WithDefaults(const std::array<double, kNumParamsV2>& v2p, double* v3Params)
-{
-  V2ParamsToV3Params(v2p.data(), v3Params);
-}
 
 inline bool WriteHeader(iplug::IByteChunk& chunk)
 {
@@ -148,17 +132,21 @@ inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
   if (!WriteInt(chunk, count)) return false;
   for (const auto& node : chain.nodes)
   {
-    int t = static_cast<int>(node.type);
-    if (!WriteInt(chunk, t)) return false;
+    if (!WriteInt(chunk, static_cast<int>(EffectTypeOf(node.params)))) return false;
     if (!WriteBool(chunk, node.enabled)) return false;
-    if (node.type == EffectType::PostComp)
+    if (const auto* cp = std::get_if<CompressorParams>(&node.params))
     {
-      if (!WriteBool(chunk, node.postComp.enabled)) return false;
-      if (!WriteDouble(chunk, node.postComp.amount)) return false;
-      if (!WriteDouble(chunk, node.postComp.attackMs)) return false;
-      if (!WriteDouble(chunk, node.postComp.releaseMs)) return false;
-      if (!WriteDouble(chunk, node.postComp.ratio)) return false;
-      if (!WriteDouble(chunk, node.postComp.mix)) return false;
+      if (!WriteDouble(chunk, cp->amount)) return false;
+      if (!WriteDouble(chunk, cp->attackMs)) return false;
+      if (!WriteDouble(chunk, cp->releaseMs)) return false;
+      if (!WriteDouble(chunk, cp->ratio)) return false;
+      if (!WriteDouble(chunk, cp->mix)) return false;
+    }
+    else if (const auto* rp = std::get_if<ConvolutionReverbParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, rp->mix)) return false;
+      if (!WriteDouble(chunk, rp->preDelayMs)) return false;
+      if (!WriteString(chunk, rp->irPath)) return false;
     }
     else
     {
@@ -181,35 +169,30 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
     if (!ReadInt(chunk, pos, t)) return false;
     bool en = true;
     if (!ReadBool(chunk, pos, en)) return false;
-    EffectNode node;
-    node.enabled = en;
-    if (t == static_cast<int>(EffectType::PostComp))
+    if (t == static_cast<int>(EffectType::Compressor))
     {
-      node.type = EffectType::PostComp;
-      bool cEn = false;
-      if (!ReadBool(chunk, pos, cEn)) return false;
-      node.postComp.enabled = cEn;
-      if (!ReadDouble(chunk, pos, node.postComp.amount)) return false;
-      if (!ReadDouble(chunk, pos, node.postComp.attackMs)) return false;
-      if (!ReadDouble(chunk, pos, node.postComp.releaseMs)) return false;
-      if (!ReadDouble(chunk, pos, node.postComp.ratio)) return false;
-      if (!ReadDouble(chunk, pos, node.postComp.mix)) return false;
+      CompressorParams cp;
+      if (!ReadDouble(chunk, pos, cp.amount)) return false;
+      if (!ReadDouble(chunk, pos, cp.attackMs)) return false;
+      if (!ReadDouble(chunk, pos, cp.releaseMs)) return false;
+      if (!ReadDouble(chunk, pos, cp.ratio)) return false;
+      if (!ReadDouble(chunk, pos, cp.mix)) return false;
+      chain.nodes.push_back(MakeEffectNode(cp, en));
+    }
+    else if (t == static_cast<int>(EffectType::ConvolutionReverb))
+    {
+      ConvolutionReverbParams rp;
+      if (!ReadDouble(chunk, pos, rp.mix)) return false;
+      if (!ReadDouble(chunk, pos, rp.preDelayMs)) return false;
+      if (!ReadString(chunk, pos, rp.irPath)) return false;
+      chain.nodes.push_back(MakeEffectNode(rp, en));
     }
     else
     {
       return false;
     }
-    chain.nodes.push_back(node);
   }
   return true;
-}
-
-inline double MigrateReverbLevelDb(double oldPercent)
-{
-  const double clamped = std::clamp(oldPercent, 0.0, 100.0);
-  if (clamped <= 50.0)
-    return -60.0 + (clamped / 50.0) * 60.0;
-  return ((clamped - 50.0) / 50.0) * 12.0;
 }
 
 struct ChainSet
@@ -221,18 +204,15 @@ struct ChainSet
 };
 
 inline bool WriteState(iplug::IByteChunk& chunk,
-                       const double* params63,
+                       const double* params,
                        const std::array<std::string, kNumModelPaths>& modelPaths,
                        const std::array<std::string, kNumIRPaths>& irPaths,
                        const ChainSet& chains)
 {
   if (!WriteHeader(chunk))
     return false;
-  for (int i = 0; i < kNumParamsV3; i++)
-  {
-    if (!WriteDouble(chunk, params63[i]))
-      return false;
-  }
+  for (int i = 0; i < kNumParams; i++)
+    if (!WriteDouble(chunk, params[i])) return false;
   for (const auto& p : modelPaths)
     if (!WriteString(chunk, p)) return false;
   for (const auto& p : irPaths)
@@ -250,76 +230,31 @@ inline bool WriteState(iplug::IByteChunk& chunk,
   return true;
 }
 
-// Read state into v3 param array (63) + models + irs + chains. Returns end pos or -1.
+// Read state into the param array + models + irs + chains. Returns end pos or -1.
 inline int ReadState(iplug::IByteChunk& chunk,
                      int startPos,
-                     double* params63,
+                     double* params,
                      std::array<std::string, kNumModelPaths>& modelPaths,
                      std::array<std::string, kNumIRPaths>& irPaths,
                      ChainSet& chains)
 {
   int pos = startPos;
   int version = 0;
-  if (!ReadHeader(chunk, pos, version) || version < kMinMigratableVersion || version > kStateVersion)
+  if (!ReadHeader(chunk, pos, version))
+    return -1;
+  // Only the current version is accepted; there is no legacy migration.
+  if (version != kStateVersion)
     return -1;
 
-  if (version == 3)
-  {
-    for (int i = 0; i < kNumParamsV3; i++)
-      if (!ReadDouble(chunk, pos, params63[i])) return -1;
-    for (auto& p : modelPaths) if (!ReadString(chunk, pos, p)) return -1;
-    for (auto& p : irPaths) if (!ReadString(chunk, pos, p)) return -1;
-    for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPre[path])) return -1;
-    for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPost[path])) return -1;
-    for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPre[b][path])) return -1;
-    for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPost[b][path])) return -1;
-    return pos;
-  }
-  else if (version == 2 || version == 1)
-  {
-    const int storedParams = (version == 1) ? kNumParamsV1 : kNumParamsV2;
-    std::array<double, kNumParamsV2> v2Params{};
-    for (int i = 0; i < storedParams; i++)
-    {
-      double v = 0.0;
-      if (!ReadDouble(chunk, pos, v)) return -1;
-      v2Params[static_cast<size_t>(i)] = v;
-    }
-    if (version == 1)
-    {
-      v2Params[static_cast<size_t>(kLegacyReverbLevelIndexV2)] = MigrateReverbLevelDb(v2Params[static_cast<size_t>(kLegacyReverbLevelIndexV2)]);
-      v2Params[79] = 0.0;
-      v2Params[80] = 1.0;
-    }
-    V2ParamsToV3Params(v2Params.data(), params63);
-    for (auto& p : modelPaths) if (!ReadString(chunk, pos, p)) return -1;
-    for (auto& p : irPaths) if (!ReadString(chunk, pos, p)) return -1;
-    for (int path = 0; path < 3; path++) { chains.globalPre[path] = EffectChain(); chains.globalPost[path] = EffectChain(); }
-    for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) { chains.blockPre[b][path] = EffectChain(); chains.blockPost[b][path] = EffectChain(); }
-    for (int b = 0; b < 3; b++)
-    {
-      const int base = 40 + b * 6;
-      PostCompParams pcp;
-      pcp.enabled = (v2Params[static_cast<size_t>(base + 0)] > 0.5);
-      pcp.amount = v2Params[static_cast<size_t>(base + 1)];
-      pcp.attackMs = v2Params[static_cast<size_t>(base + 2)];
-      pcp.releaseMs = v2Params[static_cast<size_t>(base + 3)];
-      pcp.ratio = v2Params[static_cast<size_t>(base + 4)];
-      pcp.mix = v2Params[static_cast<size_t>(base + 5)];
-      EffectNode node;
-      node.type = EffectType::PostComp;
-      node.enabled = true;
-      node.postComp = pcp;
-      for (int path = 0; path < 3; path++)
-      {
-        chains.blockPost[b][path].enabled = true;
-        chains.blockPost[b][path].nodes.clear();
-        chains.blockPost[b][path].nodes.push_back(node);
-      }
-    }
-    return pos;
-  }
-  return -1;
+  for (int i = 0; i < kNumParams; i++)
+    if (!ReadDouble(chunk, pos, params[i])) return -1;
+  for (auto& p : modelPaths) if (!ReadString(chunk, pos, p)) return -1;
+  for (auto& p : irPaths) if (!ReadString(chunk, pos, p)) return -1;
+  for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPre[path])) return -1;
+  for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPost[path])) return -1;
+  for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPre[b][path])) return -1;
+  for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPost[b][path])) return -1;
+  return pos;
 }
 
 } // namespace StateFormat

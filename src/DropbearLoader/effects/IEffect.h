@@ -1,0 +1,41 @@
+#pragma once
+
+#include "IPlugConstants.h"
+
+/**
+ * Stable effect identifiers written into plugin/preset state. Append only and
+ * never renumber: old chunks carry these numeric values (1 used to be the
+ * legacy "PostComp" id, which is now simply "Compressor").
+ */
+enum class EffectType : int
+{
+  Compressor = 1,
+  ConvolutionReverb = 2,
+};
+
+/**
+ * Common interface implemented by every effect under effects/.
+ *
+ * Process() receives an array of one or more audio signals (buffers), so a
+ * chain can route a single mono band, a stereo pair, or several parallel paths
+ * through any effect without the effect knowing the surrounding routing. Each
+ * concrete effect owns its own DSP state; the EffectChain owns the ordered list
+ * of instances and decides which signals to hand to them.
+ */
+class IEffect
+{
+public:
+  virtual ~IEffect() = default;
+
+  virtual EffectType Type() const = 0;
+
+  // (Re)initialise for a new sample rate / maximum block size. Called only when
+  // the chain is built or the host sample rate changes; clears DSP state.
+  virtual void Reset(double sampleRate, int maxBlockSize) = 0;
+
+  // Clear tails / detector state without tearing down the instance.
+  virtual void Flush() = 0;
+
+  // Process one or more audio signals in place.
+  virtual void Process(iplug::sample** buffers, int numBuffers, int nFrames) = 0;
+};

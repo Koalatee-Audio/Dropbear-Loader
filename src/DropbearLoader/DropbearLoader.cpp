@@ -12,8 +12,10 @@
 #include "ReverbMix.h"
 #include "ReverbNormalizer.h"
 #include "StateFormat.h"
+#include "FxPedalBoardControl.h"
 #include "UiControls.h"
 #include "dirscan.h"
+#include "wav.h" // nam::detail::load_wav_ir for convolution reverb pedals
 
 #include <algorithm>
 #include <array>
@@ -43,6 +45,54 @@
 
 namespace
 {
+/** Decode a mono/stereo WAV IR into interleaved float samples at host rate. */
+bool DecodeConvolutionIR(const std::string& path, double hostSr,
+                         std::vector<float>& interleaved, int& outFrames, int& outChannels)
+{
+  outFrames = 0;
+  outChannels = 0;
+  interleaved.clear();
+  if (path.empty() || hostSr <= 0.0)
+    return false;
+  try
+  {
+    double fileSr = 0.0;
+    int channels = 1;
+    const std::vector<float> data = nam::detail::load_wav_ir(std::filesystem::u8path(path), fileSr, channels);
+    channels = std::clamp(channels, 1, 2);
+    const int frames = static_cast<int>(data.size() / static_cast<size_t>(channels));
+    if (frames <= 0)
+      return false;
+
+    // load_wav_ir is channel-major; SetIR expects interleaved. Linearly
+    // resample when the WAV rate differs from the host rate.
+    const double ratio = (fileSr > 0.0) ? fileSr / hostSr : 1.0;
+    const int framesOut = std::clamp(static_cast<int>(std::lround(frames / ratio)), 1,
+                                     ConvolutionReverbEffect::kMaxIRTaps);
+    interleaved.assign(static_cast<size_t>(framesOut) * static_cast<size_t>(channels), 0.f);
+    for (int o = 0; o < framesOut; o++)
+    {
+      const double srcPos = static_cast<double>(o) * ratio;
+      const int i0 = std::min(static_cast<int>(srcPos), frames - 1);
+      const int i1 = std::min(i0 + 1, frames - 1);
+      const double frac = srcPos - i0;
+      for (int c = 0; c < channels; c++)
+      {
+        const float a = data[static_cast<size_t>(c) * frames + i0];
+        const float bval = data[static_cast<size_t>(c) * frames + i1];
+        interleaved[static_cast<size_t>(o) * channels + c] = static_cast<float>(a + (bval - a) * frac);
+      }
+    }
+    outFrames = framesOut;
+    outChannels = channels;
+    return true;
+  }
+  catch (const std::exception&)
+  {
+    return false;
+  }
+}
+
 const IColor kBackgroundColor(255, 22, 24, 28);
 const IColor kPanelColor(255, 38, 41, 48);
 const IColor kPanelBorderColor(190, 12, 14, 18);
@@ -569,31 +619,6 @@ const int kEqParams[3][3] = {
 const int kLevelParams[3] = {kLowLevel, kMidLevel, kHighLevel};
 const int kDriveParams[3] = {kLowDrive, kMidDrive, kHighDrive};
 
-// Per-band compressor controls, in this order: enable, coupled amount, attack,
-// release, ratio and wet/dry mix.
-enum ECompControl
-{
-  kCompEnableCtl = 0,
-  kCompAmountCtl,
-  kCompAttackCtl,
-  kCompReleaseCtl,
-  kCompRatioCtl,
-  kCompMixCtl,
-  kNumCompCtls
-};
-
-const int kCompParams[3][kNumCompCtls] = {
-  {kLowCompEnable, kLowCompAmount, kLowCompAttack, kLowCompRelease, kLowCompRatio, kLowCompMix},
-  {kMidCompEnable, kMidCompAmount, kMidCompAttack, kMidCompRelease, kMidCompRatio, kMidCompMix},
-  {kHighCompEnable, kHighCompAmount, kHighCompAttack, kHighCompRelease, kHighCompRatio, kHighCompMix},
-};
-
-const char* const kCompParamNames[3][kNumCompCtls] = {
-  {"Low Comp", "Low Comp Amount", "Low Comp Attack", "Low Comp Release", "Low Comp Ratio", "Low Comp Mix"},
-  {"Mid Comp", "Mid Comp Amount", "Mid Comp Attack", "Mid Comp Release", "Mid Comp Ratio", "Mid Comp Mix"},
-  {"High Comp", "High Comp Amount", "High Comp Attack", "High Comp Release", "High Comp Ratio", "High Comp Mix"},
-};
-
 const char* const kBandNames[3] = {"LOW", "MID", "HIGH"};
 
 static_assert(std::size(kBandColors) == 3);
@@ -605,10 +630,6 @@ static_assert(std::size(kEqParams) == 3);
 static_assert(std::size(kEqParams[0]) == 3);
 static_assert(std::size(kLevelParams) == 3);
 static_assert(std::size(kDriveParams) == 3);
-static_assert(std::size(kCompParams) == 3);
-static_assert(std::size(kCompParams[0]) == kNumCompCtls);
-static_assert(std::size(kCompParamNames) == 3);
-static_assert(std::size(kCompParamNames[0]) == kNumCompCtls);
 static_assert(std::size(kBandNames) == 3);
 static_assert(std::size(kModelLabelTags) == 3);
 static_assert(std::size(kLoadTags) == 3);
@@ -766,16 +787,6 @@ void AddPopupCloseButton(IContainerBase* pContainer, const IRECT& panel)
     IRECT(panel.R - 34.f, panel.T + 8.f, panel.R - 12.f, panel.T + 30.f),
     [pContainer](IControl*) { pContainer->Hide(true); }, ICON_RI_CLOSE_FILL, kButtonOffColor, kRemixIconText, false);
   pContainer->AddChildControl(pClose);
-}
-
-// Every Pre/Post FX editor (block and global) shares this body.
-void AddFxChainPopupBody(IContainerBase* pContainer, const IRECT& panel)
-{
-  AddPopupCloseButton(pContainer, panel);
-  pContainer->AddChildControl(new ITextControl(
-    IRECT(panel.L + 16.f, panel.T + 56.f, panel.R - 16.f, panel.B - 16.f),
-    "fx chain placeholder",
-    kHeaderText, COLOR_TRANSPARENT));
 }
 
 // Applies the old smoothing sequence verbatim: snap once within 1e-9, ramp per
@@ -961,24 +972,9 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   GetParam(kMidDrive)->InitDouble("Mid Drive", 0.0, -24.0, 24.0, 0.1, "dB");
   GetParam(kHighDrive)->InitDouble("High Drive", 0.0, -24.0, 24.0, 0.1, "dB");
 
-  // Per-band compressor. Every band starts off; the user opts in per panel.
-  for (int b = 0; b < kNumBands; b++)
-  {
-    const int* params = kCompParams[b];
-    const char* const* names = kCompParamNames[b];
-
-    GetParam(params[kCompEnableCtl])->InitBool(names[kCompEnableCtl], false);
-    GetParam(params[kCompAmountCtl])
-      ->InitDouble(names[kCompAmountCtl], BandCompressor::kDefaultAmountPercent, 0.0, 100.0, 1.0, "%");
-    GetParam(params[kCompAttackCtl])
-      ->InitDouble(names[kCompAttackCtl], BandCompressor::kDefaultAttackMs, 0.1, 100.0, 0.1, "ms");
-    GetParam(params[kCompReleaseCtl])
-      ->InitDouble(names[kCompReleaseCtl], BandCompressor::kDefaultReleaseMs, 10.0, 2000.0, 1.0, "ms");
-    GetParam(params[kCompRatioCtl])
-      ->InitDouble(names[kCompRatioCtl], BandCompressor::kDefaultRatio, 1.0, 20.0, 0.1, ":1");
-    GetParam(params[kCompMixCtl])
-      ->InitDouble(names[kCompMixCtl], BandCompressor::kDefaultMixPercent, 0.0, 100.0, 1.0, "%");
-  }
+  // Tempo. In standalone builds the footer lets you edit this; plugin builds
+  // report the DAW tempo instead (see CurrentBpm()).
+  GetParam(kBpm)->InitDouble("BPM", 120.0, 20.0, 300.0, 1.0, "BPM");
 
   GetParam(kGateAttack)
     ->InitDouble("Gate Attack", NoiseGate::kDefaultAttackMs, 0.01, 50.0, 0.01, "ms");
@@ -1695,7 +1691,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     }
 
     // Settings layers are attached last so they draw above every panel.
-    // Old comp popups removed (PostComp now in Post FX chain)
+    // Old comp popups removed (the Compressor effect now lives in FX chains)
 
     for (int b = 0; b < kNumBands; b++)
     {
@@ -1756,42 +1752,40 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       mNamPopups[b] = pPopup;
     }
 
-    // Block Pre/Post FX popups (minimal)
-    for (int b = 0; b < kNumBands; b++)
+    // One shared FX pedal-board popup. Each PRE/POST cog rebinds its callbacks
+    // to the chain group it edits (see OpenFxChainPopup).
     {
-      const IRECT panel(bounds.MW() - 260.f, bounds.MH() - 100.f, bounds.MW() + 260.f, bounds.MH() + 100.f);
-      {
-        auto* pPopup = new SettingsPopupControl(bounds, panel, "PRE FX (this block)", [panel](IContainerBase* pContainer, const IRECT&) {
-          AddFxChainPopupBody(pContainer, panel);
+      const IRECT panel(bounds.MW() - 380.f, bounds.MH() - 210.f, bounds.MW() + 380.f, bounds.MH() + 210.f);
+      auto* pPopup = new SettingsPopupControl(bounds, panel, "FX PEDAL BOARD",
+        [this, panel](IContainerBase* pContainer, const IRECT&) {
+          AddPopupCloseButton(pContainer, panel);
+          const IRECT board(panel.L + 12.f, panel.T + 46.f, panel.R - 12.f, panel.B - 12.f);
+          mFxBoard = new FxPedalBoardControl(board, MakeFxBoardCallbacks(FxChainScope::BlockPost, 0),
+                                             IText(12.f, EAlign::Center, kFlagText.mFGColor));
+          pContainer->AddChildControl(mFxBoard);
         });
-        pGraphics->AttachControl(pPopup);
-        pPopup->Hide(true);
-        mBlockPreFxPopups[b] = pPopup;
-      }
-      {
-        auto* pPopup = new SettingsPopupControl(bounds, panel, "POST FX (this block)", [panel](IContainerBase* pContainer, const IRECT&) {
-          AddFxChainPopupBody(pContainer, panel);
-        });
-        pGraphics->AttachControl(pPopup);
-        pPopup->Hide(true);
-        mBlockPostFxPopups[b] = pPopup;
-      }
+      pGraphics->AttachControl(pPopup);
+      pPopup->Hide(true);
+      mFxChainPopup = pPopup;
     }
-    // Global Pre/Post popups
+
+    // Footer tempo readout. Plugin builds follow the DAW BPM; standalone builds
+    // let you edit the kBpm parameter by clicking the value.
     {
-      const IRECT panel(bounds.MW() - 220.f, bounds.MH() - 80.f, bounds.MW() + 220.f, bounds.MH() + 80.f);
-      auto* pPre = new SettingsPopupControl(bounds, panel, "GLOBAL PRE FX", [panel](IContainerBase* pContainer, const IRECT&) {
-        AddFxChainPopupBody(pContainer, panel);
-      });
-      pGraphics->AttachControl(pPre);
-      pPre->Hide(true);
-      mGlobalPreFxPopup = pPre;
-      auto* pPost = new SettingsPopupControl(bounds, panel, "GLOBAL POST FX", [panel](IContainerBase* pContainer, const IRECT&) {
-        AddFxChainPopupBody(pContainer, panel);
-      });
-      pGraphics->AttachControl(pPost);
-      pPost->Hide(true);
-      mGlobalPostFxPopup = pPost;
+      const IRECT bpmRect(footerStatus.R + 6.f, footerButtonTop, footerStatus.R + 6.f + 96.f, footerButtonBottom);
+      const bool editable =
+#if defined(APP_API)
+        true;
+#else
+        false;
+#endif
+      mBpmControl = new BpmControl(bpmRect, editable,
+        [this]() { return CurrentBpm(); },
+        [this](double bpm) { SetParameterValue(kBpm, bpm); },
+        IText(13.f, EAlign::Center, kFlagText.mFGColor));
+      mBpmControl->SetTooltip(editable ? "Click to type a tempo (20-300 BPM); future time-based effects read it"
+                                       : "Current DAW tempo; future time-based effects read it");
+      pGraphics->AttachControl(mBpmControl);
     }
 
     // The threshold dial stays in the top row; the remaining gate timing and
@@ -2198,6 +2192,9 @@ void DropbearLoader::ResetAudioState(double sampleRate)
   }
 
   mPostFilterEnabled = GetParam(kPostFilter)->Value() > 0.5;
+  // Reset() rebuilt the runtime effects from node descriptions, so any
+  // Convolution Reverb IRs have to be re-decoded on the UI thread.
+  mNeedsConvolutionIRRefresh.store(true, std::memory_order_release);
 
   for (int side = 0; side < kNumPaths; side++)
   {
@@ -2360,6 +2357,22 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
 
 void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
 {
+  // Publish the tempo once per block so future time-based effects can read a
+  // stable value. Plugin builds follow the DAW; standalone uses the editable
+  // kBpm parameter.
+#if defined(APP_API)
+  const double blockBpm = GetParam(kBpm)->Value();
+#else
+  const double hostBpm = GetTempo();
+  const double blockBpm = hostBpm > 0.0 ? hostBpm : 120.0;
+#endif
+  mCurrentBpm.store(blockBpm, std::memory_order_release);
+
+  // Apply a staged FX chain edit on the audio thread so DSP state is never
+  // mutated by the UI thread mid-block.
+  if (mNeedsFxEdit.exchange(false, std::memory_order_acq_rel))
+    ApplyPendingFxEdit(CurrentSampleRate());
+
   const int nChansIn = std::max(NInChansConnected(), 0);
   const int nChansOut = std::max(NOutChansConnected(), 0);
 
@@ -2571,18 +2584,9 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       if (!blockPathActive)
         continue;
 
-      // Sync PostComp in BlockPost chain from params (first node if PostComp)
-      if (!mBlockPost[b][path].nodes.empty() && mBlockPost[b][path].nodes[0].type == EffectType::PostComp)
-      {
-        auto& pc = mBlockPost[b][path].nodes[0].postComp;
-        pc.enabled = (GetParam(kCompParams[b][kCompEnableCtl])->Value() > 0.5);
-        pc.amount = GetParam(kCompParams[b][kCompAmountCtl])->Value();
-        pc.attackMs = GetParam(kCompParams[b][kCompAttackCtl])->Value();
-        pc.releaseMs = GetParam(kCompParams[b][kCompReleaseCtl])->Value();
-        pc.ratio = GetParam(kCompParams[b][kCompRatioCtl])->Value();
-        pc.mix = GetParam(kCompParams[b][kCompMixCtl])->Value();
-        mBlockPost[b][path].SyncNodesToRuntime(mSampleRate.load(std::memory_order_acquire));
-      }
+      // Effect chains are the sole source of truth; there is no legacy
+      // compressor-parameter bridge anymore. Per-block params are applied by
+      // the editor via SyncParamsToRuntime()/SyncNodesToRuntime().
 
       // The EQ stage is always active: 0 dB on all three bands is transparent.
       mModelEq[b][path].SetGains(GetParam(kEqParams[b][0])->Value(), GetParam(kEqParams[b][1])->Value(),
@@ -2621,7 +2625,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     if (postFilter)
       mSplitters[path].ProcessPostFilter(block, blockBuffer, blockBuffer, numFrames);
 
-    // Per-block Post FX (contains PostComp)
+    // Per-block Post FX (contains the Compressor effect)
     mBlockPost[block][path].Process(blockBuffer, numFrames);
 
     for (int i = 0; i < numFrames; i++)
@@ -4303,6 +4307,9 @@ void DropbearLoader::OnIdle()
     UpdateRoutingUi();
 
   RefreshFxButtonStates();
+  if (mBpmControl) mBpmControl->Tick();
+  if (mNeedsConvolutionIRRefresh.exchange(false, std::memory_order_acq_rel))
+    RefreshConvolutionIRs();
   UpdatePopupAvailability();
   UpdateHostLatency();
 
@@ -4922,34 +4929,236 @@ void DropbearLoader::ClearReverbIR()
 }
 
 
+double DropbearLoader::CurrentBpm() const
+{
+  return mCurrentBpm.load(std::memory_order_acquire);
+}
+
+const EffectChain* DropbearLoader::FxChainFor(FxChainScope scope, int band) const
+{
+  const int b = std::clamp(band, 0, kNumBands - 1);
+  switch (scope)
+  {
+    case FxChainScope::GlobalPre: return &mGlobalPre[0];
+    case FxChainScope::GlobalPost: return &mGlobalPost[0];
+    case FxChainScope::BlockPre: return &mBlockPre[b][0];
+    case FxChainScope::BlockPost: return &mBlockPost[b][0];
+  }
+  return &mBlockPost[0][0];
+}
+
+FxBoardCallbacks DropbearLoader::MakeFxBoardCallbacks(FxChainScope scope, int band)
+{
+  FxBoardCallbacks cb;
+  cb.commit = [this, scope, band](const EffectChain& edited, bool structural) {
+    ApplyFxChainEdit(scope, band, edited, structural);
+  };
+  cb.chooseIR = [this, scope, band](int nodeIndex, std::function<void(const char*)> onChosen) {
+    ChooseConvolutionIR(scope, band, nodeIndex, onChosen);
+  };
+  return cb;
+}
+
+void DropbearLoader::ApplyFxChainEdit(FxChainScope scope, int band, const EffectChain& edited, bool structural)
+{
+  // Build a plain-data description on the UI thread. WAV decoding happens here
+  // (never on the audio thread), then the edit is staged for the next block.
+  FxPendingEdit pending;
+  pending.scope = scope;
+  pending.band = std::clamp(band, 0, kNumBands - 1);
+  pending.enabled = edited.enabled;
+  pending.nodes = edited.nodes;
+  pending.structural = structural;
+
+  const double sr = mSampleRate.load(std::memory_order_acquire);
+  const size_t count = edited.nodes.size();
+  pending.irSamples.resize(count);
+  pending.irFrames.assign(count, 0);
+  pending.irChannels.assign(count, 0);
+  // IRs only need decoding when the runtime effects are rebuilt (structural)
+  // or an IR path changed. Both are discrete user actions, not per-knob ticks.
+  if (structural)
+  {
+    for (size_t i = 0; i < count; i++)
+    {
+      if (const auto* rp = std::get_if<ConvolutionReverbParams>(&edited.nodes[i].params))
+        DecodeConvolutionIR(rp->irPath, sr, pending.irSamples[i], pending.irFrames[i], pending.irChannels[i]);
+    }
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(mFxEditMutex);
+    mFxEdit = std::move(pending);
+  }
+  mNeedsFxEdit.store(true, std::memory_order_release);
+
+  MarkPresetDirty();
+  if (mFxBoard) mFxBoard->SetDirty(false);
+}
+
+void DropbearLoader::ApplyPendingFxEdit(double sr)
+{
+  FxPendingEdit pending;
+  {
+    std::lock_guard<std::mutex> lock(mFxEditMutex);
+    pending = std::move(mFxEdit);
+  }
+  const int b = std::clamp(pending.band, 0, kNumBands - 1);
+
+  const auto applyTo = [&](EffectChain& chain) {
+    chain.enabled = pending.enabled;
+    chain.nodes = pending.nodes;
+    if (pending.structural)
+    {
+      chain.SyncNodesToRuntime(sr);
+      for (size_t i = 0; i < chain.nodes.size(); i++)
+      {
+        auto* fx = dynamic_cast<ConvolutionReverbEffect*>(chain.EffectAt(i));
+        if (fx == nullptr)
+          continue;
+        if (i < pending.irFrames.size() && pending.irFrames[i] > 0)
+          fx->SetIR(pending.irSamples[i].data(), pending.irFrames[i], pending.irChannels[i]);
+        else
+          fx->SetIR(nullptr, 0, 0);
+      }
+    }
+    else
+    {
+      chain.SyncParamsToRuntime();
+    }
+  };
+
+  switch (pending.scope)
+  {
+    case FxChainScope::GlobalPre:
+      for (int p = 0; p < kNumPaths; p++) applyTo(mGlobalPre[p]);
+      break;
+    case FxChainScope::GlobalPost:
+      for (int p = 0; p < kNumPaths; p++) applyTo(mGlobalPost[p]);
+      break;
+    case FxChainScope::BlockPre:
+      for (int p = 0; p < kNumPaths; p++) applyTo(mBlockPre[b][p]);
+      break;
+    case FxChainScope::BlockPost:
+      for (int p = 0; p < kNumPaths; p++) applyTo(mBlockPost[b][p]);
+      break;
+  }
+}
+
+void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex,
+                                         const std::function<void(const char*)>& onChosen)
+{
+  IGraphics* pGraphics = GetUI();
+  if (pGraphics == nullptr)
+    return;
+
+  WDL_String fileName;
+  WDL_String initialDir;
+  if (const EffectChain* chain = FxChainFor(scope, band))
+  {
+    if (nodeIndex >= 0 && nodeIndex < static_cast<int>(chain->nodes.size()))
+    {
+      if (const auto* rp = std::get_if<ConvolutionReverbParams>(&chain->nodes[static_cast<size_t>(nodeIndex)].params))
+      {
+        if (!rp->irPath.empty())
+        {
+          initialDir.Set(rp->irPath.c_str());
+          initialDir.remove_filepart();
+        }
+      }
+    }
+  }
+
+  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "wav",
+    [this, onChosen](const WDL_String& chosenFile, const WDL_String&) {
+      if (!mShuttingDown.load(std::memory_order_acquire) && chosenFile.GetLength() > 0)
+        onChosen(chosenFile.Get());
+      else
+        onChosen("");
+    });
+}
+
+void DropbearLoader::RefreshConvolutionIRs()
+{
+  // Used after a state restore / audio reset, where the runtime effects were
+  // rebuilt on this (UI) thread by UnserializeState()/ResetAudioState().
+  const double sr = mSampleRate.load(std::memory_order_acquire);
+  if (sr <= 0.0)
+    return;
+
+  const auto refreshChain = [&](EffectChain& chain) {
+    for (size_t i = 0; i < chain.nodes.size(); i++)
+    {
+      const auto* rp = std::get_if<ConvolutionReverbParams>(&chain.nodes[i].params);
+      auto* fx = dynamic_cast<ConvolutionReverbEffect*>(chain.EffectAt(i));
+      if (rp == nullptr || fx == nullptr)
+        continue;
+      std::vector<float> samples;
+      int frames = 0;
+      int channels = 0;
+      if (DecodeConvolutionIR(rp->irPath, sr, samples, frames, channels) && frames > 0)
+        fx->SetIR(samples.data(), frames, channels);
+      else
+        fx->SetIR(nullptr, 0, 0);
+    }
+  };
+
+  for (int p = 0; p < kNumPaths; p++)
+  {
+    refreshChain(mGlobalPre[p]);
+    refreshChain(mGlobalPost[p]);
+  }
+  for (int b = 0; b < 3; b++)
+    for (int p = 0; p < kNumPaths; p++)
+    {
+      refreshChain(mBlockPre[b][p]);
+      refreshChain(mBlockPost[b][p]);
+    }
+}
+
+void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
+{
+  CloseSettingsPopups();
+  if (mFxChainPopup == nullptr || mFxBoard == nullptr)
+    return;
+
+  const char* title = "FX PEDAL BOARD";
+  switch (scope)
+  {
+    case FxChainScope::GlobalPre: title = "GLOBAL PRE FX  |  PEDAL BOARD"; break;
+    case FxChainScope::GlobalPost: title = "GLOBAL POST FX  |  PEDAL BOARD"; break;
+    case FxChainScope::BlockPre: title = "BLOCK PRE FX  |  PEDAL BOARD"; break;
+    case FxChainScope::BlockPost: title = "BLOCK POST FX  |  PEDAL BOARD"; break;
+  }
+  mFxChainPopup->SetTitle(title);
+  mFxBoard->SetContext(
+    "Drag knobs vertically - wheel adjusts - double-click resets. Footswitch bypasses, X removes, < > reorders.",
+    *FxChainFor(scope, band),
+    MakeFxBoardCallbacks(scope, band));
+  mFxChainPopup->Hide(false);
+  mFxBoard->SetDirty(false);
+}
+
 void DropbearLoader::OpenBlockPreFxPopup(int band)
 {
   if (band < 0 || band >= kNumBands) return;
-  CloseSettingsPopups();
-  if (mBlockPreFxPopups[band])
-    mBlockPreFxPopups[band]->Hide(!mBlockPreFxPopups[band]->IsHidden());
+  OpenFxChainPopup(FxChainScope::BlockPre, band);
 }
 
 void DropbearLoader::OpenBlockPostFxPopup(int band)
 {
   if (band < 0 || band >= kNumBands) return;
-  CloseSettingsPopups();
-  if (mBlockPostFxPopups[band])
-    mBlockPostFxPopups[band]->Hide(!mBlockPostFxPopups[band]->IsHidden());
+  OpenFxChainPopup(FxChainScope::BlockPost, band);
 }
 
 void DropbearLoader::OpenGlobalPreFxPopup()
 {
-  CloseSettingsPopups();
-  if (mGlobalPreFxPopup)
-    mGlobalPreFxPopup->Hide(!mGlobalPreFxPopup->IsHidden());
+  OpenFxChainPopup(FxChainScope::GlobalPre, 0);
 }
 
 void DropbearLoader::OpenGlobalPostFxPopup()
 {
-  CloseSettingsPopups();
-  if (mGlobalPostFxPopup)
-    mGlobalPostFxPopup->Hide(!mGlobalPostFxPopup->IsHidden());
+  OpenFxChainPopup(FxChainScope::GlobalPost, 0);
 }
 
 void DropbearLoader::OpenNamPopup(int band)
@@ -4965,9 +5174,10 @@ void DropbearLoader::OpenNamPopup(int band)
   {
     if (mNamPopups[i] && i != band)
       mNamPopups[i]->Hide(true);
-    if (mBlockPreFxPopups[i]) mBlockPreFxPopups[i]->Hide(true);
-    if (mBlockPostFxPopups[i]) mBlockPostFxPopups[i]->Hide(true);
   }
+
+  if (mFxChainPopup)
+    mFxChainPopup->Hide(true);
 
   if (mGatePopup)
     mGatePopup->Hide(true);
@@ -4989,9 +5199,10 @@ void DropbearLoader::OpenGatePopup()
   for (int i = 0; i < kNumBands; i++)
   {
     if (mNamPopups[i]) mNamPopups[i]->Hide(true);
-    if (mBlockPreFxPopups[i]) mBlockPreFxPopups[i]->Hide(true);
-    if (mBlockPostFxPopups[i]) mBlockPostFxPopups[i]->Hide(true);
   }
+
+  if (mFxChainPopup)
+    mFxChainPopup->Hide(true);
 
   if (mPresetPopup)
     mPresetPopup->Hide(true);
@@ -5005,11 +5216,8 @@ void DropbearLoader::CloseSettingsPopups()
   for (int i = 0; i < kNumBands; i++)
   {
     if (mNamPopups[i]) mNamPopups[i]->Hide(true);
-    if (mBlockPreFxPopups[i]) mBlockPreFxPopups[i]->Hide(true);
-    if (mBlockPostFxPopups[i]) mBlockPostFxPopups[i]->Hide(true);
   }
-  if (mGlobalPreFxPopup) mGlobalPreFxPopup->Hide(true);
-  if (mGlobalPostFxPopup) mGlobalPostFxPopup->Hide(true);
+  if (mFxChainPopup) mFxChainPopup->Hide(true);
   if (mGatePopup) mGatePopup->Hide(true);
   if (mPresetPopup) mPresetPopup->Hide(true);
   if (mSaveCopyPopup) mSaveCopyPopup->Hide(true);
@@ -5061,9 +5269,6 @@ void DropbearLoader::ApplyBandEnabledState(IGraphics* pGraphics, int band, bool 
 
   for (int e = 0; e < 3; e++)
     pGraphics->DisableControl(kEqParams[band][e], !active);
-
-  for (int c = 0; c < kNumCompCtls; c++)
-    pGraphics->DisableControl(kCompParams[band][c], !active);
 }
 
 void DropbearLoader::SyncBlockPreChainRuntimeForBand(int band)
@@ -6194,12 +6399,6 @@ DropbearLoader::AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
     for (int e = 0; e < 3; e++)
       snapshot.eqDb[b][e] = GetParam(kEqParams[b][e])->Value();
 
-    snapshot.compEnable[b] = GetParam(kCompParams[b][kCompEnableCtl])->Value() > 0.5;
-    snapshot.compAttackMs[b] = GetParam(kCompParams[b][kCompAttackCtl])->Value();
-    snapshot.compReleaseMs[b] = GetParam(kCompParams[b][kCompReleaseCtl])->Value();
-    snapshot.compRatio[b] = GetParam(kCompParams[b][kCompRatioCtl])->Value();
-    snapshot.compAmount[b] = GetParam(kCompParams[b][kCompAmountCtl])->Value();
-    snapshot.compMix[b] = GetParam(kCompParams[b][kCompMixCtl])->Value();
     snapshot.mute[b] = GetParam(kMuteParams[b])->Value() > 0.5;
     snapshot.solo[b] = GetParam(kSoloParams[b])->Value() > 0.5;
     snapshot.irBypass[b] = GetParam(kIRBypassParams[b])->Value() > 0.5;
@@ -6345,8 +6544,8 @@ bool DropbearLoader::MeasureAutoLevelBand(const AutoLevelSnapshot& snapshot, int
   const bool hasModel = !snapshot.modelPaths[band].empty();
 
   // Private copy of this block's chain: the model with its measured match
-  // gain, the tone EQ, the band limit and the post comp. Drive is a scalar
-  // folded into each pass.
+  // gain, the tone EQ and the band limit. Drive is a scalar folded into each
+  // pass. Effect-chain nodes are intentionally not modelled offline.
   NamChain chain;
   std::string stageError;
 
@@ -6364,13 +6563,11 @@ bool DropbearLoader::MeasureAutoLevelBand(const AutoLevelSnapshot& snapshot, int
   }
 
   ToneEq eq;
-  BandCompressor comp;
   BandSplitter splitter;
 
   const bool postFilter = snapshot.postFilter && snapshot.layout.useCrossover;
 
   eq.Reset(sampleRate);
-  comp.Reset(sampleRate);
 
   if (postFilter)
   {
@@ -6385,15 +6582,13 @@ bool DropbearLoader::MeasureAutoLevelBand(const AutoLevelSnapshot& snapshot, int
       chain.Reset(sampleRate, kMatchBlockSize);
 
     eq.Reset(sampleRate);
-    comp.Reset(sampleRate);
 
     if (postFilter)
       splitter.ResetPostFilters();
   };
 
-  // One pass of the block: drive -> model -> match -> NAM EQ -> band limit ->
-  // post comp. OUT LEVEL itself is excluded; the measured difference moves
-  // that knob instead.
+  // One pass of the block: drive -> model -> match -> NAM EQ -> band limit.
+  // OUT LEVEL itself is excluded; the measured difference moves that knob.
   const auto processSection = [&](iplug::sample* buffer, int frames, bool reference) {
     ScaleBlock(buffer, frames, static_cast<iplug::sample>(DspUtils::DbToAmp(reference ? 0.0 : snapshot.driveDb[band])));
 
@@ -6409,13 +6604,6 @@ bool DropbearLoader::MeasureAutoLevelBand(const AutoLevelSnapshot& snapshot, int
 
     if (postFilter)
       splitter.ProcessPostFilter(band, buffer, buffer, frames);
-
-    // The audio path keeps the comp's parameters while it is disabled, so
-    // only the enable flag differs between the two passes.
-    comp.SetEnabled(reference ? false : snapshot.compEnable[band]);
-    comp.SetParams(snapshot.compAttackMs[band], snapshot.compReleaseMs[band], snapshot.compRatio[band],
-                   snapshot.compAmount[band] / 100.0, snapshot.compMix[band] / 100.0);
-    comp.Process(buffer, frames);
   };
 
   double relativeDb = 0.0;
@@ -6764,12 +6952,12 @@ bool DropbearLoader::MeasureAutoLevelMaster(const AutoLevelSnapshot& snapshot,
   const bool postFilter = snapshot.postFilter && layout.useCrossover;
 
   // Private copies of the whole chain. Every active path owns independent
-  // model, EQ, compressor, splitter and IR state, just like ProcessBlock();
-  // sharing state would interleave the decorrelated L/R signals through one
-  // processor and measure a chain that does not exist in the audio path.
+  // model, EQ, splitter and IR state, just like ProcessBlock(); sharing state
+  // would interleave the decorrelated L/R signals through one processor and
+  // measure a chain that does not exist in the audio path. Effect-chain nodes
+  // are intentionally not modelled offline.
   NamChain modelChains[kNumBands][kNumPaths];
   ToneEq eqs[kNumBands][kNumPaths];
-  BandCompressor comps[kNumBands][kNumPaths];
   BandSplitter splitters[kNumPaths];
   NamChain irChains[kNumIRSlots][kNumPaths];
   DspUtils::DelayLine widenWet[kNumPaths];
@@ -6877,7 +7065,6 @@ bool DropbearLoader::MeasureAutoLevelMaster(const AutoLevelSnapshot& snapshot,
           modelChains[b][path].Reset(sampleRate, kMatchBlockSize);
 
         eqs[b][path].Reset(sampleRate);
-        comps[b][path].Reset(sampleRate);
       }
     }
 
@@ -7028,12 +7215,6 @@ bool DropbearLoader::MeasureAutoLevelMaster(const AutoLevelSnapshot& snapshot,
 
       if (postFilter)
         splitters[path].ProcessPostFilter(block, buffer, buffer, frames);
-
-      comps[block][path].SetEnabled(snapshot.compEnable[block]);
-      comps[block][path].SetParams(snapshot.compAttackMs[block], snapshot.compReleaseMs[block],
-                                   snapshot.compRatio[block], snapshot.compAmount[block] / 100.0,
-                                   snapshot.compMix[block] / 100.0);
-      comps[block][path].Process(buffer, frames);
 
       ScaleBlock(buffer, frames,
                  static_cast<iplug::sample>(DspUtils::DbToAmp(snapshot.levelDb[block]) * blockTarget[block]));
@@ -7387,14 +7568,9 @@ bool DropbearLoader::SerializePresetState(IByteChunk& chunk, const std::string& 
 
 bool DropbearLoader::WriteState(IByteChunk& chunk) const
 {
-  std::array<double, StateFormat::kNumParamsV3> values{};
-  int out = 0;
-  for (int i = 0; i < NParams(); i++)
-  {
-    if (StateFormat::IsV2CompParamIndex(i))
-      continue;
-    values[static_cast<size_t>(out++)] = GetParam(i)->Value();
-  }
+  std::array<double, StateFormat::kNumParams> values{};
+  for (int i = 0; i < StateFormat::kNumParams; i++)
+    values[static_cast<size_t>(i)] = GetParam(i)->Value();
 
   std::array<std::string, StateFormat::kNumModelPaths> modelPaths;
   std::array<std::string, StateFormat::kNumIRPaths> irPaths;
@@ -7409,17 +7585,24 @@ bool DropbearLoader::WriteState(IByteChunk& chunk) const
       irPaths[static_cast<size_t>(slot)] = mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
   }
 
+  // Copy only the serializable description, not the runtime DSP instances:
+  // EffectChain's copy assignment would rebuild effects (an allocation) on
+  // whichever thread the host calls SerializeState() from.
   StateFormat::ChainSet chains;
+  const auto copyDescription = [](EffectChain& dst, const EffectChain& src) {
+    dst.enabled = src.enabled;
+    dst.nodes = src.nodes;
+  };
   for (int path = 0; path < 3; path++)
   {
-    chains.globalPre[path] = mGlobalPre[path];
-    chains.globalPost[path] = mGlobalPost[path];
+    copyDescription(chains.globalPre[path], mGlobalPre[path]);
+    copyDescription(chains.globalPost[path], mGlobalPost[path]);
   }
   for (int b = 0; b < 3; b++)
     for (int path = 0; path < 3; path++)
     {
-      chains.blockPre[b][path] = mBlockPre[b][path];
-      chains.blockPost[b][path] = mBlockPost[b][path];
+      copyDescription(chains.blockPre[b][path], mBlockPre[b][path]);
+      copyDescription(chains.blockPost[b][path], mBlockPost[b][path]);
     }
 
   return StateFormat::WriteState(chunk, values.data(), modelPaths, irPaths, chains);
@@ -7429,55 +7612,40 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
 {
   IByteChunk mutableChunk;
   mutableChunk.PutBytes(chunk.GetData(), chunk.Size());
-  std::array<double, StateFormat::kNumParamsV3> values63{};
+  std::array<double, StateFormat::kNumParams> values{};
   std::array<std::string, StateFormat::kNumModelPaths> modelPaths;
   std::array<std::string, StateFormat::kNumIRPaths> irPaths;
   StateFormat::ChainSet chains;
-  const int endPos = StateFormat::ReadState(mutableChunk, startPos, values63.data(), modelPaths, irPaths, chains);
+  const int endPos = StateFormat::ReadState(mutableChunk, startPos, values.data(), modelPaths, irPaths, chains);
 
   if (endPos < 0)
     return -1;
 
   const PresetDirtySuppression suppress(*this);
 
-  // apply v3 params back into full param set (fill comp defaults)
-  int inIdx = 0;
-  for (int i = 0; i < NParams(); i++)
-  {
-    if (StateFormat::IsV2CompParamIndex(i))
-    {
-      // keep defaults in param objects (not used), but set sensible defaults
-      int which = (i - 40) % 6;
-      if (which == 0) GetParam(i)->Set(0.0);
-      else if (which == 1) GetParam(i)->Set(BandCompressor::kDefaultAmountPercent);
-      else if (which == 2) GetParam(i)->Set(BandCompressor::kDefaultAttackMs);
-      else if (which == 3) GetParam(i)->Set(BandCompressor::kDefaultReleaseMs);
-      else if (which == 4) GetParam(i)->Set(BandCompressor::kDefaultRatio);
-      else GetParam(i)->Set(BandCompressor::kDefaultMixPercent);
-    }
-    else
-    {
-      GetParam(i)->Set(values63[static_cast<size_t>(inIdx++)]);
-    }
-  }
+  for (int i = 0; i < StateFormat::kNumParams; i++)
+    GetParam(i)->Set(values[static_cast<size_t>(i)]);
 
-  // apply chains
+  // apply chains (each path owns independent DSP instances)
   const double sr = mSampleRate.load(std::memory_order_acquire);
+  const auto applyDescription = [&](EffectChain& dst, const EffectChain& src) {
+    dst.enabled = src.enabled;
+    dst.nodes = src.nodes;
+    dst.SyncNodesToRuntime(sr);
+  };
   for (int path = 0; path < 3; path++)
   {
-    mGlobalPre[path] = chains.globalPre[path];
-    mGlobalPre[path].SyncNodesToRuntime(sr);
-    mGlobalPost[path] = chains.globalPost[path];
-    mGlobalPost[path].SyncNodesToRuntime(sr);
+    applyDescription(mGlobalPre[path], chains.globalPre[path]);
+    applyDescription(mGlobalPost[path], chains.globalPost[path]);
   }
   for (int b = 0; b < 3; b++)
     for (int path = 0; path < 3; path++)
     {
-      mBlockPre[b][path] = chains.blockPre[b][path];
-      mBlockPre[b][path].SyncNodesToRuntime(sr);
-      mBlockPost[b][path] = chains.blockPost[b][path];
-      mBlockPost[b][path].SyncNodesToRuntime(sr);
+      applyDescription(mBlockPre[b][path], chains.blockPre[b][path]);
+      applyDescription(mBlockPost[b][path], chains.blockPost[b][path]);
     }
+
+  mNeedsConvolutionIRRefresh.store(true, std::memory_order_release);
 
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);

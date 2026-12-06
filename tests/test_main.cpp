@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -390,6 +391,288 @@ void TestCompressorReducesLoudSignal()
   const double inputRms = Rms(input, kFrames / 2, kFrames);
   const double outputRms = Rms(output, kFrames / 2, kFrames);
   CHECK(outputRms < inputRms * 0.8);
+}
+
+// ---------------------------------------------------------------------------
+// Effect-chain framework (effects/ modules, IEffect, multi-effect chains)
+// ---------------------------------------------------------------------------
+
+void TestEffectFactoryAndNodes()
+{
+  const CompressorParams cp;
+  const ConvolutionReverbParams rp;
+
+  CHECK(EffectTypeOf(EffectParams{cp}) == EffectType::Compressor);
+  CHECK(EffectTypeOf(EffectParams{rp}) == EffectType::ConvolutionReverb);
+
+  auto a = CreateEffect(EffectParams{cp});
+  auto b = CreateEffect(EffectParams{rp});
+  CHECK(a != nullptr && a->Type() == EffectType::Compressor);
+  CHECK(b != nullptr && b->Type() == EffectType::ConvolutionReverb);
+  CHECK(dynamic_cast<CompressorEffect*>(a.get()) != nullptr);
+  CHECK(dynamic_cast<ConvolutionReverbEffect*>(b.get()) != nullptr);
+
+  const EffectNode node = MakeEffectNode(rp, false);
+  CHECK(!node.enabled);
+  CHECK(std::holds_alternative<ConvolutionReverbParams>(node.params));
+}
+
+void TestEffectChainCopyIsIndependent()
+{
+  EffectChain a;
+  a.enabled = true;
+  CompressorParams cp;
+  cp.amount = 77.0;
+  a.nodes.push_back(MakeEffectNode(cp, true));
+  a.SyncNodesToRuntime(48000.0, 64);
+
+  EffectChain b = a;
+  CHECK(b.enabled);
+  CHECK(b.nodes.size() == 1);
+  CHECK_CLOSE(std::get<CompressorParams>(b.nodes[0].params).amount, 77.0, 1e-12);
+  CHECK(b.EffectAt(0) != nullptr);
+  CHECK(a.EffectAt(0) != nullptr);
+  CHECK(b.EffectAt(0) != a.EffectAt(0)); // independent runtime instances
+
+  EffectChain c;
+  c = a;
+  CHECK(c.nodes.size() == 1);
+  CHECK(c.EffectAt(0) != nullptr);
+
+  c.nodes.clear();
+  CHECK(a.nodes.size() == 1); // descriptions are not shared
+}
+
+void TestCompressorEffectDsp()
+{
+  // A compressor with zero amount is transparent across multiple signals.
+  CompressorParams off;
+  off.amount = 0.0;
+  CompressorEffect fx(off);
+  fx.Reset(48000.0, 64);
+
+  std::vector<iplug::sample> a(64, static_cast<iplug::sample>(0.5));
+  std::vector<iplug::sample> b(64, static_cast<iplug::sample>(-0.25));
+  iplug::sample* bufs[2] = {a.data(), b.data()};
+  fx.Process(bufs, 2, 64);
+  for (int i = 0; i < 64; i++)
+  {
+    CHECK_CLOSE(a[i], 0.5, 1e-9);
+    CHECK_CLOSE(b[i], -0.25, 1e-9);
+  }
+
+  // An enabled compressor reduces a loud sustained signal; SetParams() is a
+  // non-destructive update and keeps the effect processing afterwards.
+  CompressorParams on;
+  on.amount = 100.0;
+  on.attackMs = 3.0;
+  on.releaseMs = 600.0;
+  on.ratio = 8.0;
+  on.mix = 100.0;
+  CompressorEffect fx2(on);
+  fx2.Reset(48000.0, 512);
+
+  constexpr int kFrames = 4800;
+  std::vector<iplug::sample> loud(kFrames);
+  for (int i = 0; i < kFrames; i++)
+    loud[i] = static_cast<iplug::sample>(0.5 * std::sin(0.05 * static_cast<double>(i)));
+  const double inputRms = Rms(loud, kFrames / 2, kFrames);
+  iplug::sample* one[1] = {loud.data()};
+  fx2.Process(one, 1, kFrames);
+  CHECK(Rms(loud, kFrames / 2, kFrames) < inputRms * 0.8);
+
+  fx2.SetParams(on);
+  std::vector<iplug::sample> tail(512, static_cast<iplug::sample>(0.5));
+  const double tailInputRms = Rms(tail, 256, 512);
+  iplug::sample* tailBuf[1] = {tail.data()};
+  fx2.Process(tailBuf, 1, 512);
+  CHECK(Rms(tail, 256, 512) < tailInputRms * 0.9);
+}
+
+void TestConvolutionReverbEffectDsp()
+{
+  ConvolutionReverbParams p;
+  p.mix = 1.0;
+  p.preDelayMs = 0.0;
+  ConvolutionReverbEffect fx(p);
+  fx.Reset(48000.0, 32);
+
+  // With no IR loaded the effect is completely transparent (no level change).
+  std::vector<iplug::sample> dry(32, static_cast<iplug::sample>(0.3));
+  iplug::sample* dryBuf[1] = {dry.data()};
+  fx.Process(dryBuf, 1, 32);
+  for (int i = 0; i < 32; i++)
+    CHECK_CLOSE(dry[i], 0.3, 1e-9);
+
+  // A 4-tap IR with a single tap at index 3 is a pure 3-sample delay. With
+  // mix = 1 the output must equal the input shifted by 3 samples, on two
+  // independent signals at once. This proves real convolution is happening.
+  const float ir[4] = {0.f, 0.f, 0.f, 1.f};
+  fx.SetIR(ir, 4, 1);
+
+  constexpr int kN = 16;
+  std::vector<iplug::sample> left(kN, 0.0), right(kN, 0.0);
+  left[0] = 1.0;
+  left[5] = -0.5;
+  right[0] = 0.25;
+  iplug::sample* bufs[2] = {left.data(), right.data()};
+  fx.Process(bufs, 2, kN);
+
+  for (int i = 0; i < kN; i++)
+  {
+    const int src = i - 3;
+    const double expectedL = (src == 0) ? 1.0 : (src == 5 ? -0.5 : 0.0);
+    const double expectedR = (src == 0) ? 0.25 : 0.0;
+    CHECK_CLOSE(left[i], expectedL, 1e-9);
+    CHECK_CLOSE(right[i], expectedR, 1e-9);
+  }
+
+  // Clearing the IR makes it transparent again.
+  fx.SetIR(nullptr, 0, 0);
+  std::vector<iplug::sample> again(16, static_cast<iplug::sample>(0.7));
+  iplug::sample* againBuf[1] = {again.data()};
+  fx.Process(againBuf, 1, 16);
+  for (int i = 0; i < 16; i++)
+    CHECK_CLOSE(again[i], 0.7, 1e-9);
+}
+
+void TestEffectChainSyncParamsKeepsDspState()
+{
+  ConvolutionReverbParams rp;
+  rp.mix = 1.0;
+  rp.preDelayMs = 0.0;
+
+  EffectChain chain;
+  chain.enabled = true;
+  chain.nodes.push_back(MakeEffectNode(rp, true));
+  chain.SyncNodesToRuntime(48000.0, 1);
+
+  auto* fx = dynamic_cast<ConvolutionReverbEffect*>(chain.EffectAt(0));
+  CHECK(fx != nullptr);
+  const float ir[4] = {0.f, 0.f, 0.f, 1.f}; // pure 3-sample delay
+  fx->SetIR(ir, 4, 1);
+
+  // Feed one sample at a time with a per-block param sync in between. If the
+  // sync rebuilt/flushed the runtime effect, the delayed impulse tail would be
+  // lost. SyncParamsToRuntime() must keep DSP state so output[3] == 1.
+  iplug::sample impulse = 1.0;
+  chain.Process(&impulse, 1);
+  CHECK_CLOSE(impulse, 0.0, 1e-9);
+
+  for (int step = 0; step < 3; step++)
+  {
+    chain.SyncParamsToRuntime();
+    iplug::sample sampleValue = 0.0;
+    chain.Process(&sampleValue, 1);
+    if (step == 2)
+      CHECK_CLOSE(sampleValue, 1.0, 1e-9);
+    else
+      CHECK_CLOSE(sampleValue, 0.0, 1e-9);
+  }
+}
+
+void TestEffectChainEnabledGate()
+{
+  ConvolutionReverbParams rp;
+  rp.mix = 0.0; // fully dry => transparent even when enabled
+  EffectChain chain;
+  chain.enabled = false; // chain off => no processing at all
+  chain.nodes.push_back(MakeEffectNode(rp, true));
+  chain.SyncNodesToRuntime(48000.0, 16);
+  auto* fx = dynamic_cast<ConvolutionReverbEffect*>(chain.EffectAt(0));
+  CHECK(fx != nullptr);
+  const float delta[1] = {1.f};
+  fx->SetIR(delta, 1, 1);
+
+  std::vector<iplug::sample> buf(16, static_cast<iplug::sample>(0.4));
+  chain.Process(buf.data(), 16);
+  for (int i = 0; i < 16; i++)
+    CHECK_CLOSE(buf[i], 0.4, 1e-9);
+
+  // A disabled node is skipped even when the chain is enabled.
+  chain.enabled = true;
+  chain.nodes[0].enabled = false;
+  chain.Process(buf.data(), 16);
+  for (int i = 0; i < 16; i++)
+    CHECK_CLOSE(buf[i], 0.4, 1e-9);
+}
+
+void TestMultiEffectChainStateRoundTrip()
+{
+  std::array<double, StateFormat::kNumParams> params{};
+  for (int i = 0; i < StateFormat::kNumParams; i++)
+    params[static_cast<size_t>(i)] = 0.5 * static_cast<double>(i);
+  const std::array<std::string, StateFormat::kNumModelPaths> models = {"m0", "m1", "m2"};
+  const std::array<std::string, StateFormat::kNumIRPaths> irs = {"i0", "i1", "i2"};
+
+  CompressorParams c1;
+  c1.amount = 42.0;
+  c1.attackMs = 7.0;
+  c1.releaseMs = 333.0;
+  c1.ratio = 6.0;
+  c1.mix = 80.0;
+  ConvolutionReverbParams r1;
+  r1.mix = 0.6;
+  r1.preDelayMs = 17.0;
+  r1.irPath = "C:/irs/room.wav";
+  ConvolutionReverbParams r2;
+  r2.mix = 0.1;
+  r2.preDelayMs = 0.0;
+
+  StateFormat::ChainSet chains;
+  chains.blockPost[1][2].enabled = true;
+  chains.blockPost[1][2].nodes.push_back(MakeEffectNode(r1, true));
+  chains.blockPost[1][2].nodes.push_back(MakeEffectNode(c1, true));
+  chains.blockPost[1][2].nodes.push_back(MakeEffectNode(r2, false));
+  chains.globalPre[0].enabled = true;
+  chains.globalPre[0].nodes.push_back(MakeEffectNode(c1, true));
+
+  iplug::IByteChunk chunk;
+  CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
+
+  std::array<double, StateFormat::kNumParams> readParams{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet read;
+  CHECK(StateFormat::ReadState(chunk, 0, readParams.data(), readModels, readIRs, read) == chunk.Size());
+  CHECK_CLOSE(readParams[7], params[7], 1e-12);
+  CHECK(readModels[0] == models[0]);
+  CHECK(readIRs[2] == irs[2]);
+
+  const auto& nodes = read.blockPost[1][2].nodes;
+  CHECK(read.blockPost[1][2].enabled);
+  CHECK(nodes.size() == 3);
+  CHECK(std::holds_alternative<ConvolutionReverbParams>(nodes[0].params));
+  CHECK_CLOSE(std::get<ConvolutionReverbParams>(nodes[0].params).preDelayMs, 17.0, 1e-12);
+  CHECK(std::get<ConvolutionReverbParams>(nodes[0].params).irPath == "C:/irs/room.wav");
+  CHECK(std::holds_alternative<CompressorParams>(nodes[1].params));
+  CHECK_CLOSE(std::get<CompressorParams>(nodes[1].params).amount, 42.0, 1e-12);
+  CHECK(!nodes[2].enabled);
+  CHECK(std::holds_alternative<ConvolutionReverbParams>(nodes[2].params));
+  CHECK(read.globalPre[0].nodes.size() == 1);
+  CHECK(std::holds_alternative<CompressorParams>(read.globalPre[0].nodes[0].params));
+}
+
+void TestStateRejectsLegacyVersions()
+{
+  // There is no migration in v1: old v2/v3/v4 chunks must be rejected.
+  std::array<double, StateFormat::kNumParams> params{};
+  const std::array<std::string, StateFormat::kNumModelPaths> models = {"a", "b", "c"};
+  const std::array<std::string, StateFormat::kNumIRPaths> irs = {"d", "e", "f"};
+  StateFormat::ChainSet chains;
+
+  iplug::IByteChunk chunk;
+  CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
+
+  for (int legacyVersion : {2, 3, 4})
+  {
+    std::memcpy(chunk.GetData() + sizeof(int), &legacyVersion, sizeof(int));
+    std::array<double, StateFormat::kNumParams> readParams{};
+    std::array<std::string, StateFormat::kNumModelPaths> readModels;
+    std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+    StateFormat::ChainSet read;
+    CHECK(StateFormat::ReadState(chunk, 0, readParams.data(), readModels, readIRs, read) < 0);
+  }
 }
 
 void TestToneEqZeroDbIsTransparent()
@@ -1510,13 +1793,13 @@ void TestAutoLevelStereoRenderAndPower()
 
 void TestStateRoundTrip()
 {
-  // use StateFormat::kNumParamsV3
+  // use StateFormat::kNumParams
   CHECK(StateFormat::kStateMagic == 0x44424C52);
-  CHECK(StateFormat::kStateVersion == 3);
+  CHECK(StateFormat::kStateVersion == 1);
   CHECK(StateFormat::kMinMigratableVersion == 1);
 
-  std::array<double, StateFormat::kNumParamsV3> written{};
-  for (int i = 0; i < StateFormat::kNumParamsV3; i++)
+  std::array<double, StateFormat::kNumParams> written{};
+  for (int i = 0; i < StateFormat::kNumParams; i++)
     written[static_cast<size_t>(i)] = 0.25 * static_cast<double>(i) - 3.0;
 
   const std::array<std::string, StateFormat::kNumModelPaths> modelPaths = {
@@ -1537,6 +1820,9 @@ void TestStateRoundTrip()
   for (const auto& path : irPaths)
     expectedSize += static_cast<int>(sizeof(int)) + static_cast<int>(path.size());
 
+  // v4 also writes 8 effect chains (each: bool enabled + int count = 8 bytes when empty)
+  expectedSize += 8 * (static_cast<int>(sizeof(int)) + static_cast<int>(sizeof(int)));
+
   CHECK(chunk.Size() >= expectedSize);
 
   std::vector<double> read(static_cast<size_t>(written.size()), -999.0);
@@ -1556,64 +1842,29 @@ void TestStateRoundTrip()
     CHECK(readIRs[i] == irPaths[i]);
 }
 
-void TestStateV1Migration()
+void TestStateRejectsOldDevChunk()
 {
-  constexpr int kNumParamsV1 = StateFormat::kNumParamsV1;
-  constexpr int reverbIndexV2 = StateFormat::kLegacyReverbLevelIndexV2;
-
-  const std::array<std::string, StateFormat::kNumModelPaths> modelPaths = {"a.nam", "b.nam", "c.nam"};
-  const std::array<std::string, StateFormat::kNumIRPaths> irPaths = {"a.wav", "b.wav", "reverb.wav"};
-
-  const auto checkMigration = [&](double oldPercent, double expectedDb) {
-    std::array<double, StateFormat::kNumParamsV2> v2{};
-    for (int i = 0; i < StateFormat::kNumParamsV2; i++)
-      v2[static_cast<size_t>(i)] = 0.5 + 0.25 * static_cast<double>(i);
-    // simulate v1 by writing v1 count then migrating: easier, write v1 chunk
-    iplug::IByteChunk chunk;
-    int magic = StateFormat::kStateMagic;
-    int version = 1;
-    chunk.Put(&magic);
-    chunk.Put(&version);
-    // write kNumParamsV1 values
-    for (int i = 0; i < kNumParamsV1; i++)
-    {
-      double val = v2[static_cast<size_t>(i)];
-      chunk.Put(&val);
-    }
-    // set reverb index in v1 (same index)
-    // rebuild: easier to write properly
-    // (recreate chunk cleanly)
-  };
-
-  // simpler: write v1 properly
+  // Older development chunks also used version 1, but with a 79-param layout
+  // and no effect-chain bytes. There is no migration: such a chunk must be
+  // rejected rather than silently misread.
+  iplug::IByteChunk chunk;
+  int magic = StateFormat::kStateMagic;
+  int version = 1;
+  chunk.Put(&magic);
+  chunk.Put(&version);
+  for (int i = 0; i < 79; i++)
   {
-    iplug::IByteChunk chunk;
-    int magic = StateFormat::kStateMagic;
-    int version = 1;
-    chunk.Put(&magic);
-    chunk.Put(&version);
-    std::array<double, StateFormat::kNumParamsV2> v2{};
-    for (int i = 0; i < StateFormat::kNumParamsV2; i++) v2[static_cast<size_t>(i)] = 0.5 + 0.25 * static_cast<double>(i);
-    v2[static_cast<size_t>(reverbIndexV2)] = 50.0; // will become 0 dB after migration logic
-    for (int i = 0; i < kNumParamsV1; i++) chunk.Put(&v2[static_cast<size_t>(i)]);
-    for (const auto& path : modelPaths) CHECK(StateFormat::WriteString(chunk, path));
-    for (const auto& path : irPaths) CHECK(StateFormat::WriteString(chunk, path));
-
-    std::array<double, StateFormat::kNumParamsV3> read{};
-    for (int i = 0; i < StateFormat::kNumParamsV3; i++) read[static_cast<size_t>(i)] = -999.0;
-    std::array<std::string, StateFormat::kNumModelPaths> readModels;
-    std::array<std::string, StateFormat::kNumIRPaths> readIRs;
-    StateFormat::ChainSet readChains;
-    CHECK(StateFormat::ReadState(chunk, 0, read.data(), readModels, readIRs, readChains) == chunk.Size());
-    // reverb migrated: old 50% -> 0 dB, stored in v2 index 76 which maps to v3 index = 76 - number of comp params removed before it (18) = 58? Compute: comp params are 40..57 (18 values). v2 index 76 > 57, so in v3 it's at 76-18 = 58.
-    int reverbV3Idx = reverbIndexV2 - 18; // 76-18=58
-    CHECK_CLOSE(read[static_cast<size_t>(reverbV3Idx)], 0.0, 1e-6);
-    // migrated chains should have PostComp in blockPost for each band
-    CHECK(readChains.blockPost[0][0].nodes.size() >= 0); // at least present
+    double v = static_cast<double>(i);
+    chunk.Put(&v);
   }
+  for (const char* p : {"a.nam", "b.nam", "c.nam"}) CHECK(StateFormat::WriteString(chunk, p));
+  for (const char* p : {"a.wav", "b.wav", "reverb.wav"}) CHECK(StateFormat::WriteString(chunk, p));
 
-  CHECK_CLOSE(StateFormat::MigrateReverbLevelDb(-10.0), -60.0, 1e-9);
-  CHECK_CLOSE(StateFormat::MigrateReverbLevelDb(120.0), 12.0, 1e-9);
+  std::array<double, StateFormat::kNumParams> read{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet readChains;
+  CHECK(StateFormat::ReadState(chunk, 0, read.data(), readModels, readIRs, readChains) < 0);
 }
 
 void TestPresetNameSanitizing()
@@ -1777,10 +2028,10 @@ void TestPresetListScrollMapping()
 
 void TestStateRejectsWrongMagicAndVersion()
 {
-  CHECK(StateFormat::kStateVersion == 3);
+  CHECK(StateFormat::kStateVersion == 1);
   CHECK(StateFormat::kMinMigratableVersion == 1);
 
-  std::array<double, StateFormat::kNumParamsV3> values{};
+  std::array<double, StateFormat::kNumParams> values{};
   values.fill(123.0);
   std::array<std::string, StateFormat::kNumModelPaths> modelPaths;
   std::array<std::string, StateFormat::kNumIRPaths> irPaths;
@@ -1815,9 +2066,9 @@ void TestStateRejectsWrongMagicAndVersion()
 
 void TestStateRejectsTruncatedChunk()
 {
-  // use StateFormat::kNumParamsV3
-  std::array<double, StateFormat::kNumParamsV3> written{};
-  for (int i = 0; i < StateFormat::kNumParamsV3; i++) written[static_cast<size_t>(i)] = 1.0 + static_cast<double>(i);
+  // use StateFormat::kNumParams
+  std::array<double, StateFormat::kNumParams> written{};
+  for (int i = 0; i < StateFormat::kNumParams; i++) written[static_cast<size_t>(i)] = 1.0 + static_cast<double>(i);
 
   const std::array<std::string, StateFormat::kNumModelPaths> modelPaths = {"a", "b", "c"};
   const std::array<std::string, StateFormat::kNumIRPaths> irPaths = {"d", "e", "f"};
@@ -1830,7 +2081,7 @@ void TestStateRejectsTruncatedChunk()
   iplug::IByteChunk truncated;
   truncated.PutBytes(valid.GetData(), valid.Size() - 1);
 
-  std::array<double, StateFormat::kNumParamsV3> read{};
+  std::array<double, StateFormat::kNumParams> read{};
   read.fill(-1.0);
   std::array<std::string, StateFormat::kNumModelPaths> readModels = {"keep-a", "keep-b", "keep-c"};
   std::array<std::string, StateFormat::kNumIRPaths> readIRs = {"keep-d", "keep-e", "keep-f"};
@@ -1846,9 +2097,9 @@ void TestPresetStorageOnTempRoot()
   std::error_code dirError;
   CHECK(std::filesystem::is_directory(PresetManager::PresetDirectory(""), dirError) && !dirError);
 
-  // use StateFormat::kNumParamsV3
-  std::array<double, StateFormat::kNumParamsV3> params{};
-  for (int i = 0; i < StateFormat::kNumParamsV3; i++) params[static_cast<size_t>(i)] = 0.1 * static_cast<double>(i);
+  // use StateFormat::kNumParams
+  std::array<double, StateFormat::kNumParams> params{};
+  for (int i = 0; i < StateFormat::kNumParams; i++) params[static_cast<size_t>(i)] = 0.1 * static_cast<double>(i);
 
   const std::array<std::string, StateFormat::kNumModelPaths> modelPaths = {"model-a", "model-b", "model-c"};
   const std::array<std::string, StateFormat::kNumIRPaths> irPaths = {"ir-a", "ir-b", "ir-c"};
@@ -1865,7 +2116,7 @@ void TestPresetStorageOnTempRoot()
   CHECK(PresetManager::Read("", "Root Preset", loaded));
   CHECK(loaded.Size() == chunk.Size());
 
-  std::array<double, StateFormat::kNumParamsV3> read{};
+  std::array<double, StateFormat::kNumParams> read{};
   read.fill(-1.0);
   std::array<std::string, StateFormat::kNumModelPaths> readModels;
   std::array<std::string, StateFormat::kNumIRPaths> readIRs;
@@ -1900,7 +2151,7 @@ void TestPresetStorageOnTempRoot()
   iplug::IByteChunk raw;
   CHECK(PresetManager::Read("", "Truncated", raw));
   CHECK(raw.Size() == chunk.Size() - 1);
-  for (int i = 0; i < StateFormat::kNumParamsV3; i++) read[static_cast<size_t>(i)] = -1.0;
+  for (int i = 0; i < StateFormat::kNumParams; i++) read[static_cast<size_t>(i)] = -1.0;
   CHECK(StateFormat::ReadState(raw, 0, read.data(), readModels, readIRs, readChains) < 0);
 
   // Renames are filesystem-only: no identity bytes are rewritten.
@@ -1965,6 +2216,12 @@ int main()
   TestCompressorBypass();
   TestCompressorUnityRatioIsTransparent();
   TestCompressorReducesLoudSignal();
+  TestEffectFactoryAndNodes();
+  TestEffectChainCopyIsIndependent();
+  TestCompressorEffectDsp();
+  TestConvolutionReverbEffectDsp();
+  TestEffectChainSyncParamsKeepsDspState();
+  TestEffectChainEnabledGate();
   TestToneEqZeroDbIsTransparent();
   TestSplitterSummation();
   TestSplitterAlignmentPostFilter();
@@ -1990,7 +2247,9 @@ int main()
   TestAutoLevelDecorrelatedReference();
   TestAutoLevelStereoRenderAndPower();
   TestStateRoundTrip();
-  TestStateV1Migration();
+  TestStateRejectsOldDevChunk();
+  TestMultiEffectChainStateRoundTrip();
+  TestStateRejectsLegacyVersions();
   TestPresetNameSanitizing();
   TestPresetStorageOnTempRoot();
   TestPresetListScrollMapping();

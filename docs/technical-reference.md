@@ -189,11 +189,11 @@ disabled.
   mode it applies low-pass and high-pass at the low crossover. One-band mode
   applies no filter. Compensation bells restore the chosen alignment's summed
   response as described above.
-- Per-band **POST COMP** sits directly under **BYPASS IR** in the right-hand
-  button column. Clicking the label enables/disables the stage; the small cog
-  opens **Amount**, **Attack**, **Release**, **Ratio** and **Mix**. The cog is
-  dimmed while the compressor is off. Keeping those dials in the pop-up saves a
-  full strip of panel height.
+- The compressor is now the **Compressor** effect, a node you add to a block's
+  **POST FX** (or any other) chain from the FX pedal board (see "Effect chains").
+  There is no separate POST COMP button, parameter or dialog any more; the
+  controls live on the pedal. Chains start empty and disabled, so no compressor
+  runs until you add one.
 - The compressor sits after the model, match, EQ and band limit, but before the
   band level and sum, so each band can be tamed independently before the shared
   IR. The detector is a 10 ms RMS follower with dB-domain attack/release
@@ -202,10 +202,10 @@ disabled.
   down to -36 dB and raises makeup gain to hold a -18 dBFS RMS signal within
   roughly 0.7 dB across the sweep. It behaves the same at any **Mix** setting.
   Makeup is limited to +18 dB and only applied to the wet path.
-- Defaults are 4:1, 3 ms attack, 600 ms release and 100 % wet. **Amount**
+- Pedal defaults are 4:1, 3 ms attack, 600 ms release and 100 % wet. **Amount**
   defaults to 60 %, putting the threshold near -24 dB with about +4.5 dB
   makeup, a useful starting point for tightening the low end of a five-string
-  bass. Every band's compressor starts off.
+  bass.
 
 ## Shared IRs and final reverb
 
@@ -298,7 +298,8 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   value is applied on the UI thread from `OnIdle()` through
   `SetParameterValue()` and marks the preset dirty.
 - **OUT LEVEL**: renders the training sweep twice through a private copy of
-  the block (drive, model, NAM match gain, NAM EQ, band limit, post comp),
+  the block (drive, model, NAM match gain, NAM EQ, band limit; effect-chain
+  nodes are intentionally not modelled offline),
   once with the current settings and once with the block defaults (Drive 0 dB,
   flat EQ, comp off but its parameters kept, exactly like the audio path's
   disabled state). OUT LEVEL lands on the absolute value that restores the
@@ -383,30 +384,28 @@ loaded file once, auto level re-normalises the knob tweaks on top.
 
 ## State format and compatibility
 
-- Model/IR paths and all parameters are saved in plugin state. The chunk is
-  `DBLR` version 2: a magic value, version, exactly one double per current
-  parameter (81 params), three model paths and three IR paths (A, B and final
-  reverb).
-- This includes stereo routing/mix params, per-path L/C/R mixes, per-IR
-  `IR A dB` / `IR B dB` trims, the reverb dB send, `IR TRIM`, the `REVERB MATCH`
-  flag, reverb filter corners, crossover alignment selector, SPLIT/AMP mode, amp
-  count, first-entry amp-mix flag and mono-input widening enable/delay.
+- Plugin state is a `DBLR`-magic chunk at **version 1** - a clean pre-release
+  baseline with **no migration**. It stores a fixed 64-double parameter block,
+  three model paths and three IR paths (A, B and the final reverb), followed by
+  all 24 effect chains (Global Pre/Post per path and Block Pre/Post per band/path).
+- The 64-double block is every `EParams` value, including `kBpm`. The old
+  per-band compressor controls were removed entirely (the compressor is now a
+  `Compressor` effect node), and effect-chain node parameters are stored inside
+  the chain bytes, not in the parameter block.
+- Because the project is pre-release with a single user, all earlier development
+  chunks (the previous v1–v4 formats) are **rejected**, not migrated. Presets
+  must be re-saved from this build; a one-off backup of the old presets lives
+  under `.agent/temp/effect-integration/`. Adding or reordering effect types,
+  or changing the parameter block, requires a `kStateVersion` bump.
+- `kMinMigratableVersion == 1`, and only an exact `kStateVersion` match is
+  accepted. Wrong magic, unsupported version, wrong parameter count, unknown
+  effect type or truncated chunk is ignored: current plugin state is retained
+  rather than reset to defaults. `APLG` state and stored preset folder/name
+  strings are rejected. Measured reverb gains are never stored and are
+  recomputed on load.
 - Preset folder/name are not stored in state or `.dlpreset` files. Host state
   restores a plain **New Preset** identity; a loaded preset gets its identity
   from the file path.
-- The `EParams` numeric order is fixed by the current state format; changing it
-  requires a `kStateVersion` bump. `kReverbLevelDb` deliberately keeps the old
-  `kReverbIRMix` slot (index 76); `IR TRIM` and `REVERB MATCH` append at 79 and
-  80.
-- v1 chunks (79 params) are migrated on read: the old 0–100 % reverb level maps
-  linearly to -60…0 dB below 50 % and 0…+12 dB above it, so 0 % becomes -60 dB,
-  50 % becomes 0 dB and 100 % becomes +12 dB. `IR TRIM` becomes 0 dB and
-  `REVERB MATCH` becomes on. All other params and paths carry over unchanged.
-  Measured reverb gains are never stored and are recomputed on load.
-- `kMinMigratableVersion == 1`. Older development chunks, `APLG` state and
-  stored preset folder/name strings are deliberately rejected.
-- A wrong magic, unsupported version, wrong parameter count or truncated chunk
-  is ignored: current plugin state is retained rather than reset to defaults.
 - User-facing name and plugin IDs are **Dropbear Loader**, `DBLR` and `KAUD`.
   The state magic matches the plugin ID (`DBLR`), and preset files use
   `.dlpreset` instead of the old AudioPlugin `.apreset`.
@@ -443,10 +442,60 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   stream to plugin code. The VST3 has no on-screen readout and reports only the
   DSP resampler delay to the host.
 
-## Effect chains (UI)
+## Effect chains
 
-- Per-block **PRE FX** / **POST FX** buttons open minimal editors (placeholders in this pass); Post FX chain is the new home for PostComp after migration.
-- Footer **GLOBAL PRE** / **GLOBAL POST** buttons open minimal global chain editors (Global Post is wet-only before IR by design).
+There is an ordered effect chain for every signal location: Global **Pre** and
+**Post** (one per path) and per-block **Pre** and **Post** (one per band/path) -
+24 chain instances in total. Placement in the signal flow is fixed (Global Pre
+after input gain/IN meter, Global Post wet-only before IR, Block Pre before
+drive, Block Post after EQ/band-limit before out level/fade); the *order of
+effects inside each chain* is free.
+
+- The framework lives in `EffectChain.h` plus the `effects/` folder. Each effect
+  module owns its parameters and DSP: `effects/CompressorEffect.h` (wraps
+  `BandCompressor`) and `effects/ConvolutionReverbEffect.h` (streaming FIR
+  convolution). Every effect implements the `IEffect` interface
+  (`Reset`/`Flush`/`Process`) and `Process()` takes one or more audio signals,
+  so a chain can route mono, stereo or parallel paths through any effect.
+- `EffectNode` is a `std::variant` of effect parameter structs; `EffectChain`
+  keeps the serializable node list in lock-step with polymorphic runtime
+  instances. `SyncNodesToRuntime()` rebuilds instances after structural changes
+  (clearing DSP state), while `SyncParamsToRuntime()` only refreshes parameter
+  values so detector/tail state survives per-block updates.
+- All chains start disabled. Two effect types exist so far: **Compressor** and
+  **Convolution Reverb**. Convolution Reverb performs genuine streaming FIR
+  convolution from a WAV impulse response held in the node's `irPath`; the
+  always-on-screen final Reverb IR stage remains a separate post-amp room
+  simulation. A Convolution Reverb node with no IR is fully transparent (dry).
+  `SetIR()` is fed decoded samples on the UI thread via `nam::detail::load_wav_ir`;
+  the WAV is linearly resampled to the host rate when necessary.
+- Chain state is serialized in v1 (type id then per-effect params; Convolution
+  Reverb also stores its IR path string). Effect type ids are stable:
+  `Compressor = 1`, `ConvolutionReverb = 2`.
+- UI: per-block **PRE FX** / **POST FX** and footer **G PRE FX** / **G POST FX**
+  split buttons toggle a chain on/off (primary colour when active) and their cog
+  opens a shared **FX pedal board** (`FxPedalBoardControl.h`). Each effect node is
+  drawn as a guitar-stompbox enclosure - coloured body, name plate, pointer
+  knobs, an LED + footswitch (node bypass), a remove button and reorder arrows -
+  with an "add pedal" slot for Compressor / Convolution Reverb. Knobs respond to
+  vertical drag, wheel and double-click (reset); the Convolution Reverb pedal has
+  a LOAD IR strip. The cog is inert while a chain is disabled (the left toggle
+  enables it first). Adding a pedal implicitly enables the chain.
+- Chain edits are staged on the UI thread (`FxPendingEdit`) and applied at the top
+  of `ProcessBlock()` so runtime effects/node vectors are never mutated by the UI
+  thread mid-block. WAV decoding happens on the UI thread; only the decoded
+  samples are handed to the audio thread. A pedal board edit is mirrored across
+  all three DSP paths of its chain group.
+
+## Tempo (BPM)
+
+- A **BPM** readout sits in the footer next to the status icons. In plugin builds
+  it shows the host tempo (`GetTempo()`) and is read-only; in standalone builds
+  the value is click-to-edit and writes the `kBpm` parameter (20–300 BPM,
+  default 120), which is stored in state.
+- `ProcessBlock()` publishes the effective tempo once per block to the atomic
+  `mCurrentBpm`; `CurrentBpm()` is the accessor future time-based effects read.
+  It is not yet used by any effect.
 
 ## UI implementation notes
 
@@ -457,12 +506,13 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   their existing positions. The left icon group sits between the wordmark and
   the centred selector without overlapping either.
 - The full-width main-screen footer sits on a slightly darker strip and has
-  three columns. Standalone CPU and latency readouts are left-aligned at the
-  left edge as Remix processor and timer icons. The centred column holds the
-  **BAND SPLIT** label and method strip together with the **BAND LIMIT** flag
-  button. The right column holds the **OUTPUT MATCH** label and its independent
-  **NAM** / **CAB** / **REVERB** toggle segments as one block aligned to the
-  right edge.
+  three main columns plus a small **BPM** box just right of the status readouts.
+  Standalone CPU and latency readouts are left-aligned at the left edge as Remix
+  processor and timer icons. The centred column holds the **BAND SPLIT** label and
+  method strip together with the **BAND LIMIT** flag button. The right column holds
+  the **OUTPUT MATCH** label and its independent **NAM** / **CAB** / **REVERB**
+  toggle segments as one block aligned to the right edge; the **G PRE FX** /
+  **G POST FX** split buttons sit immediately to its left.
 - Meter styling is panel-neutral: grey-blue RMS matches knob rings, white peak
   matches knob dots, the ideal band is muted accent and the >0 dBFS zone is
   muted red. `MONO` captions under OUTPUT use normal white text because MONO is
@@ -484,18 +534,24 @@ CMakePresets.json              Windows x64 presets for VS 2022 and VS 2026
 src/DropbearLoader/
   config.h                     Plugin metadata and UI constants
   DropbearLoader.h/.cpp          Plugin, parameters, UI, state
-  StateFormat.h                DBLR v2 state layout, migration and validation helpers
+  StateFormat.h                DBLR v1 state layout (no migration) and validation helpers
+  EffectChain.h                Effect nodes, chain container and effect factory
+  FxPedalBoardControl.h        FX pedal-board popup + footer BPM control
   PresetManager.h              Shared named-preset folder/file storage
   UiControls.h                 Meters, flag buttons, preset header and manager popups
   DspUtils.h                   Shared coefficients, smoothing, SVF and sweep helpers
   ReverbStage.h                Final reverb high-pass/low-pass tone pair
   ReverbNormalizer.h           Offline reverb loudness and true-peak helper
   BandSplitter.h               BW2/LR2/LR4 splitter + alignment-aware band-limit filters
-  BandCompressor.h             Per-band feed-forward compressor
+  BandCompressor.h             Per-band feed-forward compressor DSP
   NamProcessor.h               NAM/IR loading, slimming and resampling wrapper
   ModelSweep.h                 Training-style sweep for offline model/IR matching
   ToneEq.h                     Per-model three-band EQ for model outputs
   NoiseGate.h                  Optional downward-expander noise gate
+  effects/
+    IEffect.h                  EffectType ids + IEffect interface
+    CompressorEffect.h         Compressor params + effect (wraps BandCompressor)
+    ConvolutionReverbEffect.h  Convolution Reverb params + streaming FIR effect
   IconsFontaudio.h             Generated fontaudio icon classes
   IconsFontRemix.h             Generated Remix Icon classes
   resources/                   Windows resources, fonts + logo PNGs
