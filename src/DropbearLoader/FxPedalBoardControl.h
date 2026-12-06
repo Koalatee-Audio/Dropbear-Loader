@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "IControls.h"
+#include "IconsFontaudio.h"
+#include "IconsFontRemix.h"
 
 #include "EffectChain.h"
 
@@ -175,7 +177,7 @@ inline void FormatKnob(WDL_String& out, double value, const FxKnobSpec& spec)
 class FxPedalBoardControl final : public IControl
 {
 public:
-  static constexpr int kMaxNodes = 5;
+  static constexpr int kMaxNodes = 99; // effectively unbounded; scrolls horizontally
 
   FxPedalBoardControl(const IRECT& bounds, FxBoardCallbacks callbacks, const IText& labelText)
   : IControl(bounds)
@@ -186,6 +188,8 @@ public:
     mValueText = IText(8.5f, EAlign::Center, FxBoardColors::kText);
     mNameText = IText(13.f, EAlign::Center, FxBoardColors::kText);
     mIconText = IText(11.f, EAlign::Center, FxBoardColors::kText);
+    mArrowText = IText(18.f, IColor(255, 236, 238, 242), "Fontaudio", EAlign::Center, EVAlign::Middle);
+    mTrashText = IText(13.f, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
   }
 
   void SetContext(const char* title, const EffectChain& initial, FxBoardCallbacks callbacks)
@@ -207,27 +211,66 @@ public:
     const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
 
     const IRECT row = SlotRow();
-    const int slots = std::min(count, kMaxNodes) + 1; // + add slot
     const float gap = 8.f;
-    const float pedalW = std::min(148.f, (row.W() - gap * static_cast<float>(slots - 1)) / static_cast<float>(slots));
+    const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+    const float itemW = pedalW + gap;
+    const int frontSlots = (count > 0 && count < kMaxNodes) ? 1 : 0;
+    const int endSlots = (count < kMaxNodes) ? 1 : 0;
+    const int totalSlots = count + frontSlots + endSlots;
+    const float contentW = totalSlots > 0 ? (static_cast<float>(totalSlots) * itemW - gap) : 0.f;
+    const float maxScroll = std::max(0.f, contentW - row.W());
+    mScrollX = std::clamp(mScrollX, 0.f, maxScroll);
 
-    for (int i = 0; i < std::min(count, kMaxNodes); i++)
+    const IRECT drawClip(row.L, row.T, row.R, std::min(mRECT.B - 2.f, row.B + 27.f));
+    g.PathClipRegion(drawClip);
+    float x = -mScrollX;
+    if (frontSlots > 0)
     {
-      const IRECT pedal(row.L + static_cast<float>(i) * (pedalW + gap), row.T,
-                        row.L + static_cast<float>(i) * (pedalW + gap) + pedalW, row.B);
-      DrawPedal(g, pedal, chain->nodes[static_cast<size_t>(i)], i);
+      const IRECT addFrontScreen(row.L + x, row.T, row.L + x + pedalW, row.B);
+      DrawAddSlot(g, addFrontScreen, true);
+      x += itemW;
     }
-
-    if (count < kMaxNodes)
+    for (int i = 0; i < count; i++)
     {
-      const IRECT addSlot(row.L + static_cast<float>(std::min(count, kMaxNodes)) * (pedalW + gap), row.T,
-                          row.L + static_cast<float>(std::min(count, kMaxNodes)) * (pedalW + gap) + pedalW, row.B);
-      DrawAddSlot(g, addSlot);
+      const IRECT pedalScreen(row.L + x, row.T, row.L + x + pedalW, row.B);
+      DrawPedal(g, pedalScreen, chain->nodes[static_cast<size_t>(i)], i);
+      const IRECT actions = ActionRowRect(pedalScreen);
+      const float aw = 26.f;
+      const float totalBtnW = aw * 3.f;
+      const float ax = actions.MW() - totalBtnW * 0.5f;
+      const IRECT leftR(ax, actions.T, ax + aw, actions.B);
+      const IRECT remR(ax + aw, actions.T, ax + aw * 2.f, actions.B);
+      const IRECT rightR(ax + aw * 2.f, actions.T, ax + aw * 3.f, actions.B);
+      g.FillRoundRect(FxBoardColors::kButton, leftR, 4.f, 0.f, 4.f, 0.f);
+      g.DrawText(mArrowText, ICON_FAU_CARET_LEFT, leftR);
+      g.FillRect(FxBoardColors::kDanger, remR);
+      g.DrawText(mTrashText, ICON_RI_DELETE_BIN_LINE, remR);
+      g.FillRoundRect(FxBoardColors::kButton, rightR, 0.f, 4.f, 0.f, 4.f);
+      g.DrawText(mArrowText, ICON_FAU_CARET_RIGHT, rightR);
+      x += itemW;
     }
-
-    // Hint line at the bottom.
-    if (mTitle.GetLength() > 0)
-      g.DrawText(mSmallText, mTitle.Get(), IRECT(mRECT.L, mRECT.B - 18.f, mRECT.R, mRECT.B - 2.f));
+    if (endSlots > 0)
+    {
+      const IRECT addEndScreen(row.L + x, row.T, row.L + x + pedalW, row.B);
+      DrawAddSlot(g, addEndScreen, false);
+    }
+    g.PathClipRegion();
+    // Scroll indicators
+    if (mScrollX > 0.5f)
+      g.FillRoundRect(IColor(180, 0, 0, 0), IRECT(row.L + 1.f, row.T + 1.f, row.L + 12.f, row.B - 1.f), 2.f);
+    if (maxScroll > 0.5f && mScrollX < maxScroll - 0.5f)
+      g.FillRoundRect(IColor(180, 0, 0, 0), IRECT(row.R - 12.f, row.T + 1.f, row.R - 1.f, row.B - 1.f), 2.f);
+    // Horizontal scrollbar (always visible)
+    {
+      const float sbH = 6.f;
+      const float sbY = mRECT.B - 14.f;
+      const IRECT track(row.L, sbY, row.R, sbY + sbH);
+      g.FillRoundRect(IColor(80, 255, 255, 255), track, 3.f);
+      const float thumbW = maxScroll > 0.5f ? std::max(24.f, row.W() * (row.W() / (row.W() + maxScroll))) : track.W();
+      const float thumbX = maxScroll > 0.5f ? (track.L + (track.W() - thumbW) * (mScrollX / maxScroll)) : track.L;
+      const IColor thumbCol = (maxScroll > 0.5f) ? IColor(220, 255, 255, 255) : IColor(120, 200, 200, 200);
+      g.FillRoundRect(thumbCol, IRECT(thumbX, sbY, thumbX + thumbW, sbY + sbH), 3.f);
+    }
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -238,13 +281,48 @@ public:
     mDragKnob = -1;
     mDragStartY = y;
     mDragStartValue = 0.0;
+    mScrollDrag = false;
+
+    const EffectChain* chain = &mView;
+    const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
+    const IRECT row = SlotRow();
+    const float gap = 8.f;
+    const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+    const float itemW = pedalW + gap;
+    const int frontSlots = (count > 0 && count < kMaxNodes) ? 1 : 0;
+    const int endSlots = (count < kMaxNodes) ? 1 : 0;
+    const int totalSlots = count + frontSlots + endSlots;
+    const float contentW = totalSlots > 0 ? (static_cast<float>(totalSlots) * itemW - gap) : 0.f;
+    const float maxScroll = std::max(0.f, contentW - row.W());
+    const float sbH = 6.f;
+    const float sbY = mRECT.B - 14.f;
+    const IRECT track(row.L, sbY, row.R, sbY + sbH);
+    if (track.Contains(x, y) && maxScroll > 0.5f)
+    {
+      const float thumbW = std::max(24.f, row.W() * (row.W() / (row.W() + maxScroll)));
+      const float thumbX = track.L + (track.W() - thumbW) * (mScrollX / maxScroll);
+      const IRECT thumbRect(thumbX, sbY, thumbX + thumbW, sbY + sbH);
+      if (thumbRect.Contains(x, y))
+      {
+        mScrollDrag = true;
+        mScrollDragOffsetX = x - thumbX;
+      }
+      else
+      {
+        const float t = std::clamp((x - track.L - thumbW * 0.5f) / (track.W() - thumbW), 0.f, 1.f);
+        mScrollX = t * maxScroll;
+        mScrollDrag = true;
+        mScrollDragOffsetX = thumbW * 0.5f;
+      }
+      SetDirty(false);
+      return;
+    }
 
     HitResult hit = HitTest(x, y);
     switch (hit.action)
     {
       case Hit::Knob:
       {
-        const EffectChain* chain = &mView;
         if (chain && hit.pedal >= 0 && hit.pedal < static_cast<int>(chain->nodes.size()))
         {
           mDragPedal = hit.pedal;
@@ -257,8 +335,10 @@ public:
       case Hit::Remove: RemoveNode(hit.pedal); break;
       case Hit::MoveLeft: MoveNode(hit.pedal, -1); break;
       case Hit::MoveRight: MoveNode(hit.pedal, +1); break;
-      case Hit::AddCompressor: AddNode(true); break;
-      case Hit::AddReverb: AddNode(false); break;
+      case Hit::AddCompressor: AddNode(true, false); break;
+      case Hit::AddReverb: AddNode(false, false); break;
+      case Hit::AddCompressorFront: AddNode(true, true); break;
+      case Hit::AddReverbFront: AddNode(false, true); break;
       case Hit::LoadIR: LoadIR(hit.pedal); break;
       case Hit::None: break;
     }
@@ -267,6 +347,31 @@ public:
 
   void OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) override
   {
+    if (mScrollDrag)
+    {
+      const EffectChain* chain = &mView;
+      const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
+      const IRECT row = SlotRow();
+      const float gap = 8.f;
+      const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+      const float itemW = pedalW + gap;
+      const int frontSlots = (count > 0 && count < kMaxNodes) ? 1 : 0;
+      const int endSlots = (count < kMaxNodes) ? 1 : 0;
+      const int totalSlots = count + frontSlots + endSlots;
+      const float contentW = totalSlots > 0 ? (static_cast<float>(totalSlots) * itemW - gap) : 0.f;
+      const float maxScroll = std::max(0.f, contentW - row.W());
+      if (maxScroll > 0.5f)
+      {
+        const float sbY = mRECT.B - 14.f;
+        const IRECT track(row.L, sbY, row.R, sbY + 6.f);
+        const float thumbW = std::max(24.f, row.W() * (row.W() / (row.W() + maxScroll)));
+        const float thumbLeft = x - mScrollDragOffsetX;
+        const float t = std::clamp((thumbLeft - track.L) / (track.W() - thumbW), 0.f, 1.f);
+        mScrollX = t * maxScroll;
+        SetDirty(false);
+      }
+      return;
+    }
     if (mDragKnob < 0 || mDragPedal < 0 || !mCallbacks.commit)
       return;
     const EffectChain* chain = &mView;
@@ -289,11 +394,18 @@ public:
   {
     mDragKnob = -1;
     mDragPedal = -1;
+    mScrollDrag = false;
     SetDirty(false);
   }
 
   void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override
   {
+    // Scroll horizontally if over board
+    if (mRECT.Contains(x, y))
+    {
+      mScrollX -= d * 30.f;
+      SetDirty(false);
+    }
     HitResult hit = HitTest(x, y);
     if (hit.action != Hit::Knob || !mCallbacks.commit)
       return;
@@ -349,6 +461,8 @@ private:
     MoveRight,
     AddCompressor,
     AddReverb,
+    AddCompressorFront,
+    AddReverbFront,
     LoadIR
   };
 
@@ -369,7 +483,8 @@ private:
 
   IRECT SlotRow() const
   {
-    return IRECT(mRECT.L + 8.f, mRECT.T + 8.f, mRECT.R - 8.f, mRECT.B - 24.f);
+    // Leave room under the pedals for the action row + scrollbar.
+    return IRECT(mRECT.L + 8.f, mRECT.T + 8.f, mRECT.R - 8.f, mRECT.B - 44.f);
   }
 
   int SlotCount() const
@@ -414,21 +529,38 @@ private:
     return IRECT(pedal.MW() - 20.f, pedal.B - 46.f, pedal.MW() + 20.f, pedal.B - 6.f);
   }
 
-  IRECT RemoveRect(const IRECT& pedal) const
+
+
+  IRECT ActionRowRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.R - 20.f, pedal.T + 4.f, pedal.R - 4.f, pedal.T + 20.f);
+    return IRECT(pedal.L, pedal.B + 5.f, pedal.R, pedal.B + 27.f);
   }
 
-  // Reorder arrows sit in the bottom-left of the enclosure, clear of the name
-  // plate (top) and the footswitch (bottom-centre).
   IRECT MoveLeftRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.L + 6.f, pedal.B - 32.f, pedal.L + 26.f, pedal.B - 10.f);
+    const IRECT actions = ActionRowRect(pedal);
+    const float aw = 26.f;
+    const float totalW = aw * 3.f;
+    const float ax = actions.MW() - totalW * 0.5f;
+    return IRECT(ax, actions.T, ax + aw, actions.B);
+  }
+
+  IRECT RemoveRect(const IRECT& pedal) const
+  {
+    const IRECT actions = ActionRowRect(pedal);
+    const float aw = 26.f;
+    const float totalW = aw * 3.f;
+    const float ax = actions.MW() - totalW * 0.5f;
+    return IRECT(ax + aw, actions.T, ax + aw * 2.f, actions.B);
   }
 
   IRECT MoveRightRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.L + 28.f, pedal.B - 32.f, pedal.L + 48.f, pedal.B - 10.f);
+    const IRECT actions = ActionRowRect(pedal);
+    const float aw = 26.f;
+    const float totalW = aw * 3.f;
+    const float ax = actions.MW() - totalW * 0.5f;
+    return IRECT(ax + aw * 2.f, actions.T, ax + aw * 3.f, actions.B);
   }
 
   IRECT IRRect(const IRECT& pedal) const
@@ -440,42 +572,81 @@ private:
   {
     HitResult result;
     const EffectChain* chain = &mView;
-    const int count = chain ? std::min(static_cast<int>(chain->nodes.size()), kMaxNodes) : 0;
+    const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
+    const IRECT row = SlotRow();
+    const float gap = 8.f;
+    const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+    const float itemW = pedalW + gap;
+    const int frontSlots = (count > 0 && count < kMaxNodes) ? 1 : 0;
+    const float lx = (x - row.L) + mScrollX;
+    const float ly = (y - row.T);
 
+    // check front add slot (in local coords)
+    if (frontSlots > 0)
+    {
+      const IRECT addFrontLocal(0.f, 0.f, pedalW, row.H());
+      if (addFrontLocal.Contains(lx, ly))
+      {
+        const IRECT upper(addFrontLocal.L, addFrontLocal.T, addFrontLocal.R, addFrontLocal.MH());
+        const IRECT lower(addFrontLocal.L, addFrontLocal.MH(), addFrontLocal.R, addFrontLocal.B);
+        if (upper.Contains(lx, ly)) { result.action = Hit::AddCompressorFront; return result; }
+        if (lower.Contains(lx, ly)) { result.action = Hit::AddReverbFront; return result; }
+      }
+    }
     for (int i = 0; i < count; i++)
     {
-      const IRECT pedal = PedalRect(i);
-      if (!pedal.Contains(x, y))
+      const float px = (frontSlots > 0 ? itemW : 0.f) + static_cast<float>(i) * itemW;
+      const IRECT pedalLocal(px, 0.f, px + pedalW, row.H());
+      const IRECT actionsLocal(pedalLocal.L, pedalLocal.B + 5.f, pedalLocal.R, pedalLocal.B + 27.f);
+      const bool inPedal = pedalLocal.Contains(lx, ly);
+      const bool inActions = actionsLocal.Contains(lx, ly);
+      if (!inPedal && !inActions)
         continue;
       result.pedal = i;
-      if (RemoveRect(pedal).Contains(x, y)) { result.action = Hit::Remove; return result; }
-      if (MoveLeftRect(pedal).Contains(x, y)) { result.action = Hit::MoveLeft; return result; }
-      if (MoveRightRect(pedal).Contains(x, y)) { result.action = Hit::MoveRight; return result; }
-      if (FootswitchRect(pedal).Contains(x, y)) { result.action = Hit::Footswitch; return result; }
-      if (std::holds_alternative<ConvolutionReverbParams>(chain->nodes[static_cast<size_t>(i)].params) &&
-          IRRect(pedal).Contains(x, y)) { result.action = Hit::LoadIR; return result; }
+      if (inActions)
+      {
+        const float aw = 26.f;
+        const float totalBtnW = aw * 3.f;
+        const float ax = pedalLocal.MW() - totalBtnW * 0.5f;
+        const IRECT leftR(ax, actionsLocal.T, ax + aw, actionsLocal.B);
+        const IRECT remR(ax + aw, actionsLocal.T, ax + aw * 2.f, actionsLocal.B);
+        const IRECT rightR(ax + aw * 2.f, actionsLocal.T, ax + aw * 3.f, actionsLocal.B);
+        if (leftR.Contains(lx, ly)) { result.action = Hit::MoveLeft; return result; }
+        if (remR.Contains(lx, ly)) { result.action = Hit::Remove; return result; }
+        if (rightR.Contains(lx, ly)) { result.action = Hit::MoveRight; return result; }
+        return result;
+      }
+      // pedal internals: test in local coords (same space as drawing)
+      const IRECT pl = pedalLocal;
+      const IRECT foot(pl.MW() - 20.f, pl.B - 46.f, pl.MW() + 20.f, pl.B - 6.f);
+      if (foot.Contains(lx, ly)) { result.action = Hit::Footswitch; return result; }
+      if (std::holds_alternative<ConvolutionReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
+      {
+        const IRECT ir(pl.L + 6.f, pl.T + 42.f + 2.f * 62.f, pl.R - 6.f, pl.B - 52.f);
+        if (ir.Contains(lx, ly)) { result.action = Hit::LoadIR; return result; }
+      }
       const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(i)]);
       for (int k = 0; k < static_cast<int>(specs.size()); k++)
       {
-        if (KnobRect(pedal, k).Contains(x, y))
-        {
-          result.action = Hit::Knob;
-          result.index = k;
-          return result;
-        }
+        const float cols = 2.f, pad = 6.f, cellW = (pl.W() - pad * 2.f) / cols, cellH = 62.f, top = pl.T + 42.f;
+        const int col = k % 2, rowk = k / 2;
+        const IRECT kc(pl.L + pad + static_cast<float>(col) * cellW, top + static_cast<float>(rowk) * cellH,
+                       pl.L + pad + static_cast<float>(col) * cellW + cellW, top + static_cast<float>(rowk) * cellH + cellH);
+        if (kc.Contains(lx, ly)) { result.action = Hit::Knob; result.index = k; return result; }
       }
       return result;
     }
-
+    // end add slot
     if (count < kMaxNodes)
     {
-      const IRECT slot = PedalRect(count);
-      if (slot.Contains(x, y))
+      const float ex = (frontSlots > 0 ? itemW : 0.f) + static_cast<float>(count) * itemW;
+      const IRECT addEndLocal(ex, 0.f, ex + pedalW, row.H());
+      if (addEndLocal.Contains(lx, ly))
       {
-        const IRECT upper(slot.L, slot.T, slot.R, slot.MH());
-        const IRECT lower(slot.L, slot.MH(), slot.R, slot.B);
-        if (upper.Contains(x, y)) { result.action = Hit::AddCompressor; return result; }
-        if (lower.Contains(x, y)) { result.action = Hit::AddReverb; return result; }
+        const IRECT upper(addEndLocal.L, addEndLocal.T, addEndLocal.R, addEndLocal.MH());
+        const IRECT lower(addEndLocal.L, addEndLocal.MH(), addEndLocal.R, addEndLocal.B);
+        if (upper.Contains(lx, ly)) { result.action = Hit::AddCompressor; return result; }
+        if (lower.Contains(lx, ly)) { result.action = Hit::AddReverb; return result; }
       }
     }
     return result;
@@ -501,11 +672,7 @@ private:
     g.DrawText(mNameText, EffectShortName(node),
                IRECT(pedal.L + 22.f, pedal.T + 5.f, pedal.R - 22.f, pedal.T + 23.f));
 
-    // Remove + reorder buttons.
-    g.FillRoundRect(FxBoardColors::kDanger, RemoveRect(pedal), 3.f);
-    g.DrawText(mIconText, "X", RemoveRect(pedal));
-    g.DrawText(mIconText, "<", MoveLeftRect(pedal));
-    g.DrawText(mIconText, ">", MoveRightRect(pedal));
+    // Remove + reorder buttons are drawn under the pedal row by Draw().
 
     // Knobs.
     const auto& specs = KnobSpecs(node);
@@ -572,14 +739,14 @@ private:
                IRECT(cell.L, cy + r + 14.f, cell.R, cy + r + 27.f));
   }
 
-  void DrawAddSlot(IGraphics& g, const IRECT& slot)
+  void DrawAddSlot(IGraphics& g, const IRECT& slot, bool front)
   {
     const IRECT upper(slot.L, slot.T, slot.R, slot.MH());
     const IRECT lower(slot.L, slot.MH(), slot.R, slot.B);
     g.FillRoundRect(FxBoardColors::kButton, upper, 8.f, 8.f, 0.f, 0.f);
     g.FillRoundRect(FxBoardColors::kButton, lower, 0.f, 0.f, 8.f, 8.f);
-    g.DrawText(mSmallText, "+ COMP", IRECT(upper.L, upper.MH() - 10.f, upper.R, upper.MH() + 10.f));
-    g.DrawText(mSmallText, "+ VERB", IRECT(lower.L, lower.MH() - 10.f, lower.R, lower.MH() + 10.f));
+    g.DrawText(mSmallText, front ? "+ COMP (front)" : "+ COMP", IRECT(upper.L, upper.MH() - 10.f, upper.R, upper.MH() + 10.f));
+    g.DrawText(mSmallText, front ? "+ VERB (front)" : "+ VERB", IRECT(lower.L, lower.MH() - 10.f, lower.R, lower.MH() + 10.f));
   }
 
   void ToggleNode(int index)
@@ -614,19 +781,21 @@ private:
     CommitEdit(edited, true);
   }
 
-  void AddNode(bool compressor)
+  void AddNode(bool compressor, bool front)
   {
     if (!mCallbacks.commit) return;
     const EffectChain* chain = &mView;
     if (!chain || static_cast<int>(chain->nodes.size()) >= kMaxNodes) return;
     EffectChain edited = CopyDescription(*chain);
-    if (compressor)
-      edited.nodes.push_back(MakeEffectNode(CompressorParams{}, true));
+    EffectNode node = compressor ? MakeEffectNode(CompressorParams{}, true) : MakeEffectNode(ConvolutionReverbParams{}, true);
+    if (front)
+      edited.nodes.insert(edited.nodes.begin(), node);
     else
-      edited.nodes.push_back(MakeEffectNode(ConvolutionReverbParams{}, true));
-    // Adding a pedal implicitly enables the chain so it is audible.
+      edited.nodes.push_back(node);
     edited.enabled = true;
     CommitEdit(edited, true);
+    if (front)
+      mScrollX = 0.f; // show the newly added front pedal
   }
 
   void LoadIR(int index)
@@ -660,10 +829,15 @@ private:
   IText mValueText;
   IText mNameText;
   IText mIconText;
+  IText mArrowText;
+  IText mTrashText;
   int mDragKnob = -1;
   int mDragPedal = -1;
   double mDragStartY = 0.0;
   double mDragStartValue = 0.0;
+  float mScrollX = 0.f;
+  bool mScrollDrag = false;
+  float mScrollDragOffsetX = 0.f;
 };
 
 /**
