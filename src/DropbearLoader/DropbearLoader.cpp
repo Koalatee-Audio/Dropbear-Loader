@@ -1139,6 +1139,47 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     mPresetNavControl->SetTooltip("Previous / preset name / next. Click the name to browse and load a preset.");
     pGraphics->AttachControl(mPresetNavControl, kCtrlPresetName);
 
+    // Temporary row for the global FX buttons. The top row is due for a bigger
+    // redesign; until then these sit in the gap between the preset header and
+    // the global knob row so they no longer overlap the footer controls.
+    {
+      const float fxRowTop = presetHeader.B + 2.f;
+      const float fxRowBottom = presetHeader.B + 24.f;
+      const float gw = 86.f;
+      const float gg = 4.f;
+      const float fxLeft = bounds.MW() - (gw * 2.f + gg) * 0.5f;
+      const IRECT gpre(fxLeft, fxRowTop, fxLeft + gw, fxRowBottom);
+      const IRECT gpost(gpre.R + gg, fxRowTop, gpre.R + gg + gw, fxRowBottom);
+      const IText fxLabelText(8.f, EAlign::Center, kFlagText.mFGColor);
+      const IText fxIconText(10.f, kFlagText.mFGColor, "RemixIcon", EAlign::Center);
+      auto* pGPre = new SplitButtonControl(gpre, -1, "G PRE FX", kPostFilterColor, kButtonOffColor, fxLabelText, fxIconText, [this](IControl*) {
+        if (!mGlobalPre[0].enabled) return;
+        OpenGlobalPreFxPopup();
+      }, [this](IControl* ctrl) {
+        const bool en = !mGlobalPre[0].enabled;
+        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPre[pth].enabled = en;
+        MarkPresetDirty();
+        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
+      });
+      pGPre->SetOn(mGlobalPre[0].enabled);
+      pGPre->SetTooltip("Click left to toggle Global Pre FX; cog opens editor when enabled");
+      pGraphics->AttachControl(pGPre);
+      mGlobalPreFxButton = pGPre;
+      auto* pGPost = new SplitButtonControl(gpost, -1, "G POST FX", kCompColor, kButtonOffColor, fxLabelText, fxIconText, [this](IControl*) {
+        if (!mGlobalPost[0].enabled) return;
+        OpenGlobalPostFxPopup();
+      }, [this](IControl* ctrl) {
+        const bool en = !mGlobalPost[0].enabled;
+        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPost[pth].enabled = en;
+        MarkPresetDirty();
+        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
+      });
+      pGPost->SetOn(mGlobalPost[0].enabled);
+      pGPost->SetTooltip("Click left to toggle Global Post FX (wet-only); cog opens editor when enabled");
+      pGraphics->AttachControl(pGPost);
+      mGlobalPostFxButton = pGPost;
+    }
+
     // Global settings now live in a dedicated footer below the IR row.
 
     // ---------------------------------------------------------------------
@@ -1597,11 +1638,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const float footerButtonBottom = footer.B - kFooterButtonInset;
 
     // Three footer columns: status at the left edge, the complete band-split
-    // group centred, and the output-match block aligned to the right edge.
+    // group centred, and the output-match block with the BPM box at the far
+    // right edge. OUTPUT MATCH is narrowed just enough to keep clear of BAND
+    // LIMIT; the control scales its label/segments to the rect it is given.
     const IRECT footerStatus(footer.L + kFooterSidePadding, footerButtonTop,
                              footer.L + kFooterSidePadding + kFooterStatusWidth, footerButtonBottom);
     constexpr float kFooterBandLimitWidth = 92.f;
     constexpr float kFooterGroupGap = 8.f;
+    constexpr float kFooterBpmWidth = 64.f;
 
     const char* const methodLabels[] = {"BW2", "LR2", "LR4"};
     const char* const matchLabels[] = {"NAM", "CAB", "REVERB"};
@@ -1618,8 +1662,12 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                             footerButtonBottom);
     const IRECT footerBandLimit(footerSplit.R + kFooterGroupGap, footerButtonTop,
                                 footerSplit.R + kFooterGroupGap + kFooterBandLimitWidth, footerButtonBottom);
-    const IRECT footerRight(footer.R - kFooterSidePadding - footerMatchWidth, footerButtonTop,
-                            footer.R - kFooterSidePadding, footerButtonBottom);
+    const IRECT footerBpm(footer.R - kFooterSidePadding - kFooterBpmWidth, footerButtonTop,
+                          footer.R - kFooterSidePadding, footerButtonBottom);
+    const float matchRight = footerBpm.L - kFooterGroupGap;
+    const float matchLeftLimit = footerBandLimit.R + kFooterGroupGap;
+    const float matchWidth = std::max(0.f, std::min(footerMatchWidth, matchRight - matchLeftLimit));
+    const IRECT footerRight(matchRight - matchWidth, footerButtonTop, matchRight, footerButtonBottom);
 
     auto* pStatus = new StatusIconsControl(footerStatus);
 #if defined(APP_API)
@@ -1653,42 +1701,6 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       "OUTPUT MATCH has three independent switches: NAM measures each model once, CAB measures cabinet IRs A/B once "
       "for unity output, and REVERB measures the final reverb IR to a calibrated ambience level.");
     pGraphics->AttachControl(mFooterMatchControl, kCtrlFooterMatch);
-
-    // Global FX buttons (toggle + cog)
-    {
-      const float gw = 86.f;
-      const float gg = 4.f;
-      const IRECT gpre(footerRight.L - gw - gg - gw, footerButtonTop, footerRight.L - gw - gg, footerButtonBottom);
-      const IRECT gpost(footerRight.L - gw, footerButtonTop, footerRight.L, footerButtonBottom);
-      const IText fxLabelText(8.f, EAlign::Center, kFlagText.mFGColor);
-      const IText fxIconText(10.f, kFlagText.mFGColor, "RemixIcon", EAlign::Center);
-      auto* pGPre = new SplitButtonControl(gpre, -1, "G PRE FX", kPostFilterColor, kButtonOffColor, fxLabelText, fxIconText, [this](IControl*) {
-        if (!mGlobalPre[0].enabled) return;
-        OpenGlobalPreFxPopup();
-      }, [this](IControl* ctrl) {
-        const bool en = !mGlobalPre[0].enabled;
-        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPre[pth].enabled = en;
-        MarkPresetDirty();
-        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
-      });
-      pGPre->SetOn(mGlobalPre[0].enabled);
-      pGPre->SetTooltip("Click left to toggle Global Pre FX; cog opens editor when enabled");
-      pGraphics->AttachControl(pGPre);
-      mGlobalPreFxButton = pGPre;
-      auto* pGPost = new SplitButtonControl(gpost, -1, "G POST FX", kCompColor, kButtonOffColor, fxLabelText, fxIconText, [this](IControl*) {
-        if (!mGlobalPost[0].enabled) return;
-        OpenGlobalPostFxPopup();
-      }, [this](IControl* ctrl) {
-        const bool en = !mGlobalPost[0].enabled;
-        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPost[pth].enabled = en;
-        MarkPresetDirty();
-        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
-      });
-      pGPost->SetOn(mGlobalPost[0].enabled);
-      pGPost->SetTooltip("Click left to toggle Global Post FX (wet-only); cog opens editor when enabled");
-      pGraphics->AttachControl(pGPost);
-      mGlobalPostFxButton = pGPost;
-    }
 
     // Settings layers are attached last so they draw above every panel.
     // Old comp popups removed (the Compressor effect now lives in FX chains)
@@ -1769,10 +1781,11 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       mFxChainPopup = pPopup;
     }
 
-    // Footer tempo readout. Plugin builds follow the DAW BPM; standalone builds
-    // let you edit the kBpm parameter by clicking the value.
+    // Footer tempo control at the far right, after OUTPUT MATCH: metronome icon
+    // plus a black text box. Plugin builds show the DAW BPM read-only; standalone
+    // builds let you edit kBpm by clicking the box.
     {
-      const IRECT bpmRect(footerStatus.R + 6.f, footerButtonTop, footerStatus.R + 6.f + 96.f, footerButtonBottom);
+      const IRECT bpmRect = footerBpm;
       const bool editable =
 #if defined(APP_API)
         true;
@@ -1783,8 +1796,9 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         [this]() { return CurrentBpm(); },
         [this](double bpm) { SetParameterValue(kBpm, bpm); },
         IText(13.f, EAlign::Center, kFlagText.mFGColor));
-      mBpmControl->SetTooltip(editable ? "Click to type a tempo (20-300 BPM); future time-based effects read it"
-                                       : "Current DAW tempo; future time-based effects read it");
+      mBpmControl->SetTooltip(editable ? "Metronome: click the value to type a tempo (20-300 BPM); "
+                                         "future time-based effects read it"
+                                       : "Metronome: current DAW tempo; future time-based effects read it");
       pGraphics->AttachControl(mBpmControl);
     }
 

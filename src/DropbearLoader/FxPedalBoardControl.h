@@ -841,13 +841,16 @@ private:
 };
 
 /**
- * Compact footer tempo readout. In plugin builds it shows the DAW BPM and is
- * read-only; in standalone builds it is click-to-edit and writes the kBpm
+ * Compact footer tempo control: a Fontaudio metronome glyph followed by a black
+ * click-to-edit text box. In plugin builds it shows the DAW BPM and is read-only;
+ * in standalone builds clicking the box opens a text entry that writes the kBpm
  * parameter. Future time-based effects read the value through CurrentBpm().
  */
 class BpmControl final : public IControl
 {
 public:
+  static constexpr float kIconWidth = 24.f;
+
   BpmControl(const IRECT& bounds, bool editable, std::function<double()> getBpm,
              std::function<void(double)> setBpm, const IText& text)
   : IControl(bounds)
@@ -855,8 +858,10 @@ public:
   , mGetBpm(std::move(getBpm))
   , mSetBpm(std::move(setBpm))
   , mText(text)
+  , mIconText(14.f, FxBoardColors::kDimText, "Fontaudio", EAlign::Center, EVAlign::Middle)
   {
-    mCaption = IText(8.f, EAlign::Center, FxBoardColors::kDimText);
+    mText.mAlign = EAlign::Center;
+    mText.mVAlign = EVAlign::Middle;
   }
 
   // Called from OnIdle(); only repaints when the value actually changes.
@@ -873,25 +878,25 @@ public:
   void Draw(IGraphics& g) override
   {
     const IBlend* blend = IsDisabled() ? &mBlend : nullptr;
-    g.FillRoundRect(FxBoardColors::kButton, mRECT, 4.f, blend);
-    g.DrawRoundRect(FxBoardColors::kBorder, mRECT, 4.f, blend, 1.f);
+    const IRECT iconRect(mRECT.L, mRECT.T, mRECT.L + kIconWidth, mRECT.B);
+    const IRECT fieldRect = FieldRect();
 
-    const double bpm = mGetBpm ? mGetBpm() : 120.0;
+    // The glyph is brighter in standalone builds, where the field is editable.
+    const IColor iconColor = mEditable ? FxBoardColors::kText : FxBoardColors::kDimText;
+    g.DrawText(mIconText.WithFGColor(iconColor), ICON_FAU_METRONOME, iconRect, blend);
+
+    // Plain black text box, borderless and just wide enough for three digits.
+    const IColor kBlack(255, 0, 0, 0);
+    g.FillRect(kBlack, fieldRect, blend);
+
     WDL_String value;
-    value.SetFormatted(24, "%.0f", std::clamp(bpm, 20.0, 300.0));
-    g.DrawText(mText, value.Get(),
-               IRECT(mRECT.L + 30.f, mRECT.T + 1.f, mRECT.R - 2.f, mRECT.B - 1.f), blend);
-    g.DrawText(mCaption, "BPM", IRECT(mRECT.L + 2.f, mRECT.T + 1.f, mRECT.L + 30.f, mRECT.B - 1.f), blend);
-
-    if (mEditable)
-      g.DrawText(mCaption, "EDIT", IRECT(mRECT.L, mRECT.B - 11.f, mRECT.R, mRECT.B - 1.f), blend);
-    else
-      g.DrawText(mCaption, "HOST", IRECT(mRECT.L, mRECT.B - 11.f, mRECT.R, mRECT.B - 1.f), blend);
+    value.SetFormatted(24, "%.0f", std::clamp(mGetBpm ? mGetBpm() : 120.0, 20.0, 300.0));
+    g.DrawText(mText, value.Get(), fieldRect, blend);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
-    mPressed = mod.L && mEditable && !IsDisabled() && mRECT.Contains(x, y);
+    mPressed = mod.L && mEditable && !IsDisabled() && FieldRect().Contains(x, y);
     SetDirty(false);
   }
 
@@ -900,14 +905,15 @@ public:
     if (!mPressed)
       return;
     mPressed = false;
-    if (!mEditable || !mRECT.Contains(x, y) || IsDisabled())
+    if (!mEditable || !FieldRect().Contains(x, y) || IsDisabled())
       return;
     if (IGraphics* pGraphics = GetUI())
     {
       WDL_String current;
-      current.SetFormatted(24, "%.0f", mGetBpm ? mGetBpm() : 120.0);
-      const IText entryText = mText.WithTEColors(FxBoardColors::kBack, FxBoardColors::kText);
-      pGraphics->CreateTextEntry(*this, entryText, mRECT, current.Get());
+      current.SetFormatted(24, "%.0f", std::clamp(mGetBpm ? mGetBpm() : 120.0, 20.0, 300.0));
+      const IColor kBlack(255, 0, 0, 0);
+      const IText entryText = mText.WithTEColors(kBlack, FxBoardColors::kText);
+      pGraphics->CreateTextEntry(*this, entryText, FieldRect(), current.Get());
     }
   }
 
@@ -927,11 +933,16 @@ public:
   }
 
 private:
+  IRECT FieldRect() const
+  {
+    return IRECT(mRECT.L + kIconWidth, mRECT.T, mRECT.R, mRECT.B);
+  }
+
   bool mEditable = false;
   std::function<double()> mGetBpm;
   std::function<void(double)> mSetBpm;
   IText mText;
-  IText mCaption;
+  IText mIconText;
   double mLastBpm = -1.0;
   bool mPressed = false;
 };

@@ -472,7 +472,7 @@ effects inside each chain* is free.
 - Chain state is serialized in v1 (type id then per-effect params; Convolution
   Reverb also stores its IR path string). Effect type ids are stable:
   `Compressor = 1`, `ConvolutionReverb = 2`.
-- UI: per-block **PRE FX** / **POST FX** and footer **G PRE FX** / **G POST FX**
+- UI: per-block **PRE FX** / **POST FX** and header-row **G PRE FX** / **G POST FX**
   split buttons toggle a chain on/off (primary colour when active) and their cog
   opens a shared **FX pedal board** (`FxPedalBoardControl.h`). Each effect node is
   drawn as a guitar-stompbox enclosure - coloured body, name plate, pointer
@@ -489,10 +489,12 @@ effects inside each chain* is free.
 
 ## Tempo (BPM)
 
-- A **BPM** readout sits in the footer next to the status icons. In plugin builds
-  it shows the host tempo (`GetTempo()`) and is read-only; in standalone builds
-  the value is click-to-edit and writes the `kBpm` parameter (20–300 BPM,
-  default 120), which is stored in state.
+- A **BPM** control sits at the far right of the footer, after **OUTPUT MATCH**:
+  a Fontaudio metronome glyph followed by a borderless black click-to-edit text
+  box just wide enough for three digits. In plugin builds it shows the host
+  tempo (`GetTempo()`) and is read-only; in standalone builds clicking the box
+  opens a text entry that writes the `kBpm` parameter (20–300 BPM, default 120),
+  which is stored in state.
 - `ProcessBlock()` publishes the effective tempo once per block to the atomic
   `mCurrentBpm`; `CurrentBpm()` is the accessor future time-based effects read.
   It is not yet used by any effect.
@@ -506,13 +508,15 @@ effects inside each chain* is free.
   their existing positions. The left icon group sits between the wordmark and
   the centred selector without overlapping either.
 - The full-width main-screen footer sits on a slightly darker strip and has
-  three main columns plus a small **BPM** box just right of the status readouts.
-  Standalone CPU and latency readouts are left-aligned at the left edge as Remix
-  processor and timer icons. The centred column holds the **BAND SPLIT** label and
-  method strip together with the **BAND LIMIT** flag button. The right column holds
-  the **OUTPUT MATCH** label and its independent **NAM** / **CAB** / **REVERB**
-  toggle segments as one block aligned to the right edge; the **G PRE FX** /
-  **G POST FX** split buttons sit immediately to its left.
+  three main columns plus a compact borderless metronome **BPM** text box at the
+  far right edge. Standalone CPU and latency readouts are left-aligned at the
+  left edge as Remix processor and timer icons. The centred column holds the
+  **BAND SPLIT** label and method strip together with the **BAND LIMIT** flag
+  button. The right column holds the **OUTPUT MATCH** label and its independent
+  **NAM** / **CAB** / **REVERB** toggle segments as one block, narrowed to leave
+  the **BPM** box at the far right. Until the top row is redesigned, **G PRE FX** /
+  **G POST FX** sit on a temporary row in the gap between the preset header and
+  the global knob row.
 - Meter styling is panel-neutral: grey-blue RMS matches knob rings, white peak
   matches knob dots, the ideal band is muted accent and the >0 dBFS zone is
   muted red. `MONO` captions under OUTPUT use normal white text because MONO is
