@@ -655,7 +655,8 @@ void TestMultiEffectChainStateRoundTrip()
 
 void TestStateRejectsLegacyVersions()
 {
-  // There is no migration in v1: old v2/v3/v4 chunks must be rejected.
+  // There is no migration: any chunk whose version is not the current one must
+  // be rejected. v1 predates the state-format bump; v3/v4 never existed.
   std::array<double, StateFormat::kNumParams> params{};
   const std::array<std::string, StateFormat::kNumModelPaths> models = {"a", "b", "c"};
   const std::array<std::string, StateFormat::kNumIRPaths> irs = {"d", "e", "f"};
@@ -664,7 +665,7 @@ void TestStateRejectsLegacyVersions()
   iplug::IByteChunk chunk;
   CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
 
-  for (int legacyVersion : {2, 3, 4})
+  for (int legacyVersion : {1, 3, 4})
   {
     std::memcpy(chunk.GetData() + sizeof(int), &legacyVersion, sizeof(int));
     std::array<double, StateFormat::kNumParams> readParams{};
@@ -1795,8 +1796,8 @@ void TestStateRoundTrip()
 {
   // use StateFormat::kNumParams
   CHECK(StateFormat::kStateMagic == 0x44424C52);
-  CHECK(StateFormat::kStateVersion == 1);
-  CHECK(StateFormat::kMinMigratableVersion == 1);
+  CHECK(StateFormat::kStateVersion == 2);
+  CHECK(StateFormat::kMinMigratableVersion == 2);
 
   std::array<double, StateFormat::kNumParams> written{};
   for (int i = 0; i < StateFormat::kNumParams; i++)
@@ -2028,8 +2029,8 @@ void TestPresetListScrollMapping()
 
 void TestStateRejectsWrongMagicAndVersion()
 {
-  CHECK(StateFormat::kStateVersion == 1);
-  CHECK(StateFormat::kMinMigratableVersion == 1);
+  CHECK(StateFormat::kStateVersion == 2);
+  CHECK(StateFormat::kMinMigratableVersion == 2);
 
   std::array<double, StateFormat::kNumParams> values{};
   values.fill(123.0);

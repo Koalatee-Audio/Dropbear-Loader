@@ -83,8 +83,8 @@ as plugin delay compensation because one path always stays undelayed.
 
 ## Preset system
 
-The preset strip is in the top header and has the same height as the footer;
-the old main heading is gone. A new instance opens as **New Preset** with a
+The preset strip is in the top header (42 px) and sits slightly taller than the
+32 px footer; the old main heading is gone. A new instance opens as **New Preset** with a
 clean flag: loading or restoring state does not mark it changed, and `*` only
 appears for real edits. The flag clears when a value returns to its saved state.
 
@@ -94,8 +94,7 @@ uppercase bold name. Plain **new / save / save-as** icons sit immediately to its
 left and **reset / rename / trash** to its right, each group with the same 10 px
 gutter and 3 px spacing, so the selector stays centred. They use Remix Icon's
 `file-add`, `save-3`, `file-copy`, `arrow-go-back`, `pencil` and `delete-bin`
-glyphs at the same 18 px size as the footer status icons, and grey out when
-disabled.
+glyphs in 20 px square icon buttons that grey out when disabled.
 
 - Clicking the name opens the browser popup. Clicking a preset row loads it
   immediately and closes the popup; clicking outside the panel closes it too.
@@ -153,10 +152,12 @@ disabled.
 - The **<** and **>** buttons load the previous or next `.nam` file in the
   loaded model's folder, wrapping around. They are disabled when the band is
   inactive, has no model, or the folder has only one `.nam` file.
-- The close-circle icon between the strip and the settings cog unloads the
-  model. The cog opens that model's settings once a model is loaded. The status
-  line under the button shows gain-match status plus **LITE** and **NO IR** as
-  applicable.
+- The trashcan icon between the strip and the settings cog unloads the
+  model. The cog opens that model's settings once a model is loaded; the
+  per-block **FULL/LITE** selector is gone. Model size is one global switch
+  (**NAM MODE** **FULL/LITE** in the footer) shared by all three blocks, so a
+  preset can never be partly LITE. The status line under the button shows gain-match
+  status plus **LITE** and **NO IR** as applicable.
 - NAM capture-level metadata is not used. Input level is staged with each
   band's **Drive** and **Out Level**; use the footer's **NAM** output match
   switch with the gain and output controls to set the final level.
@@ -219,7 +220,7 @@ disabled.
 - Slot buttons turn blue and show the loaded filename, or stay dark with **LOAD
   IR A** / **LOAD IR B**. The arrow buttons load the previous or next `.wav` in
   the same folder, wrapping around, and are disabled until the slot has an IR
-  and the folder has more than one `.wav`. The close-circle unloads the slot.
+  and the folder has more than one `.wav`. The trashcan unloads the slot.
   Clicking a loaded slot's button opens the file dialog in that IR's folder.
 - With only one slot loaded, that IR runs at full level regardless of the mix.
   Both loaded IRs keep processing while a mix moves, so convolution state stays
@@ -232,15 +233,17 @@ disabled.
   and its gain are swapped in together. The label shows `gain matching...`, then
   the measured correction (for example `match -4.2 dB`). It applies only to IR
   A/B, not to the reverb IR.
-- The separate **REVERB** block sits directly under the IR block and runs
-  after the output fold, so it sees the finished stereo pair just before the
-  host outputs and output meter. Load a mono or stereo `.wav` with **LOAD REVERB
-  IR**; the filename turns blue when loaded.
+- **CAB** and **ROOM** now share one row: the cabinet IR panel takes the left
+  two thirds (dials on the left, the two stacked IR loaders on the right) and the
+  final **ROOM** reverb takes the right third (a 2×2 dial grid above one IR row).
+  The **ROOM** block still runs after the output fold, so it sees the finished
+  stereo pair just before the host outputs and output meter. Load a mono or
+  stereo `.wav` with **ROOM REVERB IR**; the filename turns blue when loaded.
 - A mono reverb IR runs independently on L and R. A stereo IR is a true stereo
   2×2 reverb: each final input feeds both IR outputs through its own convolution
   state, and matching outputs are summed. The status line marks stereo files
   with `STEREO`. Arrows step through other `.wav` files in the same folder and
-  the close-circle unloads it. The file is staged to every internal path.
+  the trashcan unloads it. The file is staged to every internal path.
 - **REVERB** is a separate toggle in the footer's **OUTPUT MATCH** group, on by
   default. It measures the reverb IR even while off, so switching it back on is
   immediate. ON applies the measured gain; OFF uses raw unity gain. **IR TRIM**
@@ -472,11 +475,15 @@ effects inside each chain* is free.
 - Chain state is serialized in v1 (type id then per-effect params; Convolution
   Reverb also stores its IR path string). Effect type ids are stable:
   `Compressor = 1`, `ConvolutionReverb = 2`.
-- UI: per-block **PRE FX** / **POST FX** and header-row **G PRE FX** / **G POST FX**
-  split buttons toggle a chain on/off (primary colour when active) and their cog
+- UI: per-block **PRE FX** / **POST FX** and the section-strip **PRE FX** /
+  **POST FX** (global chains) split buttons toggle a chain on/off (primary colour
+  when active) and their cog
   opens a shared **FX pedal board** (`FxPedalBoardControl.h`). Each effect node is
-  drawn as a guitar-stompbox enclosure - coloured body, name plate, pointer
-  knobs, an LED + footswitch (node bypass), a remove button and reorder arrows.
+  drawn as a short guitar-stompbox enclosure - a dark tinted body with a bright
+  per-effect accent strip, near-white name/labels drawn directly on the body,
+  pointer knobs, an LED + footswitch (node bypass), a remove button and reorder
+  arrows. The separate name plate is gone, labels/values are larger, and a clear
+  gap separates the move/delete row from the scrollbar.
   A single pedal-sized **+** slot (front and end) opens an **ADD EFFECT** modal
   (`FxEffectPickerPopupControl` in `UiControls.h`), attached as an extra layer
   above the pedal board and laid out like the presets browser: a fixed,
@@ -515,25 +522,47 @@ effects inside each chain* is free.
   resources; the centred preset group and the standalone settings cog keep
   their existing positions. The left icon group sits between the wordmark and
   the centred selector without overlapping either.
-- The full-width main-screen footer sits on a slightly darker strip and has
-  three main columns plus a compact borderless metronome **BPM** text box at the
-  far right edge. Standalone CPU and latency readouts are left-aligned at the
-  left edge as Remix processor and timer icons. The centred column holds the
-  **BAND SPLIT** label and method strip together with the **BAND LIMIT** flag
-  button. The right column holds the **OUTPUT MATCH** label and its independent
-  **NAM** / **CAB** / **REVERB** toggle segments as one block, narrowed to leave
-  the **BPM** box at the far right. Until the top row is redesigned, **G PRE FX** /
-  **G POST FX** sit on a temporary row in the gap between the preset header and
-  the global knob row.
-- Meter styling is panel-neutral: grey-blue RMS matches knob rings, white peak
-  matches knob dots, the ideal band is muted accent and the >0 dBFS zone is
-  muted red. `MONO` captions under OUTPUT use normal white text because MONO is
-  an active mode, not a disabled state.
-- The generated icon headers are kept complete so upcoming UI changes can use
-  additional glyphs without regenerating them.
-- Text uses the bundled Space Mono Regular font, registered under iPlug2's
-  default `IText` font ID. The header wordmark uses Space Grotesk Medium,
-  registered as `SpaceGrotesk`. The fontaudio and Remix Icon glyph fonts are
+- The full-width main-screen footer sits on a slightly darker 32 px strip. From
+  left to right: standalone CPU and latency readouts (Remix processor/timer
+  icons), the **BAND SPLIT** label and method strip plus the **BAND LIMIT** flag
+  button, the **NAM MODE** **FULL/LITE** switch in the middle, the **OUTPUT MATCH**
+  label and its independent **NAM** / **CAB** / **REVERB** toggle segments
+  (narrowed to fit), and a compact borderless metronome **BPM** text box at the far
+  right. Every footer control uses the shared `kControlHeight` (24 px), centred
+  with a 4 px inset; tab/segment labels are vertically centred too.
+- `kControlHeight` (24 px) is the single height for all button-like controls:
+  top-row GATE / MONO-STEREO / OUTPUT / AMP-SPLIT / band-count selectors, the
+  per-block MUTE/SOLO/BYPASS/PRE/POST flags, the section PRE/POST FX buttons and
+  every footer group. These controls are independent `IControl` subclasses (only
+  the tab selectors share iPlug2's `IVTabSwitchControl`), so their size comes
+  entirely from the `IRECT` passed at construction - hence the shared constant.
+- Two labelled section strips sit above the panels: **AMPS / BANDS** above the
+  three NAM blocks with a small **PRE FX** button immediately after the caption,
+  and **CAB / ROOM** above the combined cabinet/reverb row with **POST FX** after
+  its caption. Both use `kControlHeight` and are centred in the 28 px strip. The
+  **AMP / SPLIT** and `1/2/3` selectors stay in the top control band under the
+  crossover knobs, in their original position between **GATE** and **OUTPUT**.
+- The header strip centres the wordmark, the preset selector, the preset action
+  icons and the settings icon on one mid-line. `DrawBitmap` only clips a bitmap to
+  the destination rect without scaling it, so the 24x24 (48x48 @2x) emblem is
+  drawn with `DrawFittedBitmap` into a 20 px box; otherwise its right/bottom edge
+  is cut off. The wordmark uses `EVAlign::Middle` with a 2 px downward optical
+  nudge so its ink bottom lines up with the icon buttons' bottom edge.
+- Custom button frames use `FramedButtonRect()` in `UiControls.h`: a 1 px stroke
+  is centred on its path, so drawing it on the full control rect spills outside
+  and makes the button look ~2 px taller than iPlug2's vector tab switches (which
+  inset their handle by half the frame thickness in
+  `IVectorBase::GetAdjustedHandleBounds`). The helper insets the frame rect by
+  half the stroke so every button family - GATE, MONO/STEREO, PRE/POST FX, BAND
+  SPLIT, BAND LIMIT, OUTPUT MATCH, NAM MODE - has exactly the shared 24 px
+  visual height.
+- Text uses the bundled IBM Plex Sans Medium font under iPlug2's default `IText`
+  font ID: open counters, clear letterforms and a medium stem weight stay legible
+  at a distance, unlike the monospace Space Mono Regular it replaced. IBM Plex
+  Sans is also registered as `IBMPlexSans`; Space Mono remains registered as
+  `SpaceMono` for tabular readouts and the wordmark uses `SpaceGrotesk`. All sizes
+  come from the shared `UiFont` scale in `UiControls.h` (flag 14, value 15, label
+  16, header 23, popup title 19 px). The fontaudio and Remix Icon glyph fonts are
   bundled too. The internal font ID is `DropbearLoaderUIFont`.
 - `docs/band-split-topology.svg` is not embedded in the README: it does not
   fully render and its details are expected to change.
@@ -546,7 +575,7 @@ CMakePresets.json              Windows x64 presets for VS 2022 and VS 2026
 src/DropbearLoader/
   config.h                     Plugin metadata and UI constants
   DropbearLoader.h/.cpp          Plugin, parameters, UI, state
-  StateFormat.h                DBLR v1 state layout (no migration) and validation helpers
+  StateFormat.h                DBLR v2 state layout (no migration) and validation helpers
   EffectChain.h                Effect nodes, chain container and effect factory
   FxPedalBoardControl.h        FX pedal-board popup + footer BPM control
   PresetManager.h              Shared named-preset folder/file storage

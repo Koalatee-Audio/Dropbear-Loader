@@ -75,9 +75,10 @@ enum EParams
   kLowSolo,
   kMidSolo,
   kHighSolo,
-  kLowLite,
-  kMidLite,
-  kHighLite,
+  // One global model-size switch for all three NAM blocks. LITE uses NAM
+  // slimming on models that support it; there is no per-block variant, so a
+  // preset can never carry a mixed FULL/LITE state.
+  kNamLite,
   // NAM gain matching. The model EQ is always active and transparent at 0 dB.
   kNamGainMatch,
   // Original EQ parameters. These now control the low band only.

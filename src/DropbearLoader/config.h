@@ -47,13 +47,14 @@
 #define APP_SIGNAL_VECTOR_SIZE 64
 
 // IText uses DEFAULT_FONT for every style that does not name an icon font.
-// Bind that neutral ID to the bundled Space Mono Regular file in mLayoutFunc
+// Bind that neutral ID to the bundled IBM Plex Sans Medium file in mLayoutFunc
 // instead of relying on iPlug2's "Roboto-Regular" default, which has no
 // bundled font.
 #define DEFAULT_FONT "DropbearLoaderUIFont"
 
 #define SPACEMONO_FN "space-mono-regular.ttf"
 #define SPACEGROTESK_FN "space-grotesk-medium.ttf"
+#define IBMPLEXSANS_FN "ibm-plex-sans-medium.ttf"
 #define FONTAUDIO_FN "fontaudio.ttf"
 #define REMIXICON_FN "remixicon.ttf"
 #define DROPBEAR_LOGO_FN "dropbear-logo.png"

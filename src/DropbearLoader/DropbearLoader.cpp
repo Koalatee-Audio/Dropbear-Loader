@@ -101,7 +101,9 @@ const IColor kPanelBorderColor(190, 12, 14, 18);
 const IColor kFooterBackgroundColor(255, 10, 11, 14);
 const IColor kFooterBorderColor(255, 6, 7, 9);
 const IColor kButtonOffColor(255, 52, 57, 66);
-const IColor kBandColors[3] = {kPrimaryAccentColor, IColor(255, 52, 96, 72), IColor(255, 96, 72, 52)};
+// Cool blue / desaturated teal / muted indigo keeps the three blocks distinct
+// without leaving the dark-blue theme.
+const IColor kBandColors[3] = {kPrimaryAccentColor, IColor(255, 44, 86, 92), IColor(255, 72, 64, 104)};
 const IColor kDisabledHeaderColor(255, 168, 168, 168);
 // Match the blue-grey used by the disabled buttons in inactive NAM blocks.
 const IColor kDisabledHeaderBackgroundColor = kButtonOffColor;
@@ -115,30 +117,30 @@ const IColor kPostFilterColor = kPrimaryAccentColor;
 const IColor kCompColor = kPrimaryAccentColor;
 const IColor kBypassIRColor = kPrimaryAccentColor;
 
-const IText kLabelText(14.f, EVAlign::Top, IColor(255, 225, 228, 234));
-const IText kValueText(13.f, EVAlign::Bottom, kTextEntryTextColor);
-const IText kCaptionText(11.f, EAlign::Center, IColor(255, 178, 186, 198));
-const IText kHeaderText(20.f, EAlign::Center, IColor(255, 242, 244, 248));
-const IText kFlagText(12.f, EAlign::Center, IColor(255, 236, 238, 242));
+const IText kLabelText(UiFont::kLabel, EVAlign::Top, IColor(255, 225, 228, 234));
+const IText kValueText(UiFont::kValue, EVAlign::Bottom, kTextEntryTextColor);
+const IText kCaptionText(UiFont::kCaption, EAlign::Center, IColor(255, 178, 186, 198));
+const IText kHeaderText(UiFont::kHeader, EAlign::Center, IColor(255, 242, 244, 248));
+const IText kFlagText(UiFont::kFlag, EAlign::Center, IColor(255, 236, 238, 242));
 // Brand lockup in the top-left header strip. The wordmark is deliberately
 // all-caps so it reads as branding rather than another UI label.
-const IText kBrandText(15.f, IColor(255, 242, 244, 248), "SpaceGrotesk", EAlign::Near, EVAlign::Bottom);
+const IText kBrandText(UiFont::kBrand, IColor(255, 242, 244, 248), "SpaceGrotesk", EAlign::Near, EVAlign::Middle);
 constexpr const char* kBrandName = "DROPBEAR LOADER";
 // Slightly smaller than the flag text so a model filename fits in the button.
-const IText kModelButtonText(11.f, EAlign::Center, IColor(255, 236, 238, 242));
-// Icon-font style for the prev/next carets. 30 px gives a ~3 px stroke, which
-// reads as a solid arrow instead of the hairline default chevron.
-const IText kArrowText(30.f, IColor(255, 236, 238, 242), "Fontaudio");
+const IText kModelButtonText(UiFont::kButton, EAlign::Center, IColor(255, 236, 238, 242));
+// Icon-font style for the prev/next carets. 26 px keeps a solid stroke while
+// leaving room for the taller model rows.
+const IText kArrowText(UiFont::kArrow, IColor(255, 236, 238, 242), "Fontaudio");
 // Routing glyphs use Fontaudio's dedicated mono/stereo icons.
-const IText kModeIconText(14.f, IColor(255, 236, 238, 242), "Fontaudio");
+const IText kModeIconText(UiFont::kIcon, IColor(255, 236, 238, 242), "Fontaudio");
 // General-purpose UI glyphs (cog and modal close) come from Remix Icon.
-const IText kRemixIconText(14.f, IColor(255, 236, 238, 242), "RemixIcon");
+const IText kRemixIconText(UiFont::kIcon, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
 // Square icon buttons use a slightly larger, explicitly centered glyph so the
 // filled close-circle and cog read clearly at 26 px.
-const IText kRemixIconButtonText(16.f, IColor(255, 242, 244, 248), "RemixIcon", EAlign::Center, EVAlign::Middle);
+const IText kRemixIconButtonText(UiFont::kIcon, IColor(255, 242, 244, 248), "RemixIcon", EAlign::Center, EVAlign::Middle);
 // Auto-level buttons sit beside a knob's value readout, so they are the
 // smallest squares in the UI. The magic wand reads as "normalize this".
-const IText kAutoLevelIconText(13.f, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
+const IText kAutoLevelIconText(UiFont::kButton, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
 
 // The iPlug2 default indicator arc is black, which disappears on our dark
 // panels. kX1 is the knob's indicator-track color in IVStyle; we reuse it for
@@ -152,9 +154,10 @@ const IVStyle kControlStyle = DEFAULT_STYLE.WithLabelText(kLabelText)
                                 .WithColor(kX1, kKnobTrackColor);
 
 const IVStyle kSmallControlStyle = kControlStyle
-                                     .WithLabelText(IText(10.f, EVAlign::Top, IColor(255, 214, 219, 228)))
+                                     .WithLabelText(IText(UiFont::kSmallLabel, EVAlign::Top,
+                                                          IColor(255, 214, 219, 228)))
                                      .WithValueText(WithTextEntryColors(
-                                       IText(10.f, EVAlign::Bottom, kTextEntryTextColor)));
+                                       IText(UiFont::kSmallValue, EVAlign::Bottom, kTextEntryTextColor)));
 
 // Project-local dial look: keep iPlug2's editable-value behavior and arc, but
 // draw the knob face as an outline only and replace the radial pointer line
@@ -286,15 +289,21 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    const float logoSize = mRECT.H();
-    const IRECT logoBounds(mRECT.L, mRECT.T, mRECT.L + logoSize, mRECT.B);
+    // The emblem is a 24x24 (48x48 @2x) bitmap. DrawBitmap does not scale the
+    // image to the destination rect, it only clips, so drawing it into a 20 px
+    // box would cut 4 px off its right/bottom edge. DrawFittedBitmap scales it
+    // properly into the same 20 px box as the header icon buttons.
+    constexpr float kLogoSize = 20.f;
+    const float logoTop = mRECT.MH() - kLogoSize * 0.5f;
+    const IRECT logoBounds(mRECT.L, logoTop, mRECT.L + kLogoSize, logoTop + kLogoSize);
 
     if (mLogo.IsValid())
-      g.DrawBitmap(mLogo, logoBounds, 0, &mBlend);
+      g.DrawFittedBitmap(mLogo, logoBounds, &mBlend);
 
-    // Bottom-align so +1 px font size grows upward while the text baseline stays
-    // at the same optical position as the previous 14 px middle-aligned wordmark.
-    const IRECT textBounds(logoBounds.R + 7.f, mRECT.T, mRECT.R, mRECT.B - 3.f);
+    // The wordmark's visible ink is shorter than the 20 px icon box, so a pure
+    // centre alignment leaves its bottom ~2 px above the icons. Nudge the text
+    // box down so the ink bottom lines up with the icon buttons' bottom edge.
+    const IRECT textBounds(logoBounds.R + 7.f, logoBounds.T + 2.f, mRECT.R, logoBounds.B + 2.f);
     g.DrawText(mText, mName.Get(), textBounds, &mBlend);
   }
 
@@ -335,8 +344,8 @@ class StatusIconsControl final : public IControl
 public:
   StatusIconsControl(const IRECT& bounds)
   : IControl(bounds)
-  , mIconText(16.f, IColor(255, 178, 186, 198), "RemixIcon", EAlign::Near, EVAlign::Middle)
-  , mValueText(12.f, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle)
+  , mIconText(UiFont::kIcon, IColor(255, 178, 186, 198), "RemixIcon", EAlign::Near, EVAlign::Middle)
+  , mValueText(UiFont::kFlag, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle)
   {
     mIgnoreMouse = true;
     mCpuText.Set("--");
@@ -349,7 +358,7 @@ public:
     constexpr float gap = 5.f;
     constexpr float groupGap = 7.f;
     constexpr float cpuValueWidth = 40.f;
-    constexpr float latencyValueWidth = 60.f;
+    constexpr float latencyValueWidth = 66.f;
 
     const IRECT cpuIcon(mRECT.L, mRECT.T, mRECT.L + iconWidth, mRECT.B);
     const IRECT cpuValue(cpuIcon.R + gap, mRECT.T, cpuIcon.R + gap + cpuValueWidth, mRECT.B);
@@ -576,10 +585,12 @@ public:
   }
 };
 
-// Segmented selector for the split topology. Reuses the dark button fill for
-// unselected tabs and the band-limit accent for the active one.
+// Segmented selector for the split topology. Tab labels inherit the knob value
+// style (bottom-aligned for text entry), which leaves a dead band above the
+// text inside each short button; use the centred flag style instead.
 const IVStyle kTabStyle = kControlStyle.WithShowLabel(false)
                             .WithShowValue(false)
+                            .WithValueText(kFlagText.WithVAlign(EVAlign::Middle))
                             .WithColor(kFG, kButtonOffColor)
                             .WithColor(kPR, kPostFilterColor)
                             .WithColor(kFR, IColor(190, 12, 14, 18))
@@ -609,7 +620,6 @@ const int kSharedIRStepTags[2][2] = {
 const int kSharedIRClearTags[2] = {kCtrlSharedIRClearA, kCtrlSharedIRClearB};
 const int kMuteParams[3] = {kLowMute, kMidMute, kHighMute};
 const int kSoloParams[3] = {kLowSolo, kMidSolo, kHighSolo};
-const int kLiteParams[3] = {kLowLite, kMidLite, kHighLite};
 const int kIRBypassParams[3] = {kLowIRBypass, kMidIRBypass, kHighIRBypass};
 const int kEqParams[3][3] = {
   {kEqLow, kEqMid, kEqHigh},
@@ -624,7 +634,6 @@ const char* const kBandNames[3] = {"LOW", "MID", "HIGH"};
 static_assert(std::size(kBandColors) == 3);
 static_assert(std::size(kMuteParams) == 3);
 static_assert(std::size(kSoloParams) == 3);
-static_assert(std::size(kLiteParams) == 3);
 static_assert(std::size(kIRBypassParams) == 3);
 static_assert(std::size(kEqParams) == 3);
 static_assert(std::size(kEqParams[0]) == 3);
@@ -715,8 +724,9 @@ WDL_String NamPopupTitle(int block, bool ampMode, int ampCountIndex, int splitMo
 
 IVStyle MakePopupStyle()
 {
-  return kControlStyle.WithLabelText(IText(11.f, EVAlign::Top, IColor(255, 214, 219, 228)))
-                      .WithValueText(WithTextEntryColors(IText(11.f, EVAlign::Bottom, kTextEntryTextColor)));
+  return kControlStyle.WithLabelText(IText(UiFont::kSmallLabel, EVAlign::Top, IColor(255, 214, 219, 228)))
+                      .WithValueText(WithTextEntryColors(IText(UiFont::kSmallValue, EVAlign::Bottom,
+                                                               kTextEntryTextColor)));
 }
 
 IControl* AttachFlag(IGraphics* pGraphics, const IRECT& bounds, int paramIdx, const char* label,
@@ -784,8 +794,9 @@ void AttachFileRow(IGraphics* pGraphics, const IRECT& prevButton, const IRECT& l
 void AddPopupCloseButton(IContainerBase* pContainer, const IRECT& panel)
 {
   auto* pClose = new ActionButtonControl(
-    IRECT(panel.R - 34.f, panel.T + 8.f, panel.R - 12.f, panel.T + 30.f),
-    [pContainer](IControl*) { pContainer->Hide(true); }, ICON_RI_CLOSE_FILL, kButtonOffColor, kRemixIconText, false);
+    IRECT(panel.R - 36.f, panel.T + 8.f, panel.R - 12.f, panel.T + 32.f),
+    [pContainer](IControl*) { pContainer->Hide(true); }, ICON_RI_CLOSE_FILL, kButtonOffColor,
+    kRemixIconButtonText, false);
   pContainer->AddChildControl(pClose);
 }
 
@@ -808,16 +819,24 @@ void ApplySmoothedGain(iplug::sample* buffer, int nFrames, DspUtils::ExpSmoother
 }
 
 constexpr float kMargin = 18.f;
-constexpr float kGlobalRowHeight = 160.f;
-constexpr float kBandsRowHeight = 224.f;
-constexpr float kSharedRowHeight = 144.f;
-constexpr float kReverbRowHeight = 144.f;
+// One height for every button-like control in the editor: the top-row routing
+// selectors, GATE, the section PRE/POST FX buttons and every footer group. The
+// controls are separate IControl subclasses, so their size comes from the rect
+// passed at construction - this constant is the single source of truth.
+constexpr float kControlHeight = 24.f;
+constexpr float kGlobalRowHeight = 176.f;
+constexpr float kBandsRowHeight = 230.f;
+// One combined cabinet + room row replaces the old full-width IR and reverb rows.
+constexpr float kCabRoomRowHeight = 212.f;
+constexpr float kAmpsHeaderHeight = 28.f;
+constexpr float kCabRoomHeaderHeight = 28.f;
 constexpr float kFooterHeight = 32.f;
-// The top preset strip uses the same strip height as the footer.
-constexpr float kPresetHeaderHeight = kFooterHeight;
+// The top preset strip sits slightly taller than the footer to fit the name.
+constexpr float kPresetHeaderHeight = 42.f;
 constexpr float kFooterSidePadding = 10.f;
-constexpr float kFooterStatusWidth = 190.f;
-constexpr float kFooterButtonInset = 5.f;
+constexpr float kFooterStatusWidth = 166.f;
+// Centre the shared kControlHeight controls inside the footer strip.
+constexpr float kFooterButtonInset = (kFooterHeight - kControlHeight) * 0.5f;
 // State v3 uses shrunk param block; runtime param count remains kNumParams.
 
 constexpr int kMatchBlockSize = 512;
@@ -911,9 +930,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   GetParam(kLowSolo)->InitBool("Low Solo", false);
   GetParam(kMidSolo)->InitBool("Mid Solo", false);
   GetParam(kHighSolo)->InitBool("High Solo", false);
-  GetParam(kLowLite)->InitBool("Low Lite", false);
-  GetParam(kMidLite)->InitBool("Mid Lite", false);
-  GetParam(kHighLite)->InitBool("High Lite", false);
+  GetParam(kNamLite)->InitBool("NAM Lite", false);
 
   GetParam(kNamGainMatch)->InitBool("NAM Gain Match", true);
   GetParam(kEqLow)->InitDouble("Low EQ Low", 0.0, -15.0, 15.0, 0.1, "dB");
@@ -1035,8 +1052,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     pGraphics->AttachTextEntryControl();
     // IText styles with no explicit font use DEFAULT_FONT. Register the bundled
     // UI face under that ID before any control is attached.
-    pGraphics->LoadFont(DEFAULT_FONT, SPACEMONO_FN);
+    // IBM Plex Sans Medium is the app-wide UI font: open counters, clear
+    // letterforms and a medium stem weight stay readable at a distance.
+    // Space Grotesk still renders the wordmark; Space Mono remains registered
+    // for numeric/tabular readouts.
+    pGraphics->LoadFont(DEFAULT_FONT, IBMPLEXSANS_FN);
+    pGraphics->LoadFont("IBMPlexSans", IBMPLEXSANS_FN);
     pGraphics->LoadFont("SpaceGrotesk", SPACEGROTESK_FN);
+    pGraphics->LoadFont("SpaceMono", SPACEMONO_FN);
     pGraphics->LoadFont("Fontaudio", FONTAUDIO_FN);
     pGraphics->LoadFont("RemixIcon", REMIXICON_FN);
 
@@ -1055,9 +1078,12 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       new HeaderBackgroundControl(presetHeader, kFooterBackgroundColor, kFooterBorderColor));
 
     // Previous / name / next are one segmented group centred on the editor.
-    // Icon actions straddle it on both sides without shifting it off centre.
-    const float stripTop = presetHeader.T + 4.f;
-    const float stripBottom = presetHeader.B - 4.f;
+    // Every element in the header is centred on the strip's mid-line and uses
+    // the shared control height, so the brand, buttons and settings icon line
+    // up with the preset selector regardless of the font size.
+    const float headerMidY = presetHeader.MH();
+    const float stripTop = headerMidY - kControlHeight * 0.5f;
+    const float stripBottom = headerMidY + kControlHeight * 0.5f;
 
     // Brand lockup pinned to the left edge. The preset group stays centred, so
     // the two never collide at the fixed 960 px editor width.
@@ -1070,10 +1096,9 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const float navWidth = PresetNavControl::kArrowWidth * 2.f + nameWidth;
     const float navLeft = bounds.MW() - navWidth * 0.5f;
     const IRECT presetNav(navLeft, stripTop, navLeft + navWidth, stripBottom);
-    // Match the footer's 18 px CPU/timer glyph box and keep the buttons square.
-    // Nudge down 2 px to optically align with the centered preset nav group.
-    constexpr float iconSize = 18.f;
-    const float iconTop = stripTop + (stripBottom - stripTop - iconSize) * 0.5f + 2.f;
+    // Square icon buttons, centred on the same mid-line as the preset group.
+    constexpr float iconSize = 20.f;
+    const float iconTop = headerMidY - iconSize * 0.5f;
     const float iconBottom = iconTop + iconSize;
 
     // New / Save / Save As hug the left of the centred selector, mirroring the
@@ -1134,64 +1159,24 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     mPresetNavControl =
       new PresetNavControl(presetNav, [this](IControl*) { StepPreset(-1); }, [this](IControl*) { OpenPresetManager(); },
                            [this](IControl*) { StepPreset(1); },
-                           IText(12.f, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle),
+                           IText(UiFont::kLabel, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle),
                            kArrowText.WithSize(24.f));
     mPresetNavControl->SetTooltip("Previous / preset name / next. Click the name to browse and load a preset.");
     pGraphics->AttachControl(mPresetNavControl, kCtrlPresetName);
 
-    // Temporary row for the global FX buttons. The top row is due for a bigger
-    // redesign; until then these sit in the gap between the preset header and
-    // the global knob row so they no longer overlap the footer controls.
-    {
-      const float fxRowTop = presetHeader.B + 2.f;
-      const float fxRowBottom = presetHeader.B + 24.f;
-      const float gw = 86.f;
-      const float gg = 4.f;
-      const float fxLeft = bounds.MW() - (gw * 2.f + gg) * 0.5f;
-      const IRECT gpre(fxLeft, fxRowTop, fxLeft + gw, fxRowBottom);
-      const IRECT gpost(gpre.R + gg, fxRowTop, gpre.R + gg + gw, fxRowBottom);
-      const IText fxLabelText(8.f, EAlign::Center, kFlagText.mFGColor);
-      const IText fxIconText(10.f, kFlagText.mFGColor, "RemixIcon", EAlign::Center);
-      auto* pGPre = new SplitButtonControl(gpre, -1, "G PRE FX", kPostFilterColor, kButtonOffColor, fxLabelText, fxIconText, [this](IControl*) {
-        if (!mGlobalPre[0].enabled) return;
-        OpenGlobalPreFxPopup();
-      }, [this](IControl* ctrl) {
-        const bool en = !mGlobalPre[0].enabled;
-        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPre[pth].enabled = en;
-        MarkPresetDirty();
-        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
-      });
-      pGPre->SetOn(mGlobalPre[0].enabled);
-      pGPre->SetTooltip("Click left to toggle Global Pre FX; cog opens editor when enabled");
-      pGraphics->AttachControl(pGPre);
-      mGlobalPreFxButton = pGPre;
-      auto* pGPost = new SplitButtonControl(gpost, -1, "G POST FX", kCompColor, kButtonOffColor, fxLabelText, fxIconText, [this](IControl*) {
-        if (!mGlobalPost[0].enabled) return;
-        OpenGlobalPostFxPopup();
-      }, [this](IControl* ctrl) {
-        const bool en = !mGlobalPost[0].enabled;
-        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPost[pth].enabled = en;
-        MarkPresetDirty();
-        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
-      });
-      pGPost->SetOn(mGlobalPost[0].enabled);
-      pGPost->SetTooltip("Click left to toggle Global Post FX (wet-only); cog opens editor when enabled");
-      pGraphics->AttachControl(pGPost);
-      mGlobalPostFxButton = pGPost;
-    }
-
-    // Global settings now live in a dedicated footer below the IR row.
+    // Global settings now live in a dedicated footer below the CAB/ROOM row.
 
     // ---------------------------------------------------------------------
     // Global row: input meter, main knobs, output meter
     // ---------------------------------------------------------------------
-    // Keep the panels below at their original 58 px start; only the header shrinks.
-    const IRECT globalRow(inner.L, presetHeader.B + 26.f, inner.R, presetHeader.B + 26.f + kGlobalRowHeight);
+    // The preset header and the global row are separated by one 12 px gutter.
+    const IRECT globalRow(inner.L, presetHeader.B + 12.f, inner.R, presetHeader.B + 12.f + kGlobalRowHeight);
     const float meterWidth = 54.f;
     // Meters run down to the same baseline as the gate/routing buttons.
-    const float topButtonBottom = globalRow.T + 150.f;
+    const float topButtonBottom = globalRow.B - 10.f;
     const float meterHeight = topButtonBottom - globalRow.T;
-    const float knobAreaHeight = 122.f;
+    const float knobAreaHeight = meterHeight - 34.f;
+    constexpr float kBottomButtonHeight = kControlHeight;
     const IVStyle meterStyle = kControlStyle.WithShowLabel(true).WithShowValue(false);
 
     // Leave a gutter beside each meter for its dB scale numbers.
@@ -1242,8 +1227,11 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       [this](IControl*) { RequestAutoLevel(kAutoSlotMasterOut); });
 
     const IRECT gateCell = ColumnRect(knobArea, 1, 5, 12.f);
+    const float toggleBottom = topButtonBottom;
+    const float toggleTop = toggleBottom - kBottomButtonHeight;
+
     auto* pGate = new SplitButtonControl(
-      IRECT(gateCell.MW() - 48.f, topButtonBottom - 22.f, gateCell.MW() + 48.f, topButtonBottom), kGateEnable, "GATE",
+      IRECT(gateCell.MW() - 48.f, toggleTop, gateCell.MW() + 48.f, toggleBottom), kGateEnable, "GATE",
       kGateColor, kButtonOffColor, kFlagText, kRemixIconText, [this](IControl*) { OpenGatePopup(); });
     pGate->SetTooltip("Click the left side to enable/disable the gate; once enabled, click the cog to edit attack, "
                       "release, detector release, hold and hysteresis");
@@ -1254,11 +1242,11 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // outputs. Mono input is duplicated, so mono-in/stereo-out still works.
     const IRECT inputCell = ColumnRect(knobArea, 0, 5, 12.f);
     const IRECT outputCell = ColumnRect(knobArea, 4, 5, 12.f);
-    const float toggleBottom = topButtonBottom;
-    const float toggleTop = toggleBottom - 22.f;
 
+    // The input toggle shares the output control's height, radius and text/icon
+    // styles so the two routing families read as one consistent group.
     auto* pInputMode = new ModeToggleControl(
-      IRECT(inputCell.MW() - 36.f, toggleTop, inputCell.MW() + 36.f, toggleBottom), kInputStereoMode, ICON_FAU_MONO,
+      IRECT(inputCell.MW() - 37.f, toggleTop, inputCell.MW() + 37.f, toggleBottom), kInputStereoMode, ICON_FAU_MONO,
       ICON_FAU_STEREO, "MONO", "STEREO", kPostFilterColor, kButtonOffColor, kFlagText, kModeIconText);
     pInputMode->SetTooltip("MONO: average connected inputs and run one DSP chain (default). STEREO: process left and "
                            "right independently; a mono source is duplicated to both sides.");
@@ -1268,8 +1256,8 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // The three segments stay linked to their own parameters, so host
     // automation and state keep the same tags as before.
     mOutputWidenControl = new OutputWidenSplitControl(
-      IRECT(outputCell.MW() - 62.f, toggleTop, outputCell.MW() + 68.f, toggleBottom), kOutputStereoMode, kWidenEnable,
-      kWidenDelayMs, kFlagText.WithSize(11.f), kModeIconText, kRemixIconText, ICON_FAU_MONO, ICON_FAU_STEREO,
+      IRECT(outputCell.MW() - 70.f, toggleTop, outputCell.MW() + 70.f, toggleBottom), kOutputStereoMode, kWidenEnable,
+      kWidenDelayMs, kFlagText, kModeIconText, kRemixIconText, ICON_FAU_MONO, ICON_FAU_STEREO,
       ICON_RI_EXPAND_WIDTH_LINE, kPrimaryAccentColor, kButtonOffColor);
     mOutputWidenControl->SetTooltip(
       "Left: MONO downmixes to one signal copied to every output; STEREO sends the processed L/R sides to outputs 1 "
@@ -1278,27 +1266,25 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       "is active.");
     pGraphics->AttachControl(mOutputWidenControl, kCtrlOutputMode);
 
-    // The icon-only SPLIT/AMP selector sits immediately before the 1/2/3
-    // selector under the crossover knobs. Only the count control for the active
-    // mode is visible; both write their own parameter so state stays explicit.
+    // The AMP/SPLIT and 1/2/3 selectors are back in the top control band,
+    // under the crossover knobs where they originally lived.
     const IRECT lowSplitCell = ColumnRect(knobArea, 2, 5, 12.f);
     const IRECT highSplitCell = ColumnRect(knobArea, 3, 5, 12.f);
-    const float selectorTop = topButtonBottom - 22.f;
-    const float selectorBottom = topButtonBottom;
-    const IRECT modeRect(lowSplitCell.L + 6.f, selectorTop, lowSplitCell.L + 58.f, selectorBottom);
+    const IRECT modeRect(lowSplitCell.L + 4.f, toggleTop, lowSplitCell.L + 56.f, toggleBottom);
 
     mAmpModeControl = new AmpModeTabSwitchControl(
       modeRect, kAmpModeEnabled, {ICON_FAU_DUPLICATE, ICON_FAU_FILTER_LOWPASS}, "", kIconTabStyle);
-    mAmpModeControl->SetTooltip("Left: AMP, full-range parallel amps. Right: SPLIT, the crossover-driven LOW/MID/HIGH "
-                                 "topology. Multi-amp paths are folded into stereo outputs.");
+    mAmpModeControl->SetTooltip(
+      "Left: AMP, full-range parallel amps. Right: SPLIT, the crossover-driven LOW/MID/HIGH topology. "
+      "Multi-amp paths are folded into stereo outputs.");
     pGraphics->AttachControl(mAmpModeControl);
 
-    const IRECT countRect(lowSplitCell.L + 64.f, selectorTop, highSplitCell.R - 6.f, selectorBottom);
+    const IRECT countRect(modeRect.R + 6.f, toggleTop, highSplitCell.R - 4.f, toggleBottom);
 
     mSplitModeControl = new OuterRoundedTabSwitchControl(
       countRect, kSplitMode, {"1 BAND", "2 BANDS", "3 BANDS"}, "", kTabStyle);
-    mSplitModeControl->SetTooltip("SPLIT mode: 1 band is full range, 2 bands are low / mid+high, 3 bands are low / "
-                                  "mid / high");
+    mSplitModeControl->SetTooltip("SPLIT mode: 1 band is full range, 2 bands are low / mid+high, 3 bands are "
+                                  "low / mid / high");
     mSplitModeControl->Hide(initialAmpMode);
     pGraphics->AttachControl(mSplitModeControl);
 
@@ -1312,12 +1298,73 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // ---------------------------------------------------------------------
     // Band panels
     // ---------------------------------------------------------------------
-    // The band strips end just below their model status line; no leftover EQ
-    // space is carried into the compact editor. The global row now ends just
-    // below its controls, and the IR stage below it fills the remaining space.
-    const IRECT bandsArea(inner.L, globalRow.B + 8.f, inner.R, globalRow.B + 8.f + kBandsRowHeight);
-    const IRECT sharedRow(inner.L, bandsArea.B + 8.f, inner.R, bandsArea.B + 8.f + kSharedRowHeight);
-    const IRECT reverbRow(inner.L, sharedRow.B + 8.f, inner.R, sharedRow.B + 8.f + kReverbRowHeight);
+    const IRECT ampsHeaderArea(inner.L, globalRow.B + 8.f, inner.R, globalRow.B + 8.f + kAmpsHeaderHeight);
+    const IRECT bandsArea(inner.L, ampsHeaderArea.B + 4.f, inner.R, ampsHeaderArea.B + 4.f + kBandsRowHeight);
+    const IRECT cabRoomHeaderArea(inner.L, bandsArea.B + 8.f, inner.R,
+                                  bandsArea.B + 8.f + kCabRoomHeaderHeight);
+    const IRECT cabRoomRow(inner.L, cabRoomHeaderArea.B + 4.f, inner.R,
+                           cabRoomHeaderArea.B + 4.f + kCabRoomRowHeight);
+
+    // Two labelled section strips. PRE FX / POST FX sit immediately after
+    // their section caption and use the shared control height.
+    const IText sectionCaption(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    IRECT ampsCaptionMeasure;
+    IRECT roomCaptionMeasure;
+    pGraphics->MeasureText(sectionCaption, "AMPS / BANDS", ampsCaptionMeasure);
+    pGraphics->MeasureText(sectionCaption, "CAB / ROOM", roomCaptionMeasure);
+
+    const float ampsCaptionRight = ampsHeaderArea.L + 2.f + ampsCaptionMeasure.W() + 4.f;
+    const float roomCaptionRight = cabRoomHeaderArea.L + 2.f + roomCaptionMeasure.W() + 4.f;
+    pGraphics->AttachControl(new ITextControl(
+      IRECT(ampsHeaderArea.L + 2.f, ampsHeaderArea.T, ampsCaptionRight, ampsHeaderArea.B),
+      "AMPS / BANDS", sectionCaption, COLOR_TRANSPARENT));
+    pGraphics->AttachControl(new ITextControl(
+      IRECT(cabRoomHeaderArea.L + 2.f, cabRoomHeaderArea.T, roomCaptionRight, cabRoomHeaderArea.B),
+      "CAB / ROOM", sectionCaption, COLOR_TRANSPARENT));
+
+    constexpr float kSectionFxWidth = 96.f;
+    const float sectionButtonInset = (kAmpsHeaderHeight - kControlHeight) * 0.5f;
+    const float preFxLeft = ampsCaptionRight + 12.f;
+    const float postFxLeft = roomCaptionRight + 12.f;
+    const IRECT preFxRect(preFxLeft, ampsHeaderArea.T + sectionButtonInset,
+                          preFxLeft + kSectionFxWidth, ampsHeaderArea.T + sectionButtonInset + kControlHeight);
+    const IRECT postFxRect(postFxLeft, cabRoomHeaderArea.T + sectionButtonInset,
+                           postFxLeft + kSectionFxWidth,
+                           cabRoomHeaderArea.T + sectionButtonInset + kControlHeight);
+
+    auto* pGPre = new SplitButtonControl(
+      preFxRect, -1, "PRE FX", kPostFilterColor, kButtonOffColor, kFlagText, kRemixIconText,
+      [this](IControl*) {
+        if (!mGlobalPre[0].enabled) return;
+        OpenGlobalPreFxPopup();
+      },
+      [this](IControl* ctrl) {
+        const bool en = !mGlobalPre[0].enabled;
+        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPre[pth].enabled = en;
+        MarkPresetDirty();
+        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
+      });
+    pGPre->SetOn(mGlobalPre[0].enabled);
+    pGPre->SetTooltip("Click left to toggle the global Pre FX chain; the cog opens the pedal board when enabled");
+    pGraphics->AttachControl(pGPre);
+    mGlobalPreFxButton = pGPre;
+
+    auto* pGPost = new SplitButtonControl(
+      postFxRect, -1, "POST FX", kCompColor, kButtonOffColor, kFlagText, kRemixIconText,
+      [this](IControl*) {
+        if (!mGlobalPost[0].enabled) return;
+        OpenGlobalPostFxPopup();
+      },
+      [this](IControl* ctrl) {
+        const bool en = !mGlobalPost[0].enabled;
+        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPost[pth].enabled = en;
+        MarkPresetDirty();
+        if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
+      });
+    pGPost->SetOn(mGlobalPost[0].enabled);
+    pGPost->SetTooltip("Click left to toggle the global Post FX chain (wet-only); the cog opens the pedal board when enabled");
+    pGraphics->AttachControl(pGPost);
+    mGlobalPostFxButton = pGPost;
 
     for (int b = 0; b < kNumBands; b++)
     {
@@ -1327,7 +1374,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
       pGraphics->AttachControl(new RoundedPanelControl(panel, kPanelColor, kPanelBorderColor));
 
-      const IRECT header(panel.L + 8.f, panel.T + 6.f, panel.R - 8.f, panel.T + 34.f);
+      const IRECT header(panel.L + 8.f, panel.T + 6.f, panel.R - 8.f, panel.T + 38.f);
       const bool initialActive = IsBlockActive(b, initialAmpMode, initialAmpCount, initialSplitMode);
       const IText headerText = initialActive ? kHeaderText : kHeaderText.WithFGColor(kDisabledHeaderColor);
       const IColor headerBackground = initialActive ? kBandColors[b] : kDisabledHeaderBackgroundColor;
@@ -1339,7 +1386,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       const IRECT content(panel.L + 8.f, header.B + 2.f, panel.R - 8.f, panel.B - 8.f);
 
       // Drive and level knobs on the left, flag buttons in a column on the right.
-      const float knobHeight = 118.f;
+      const float knobHeight = 132.f;
       const IRECT knobRect(content.L, content.T, content.R - 96.f, content.T + knobHeight);
       const IRECT driveKnob(knobRect.L, knobRect.T, knobRect.MW() - 4.f, knobRect.B);
       const IRECT levelKnob(knobRect.MW() + 4.f, knobRect.T, knobRect.R, knobRect.B);
@@ -1361,7 +1408,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         [this, b](IControl*) { RequestAutoLevel(b); });
 
       const IRECT flagColumn(content.R - 88.f, content.T, content.R, content.T + knobHeight);
-      const float flagHeight = 22.f;
+      const float flagHeight = kControlHeight;
       const float flagGap = 2.f;
       const int flagParams[3] = {kMuteParams[b], kSoloParams[b], kIRBypassParams[b]};
       const char* flagLabels[3] = {"MUTE", "SOLO", "BYPASS IR"};
@@ -1374,8 +1421,8 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                    flagColors[f], f == 2 ? "Bypass the shared IR for this band" : nullptr);
       }
 
-      const IText fxLabelText(9.f, EAlign::Center, kFlagText.mFGColor);
-      const IText fxIconText(11.f, kFlagText.mFGColor, "RemixIcon", EAlign::Center);
+      const IText fxLabelText = kFlagText;
+      const IText fxIconText = kRemixIconText;
       const float preTop = flagColumn.T + 3.f * (flagHeight + flagGap);
       const float postTop = preTop + flagHeight + flagGap;
       auto* pPreFx = new SplitButtonControl(
@@ -1430,7 +1477,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
       // Level-match status only; center it under the load button rather than
       // the full panel so it reads as that button's caption.
-      const IRECT modelLabel(modelButton.L, modelButton.B + 1.f, modelButton.R, modelButton.B + 15.f);
+      const IRECT modelLabel(modelButton.L, modelButton.B + 1.f, modelButton.R, modelButton.B + 18.f);
 
       AttachFileRow(pGraphics, prevButton, modelButton, nextButton, modelLabel, "LOAD NAM MODEL", "No model loaded",
                     kModelButtonText, [this, b](IControl*) { StepModel(b, -1); },
@@ -1442,9 +1489,11 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
       auto* pSettings = new ActionButtonControl(settingsButton, [this, b](IControl*) { OpenNamPopup(b); },
                                                 ICON_RI_SETTINGS_3_FILL, kButtonOffColor, kRemixIconButtonText, false, ActionButtonControl::CornerStyle::None);
-      pSettings->SetTooltip("Open this model's settings: full/lite model size and the three tone EQ bands");
+      pSettings->SetTooltip("Open this model's settings: the three tone EQ bands. Model size FULL/LITE is in the "
+                            "footer.");
       auto* pUnload = new ActionButtonControl(unloadButton, [this, b](IControl*) { ClearModel(b); },
-                                              ICON_RI_CLOSE_CIRCLE_FILL, kButtonOffColor, kRemixIconButtonText, false, ActionButtonControl::CornerStyle::None);
+                                              ICON_RI_DELETE_BIN_LINE, kButtonOffColor, kRemixIconButtonText, false,
+                                              ActionButtonControl::CornerStyle::None);
       pUnload->SetTooltip("Unload the NAM model in this slot");
       pGraphics->AttachControl(pUnload, kNamUnloadTags[b]);
 
@@ -1452,33 +1501,37 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     }
 
     // ---------------------------------------------------------------------
-    // Shared IR stage: two blendable slots applied to the summed bands
+    // CAB + ROOM: cabinet IRs (2/3) beside the final reverb (1/3)
     // ---------------------------------------------------------------------
-    pGraphics->AttachControl(new RoundedPanelControl(sharedRow, kPanelColor, kPanelBorderColor));
+    const float cabRoomGap = 12.f;
+    const float cabWidth = (cabRoomRow.W() - cabRoomGap) * (2.f / 3.f);
+    const IRECT cabPanel(cabRoomRow.L, cabRoomRow.T, cabRoomRow.L + cabWidth, cabRoomRow.B);
+    const IRECT roomPanel(cabPanel.R + cabRoomGap, cabRoomRow.T, cabRoomRow.R, cabRoomRow.B);
 
-    const IRECT sharedInner = sharedRow.GetPadded(-10.f);
+    pGraphics->AttachControl(new RoundedPanelControl(cabPanel, kPanelColor, kPanelBorderColor));
+    pGraphics->AttachControl(new RoundedPanelControl(roomPanel, kPanelColor, kPanelBorderColor));
 
-    // CAB Gain Match now lives in the main-screen footer, so the knobs and slots
-    // start at the top of the panel instead of sitting below a removed row.
-    const IRECT sharedKnobArea(sharedInner.L, sharedInner.T + 14.f, sharedInner.L + 420.f, sharedInner.T + 110.f);
-    pGraphics->AttachControl(MakeEditableKnob(SmallKnobCell(sharedKnobArea, 0, 5), kSharedIRIn, "IR IN",
-                                               kSmallControlStyle));
-    auto* pIROut = MakeEditableKnob(SmallKnobCell(sharedKnobArea, 1, 5), kSharedIROut, "IR OUT", kSmallControlStyle);
+    // CAB: three full-size dials on the left, two stacked IR loaders on the right.
+    const IRECT cabInner = cabPanel.GetPadded(-10.f);
+    const IRECT cabDialArea(cabInner.L, cabInner.T + 6.f, cabInner.L + 320.f, cabInner.B - 6.f);
+    const IRECT irInCell = ColumnRect(cabDialArea, 0, 3, 12.f);
+    const IRECT irOutCell = ColumnRect(cabDialArea, 1, 3, 12.f);
+    const IRECT mixSpan = ColumnRect(cabDialArea, 2, 3, 12.f);
+
+    pGraphics->AttachControl(MakeEditableKnob(irInCell, kSharedIRIn, "IR IN", kControlStyle));
+    auto* pIROut = MakeEditableKnob(irOutCell, kSharedIROut, "IR OUT", kControlStyle);
     pIROut->SetTooltip("Output trim for the whole shared IR stage, applied after both slots are blended");
     pGraphics->AttachControl(pIROut);
 
     mAutoLevelButtons[kAutoSlotIROut] = AttachAutoLevelButton(
-      pGraphics, kCtrlAutoIROut, SmallKnobCell(sharedKnobArea, 1, 5),
+      pGraphics, kCtrlAutoIROut, irOutCell,
       "Auto level: re-measures the shared IR stage offline and sets IR OUT to the exact value that restores the "
       "stage's default volume - IR IN 0 dB, the default A/B blend and 0 dB slot trims. Unchanged settings snap the "
       "dial to 0.0 dB; tweaks that made the stage louder land it at a negative value. The button lights up while "
       "the background measurement runs.",
       [this](IControl*) { RequestAutoLevel(kAutoSlotIROut); });
-    const IRECT mixCellLeft = SmallKnobCell(sharedKnobArea, 2, 5);
-    const IRECT mixCellCenter = SmallKnobCell(sharedKnobArea, 4, 5);
-    const IRECT mixSpan(mixCellLeft.L, mixCellLeft.T, mixCellCenter.R, mixCellCenter.B);
 
-    mGlobalIRMixControl = MakeEditableKnob(mixSpan, kSharedIRMix, "MIX", kSmallControlStyle);
+    mGlobalIRMixControl = MakeEditableKnob(mixSpan, kSharedIRMix, "MIX", kControlStyle);
     mGlobalIRMixControl->SetTooltip("Crossfades IR A and B for the whole signal. Stereo and AMP routing replace this "
                                      "with independent per-path mix knobs.");
     pGraphics->AttachControl(mGlobalIRMixControl);
@@ -1498,21 +1551,20 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                                     "100% is IR B; a single loaded IR always runs at full level.");
     pGraphics->AttachControl(mIRMixRightControl);
 
-    const float slotLeft = sharedInner.L + 432.f;
-    const float slotHeight = 30.f;
-    const float slotGap = 62.f;
-    const float stepWidth = 26.f;
-    const float clearWidth = slotHeight;
-    const float clearGap = 4.f;
-    const float levelWidth = 62.f;
-    const float levelGap = 8.f;
+    const IRECT cabSlots(cabDialArea.R + 16.f, cabInner.T + 6.f, cabInner.R, cabInner.B - 6.f);
+    const float slotGroupGap = 6.f;
+    const float slotGroupHeight = (cabSlots.H() - slotGroupGap) * 0.5f;
+    constexpr float stepWidth = 26.f;
+    constexpr float clearWidth = 28.f;
+    constexpr float clearGap = 4.f;
+    constexpr float levelWidth = 58.f;
+    constexpr float levelGap = 6.f;
 
     for (int slot = 0; slot < 2; slot++)
     {
-      const float slotTop = sharedInner.T + 12.f + slot * slotGap;
-      const IRECT slotRow(slotLeft, slotTop, sharedInner.R, slotTop + slotHeight);
-      const IRECT levelRect(slotRow.L, slotRow.T - 4.f, slotRow.L + levelWidth, slotRow.B + 4.f);
-      const IRECT fileRow(levelRect.R + levelGap, slotRow.T, slotRow.R, slotRow.B);
+      const float groupTop = cabSlots.T + slot * (slotGroupHeight + slotGroupGap);
+      const IRECT levelRect(cabSlots.L, groupTop, cabSlots.L + levelWidth, groupTop + 62.f);
+      const IRECT fileRow(cabSlots.L + levelWidth + levelGap, groupTop + 6.f, cabSlots.R, groupTop + 34.f);
       const IRECT prevButton(fileRow.L, fileRow.T, fileRow.L + stepWidth, fileRow.B);
       const IRECT clearButton(fileRow.R - clearWidth, fileRow.T, fileRow.R, fileRow.B);
       // Only the unload icon stays separated from the attached file strip.
@@ -1531,7 +1583,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       loadText.SetFormatted(32, "LOAD IR %c", slot == 0 ? 'A' : 'B');
 
       // Gain-match status only; the filename lives in the button above.
-      const IRECT slotLabel(prevButton.L, slotRow.B + 1.f, nextButton.R, slotRow.B + 15.f);
+      const IRECT slotLabel(fileRow.L, fileRow.B + 2.f, fileRow.R, fileRow.B + 20.f);
       WDL_String initialLabel;
       initialLabel.SetFormatted(32, "No IR %c loaded", slot == 0 ? 'A' : 'B');
 
@@ -1545,25 +1597,31 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                                 kSharedIRLabelTags[slot]});
 
       auto* pClear = new ActionButtonControl(clearButton, [this, slot](IControl*) { ClearSharedIR(slot); },
-                                             ICON_RI_CLOSE_CIRCLE_FILL, kButtonOffColor, kRemixIconButtonText, false, ActionButtonControl::CornerStyle::None);
+                                             ICON_RI_DELETE_BIN_LINE, kButtonOffColor, kRemixIconButtonText, false,
+                                             ActionButtonControl::CornerStyle::None);
       pClear->SetTooltip(slot == 0 ? "Unload IR A" : "Unload IR B");
       pGraphics->AttachControl(pClear, kSharedIRClearTags[slot]);
     }
 
-    // Final reverb gets its own panel below the shared IR block. REVERB OUT is
-    // a calibrated wet send added on top of the dry output, not a crossfade.
-    pGraphics->AttachControl(new RoundedPanelControl(reverbRow, kPanelColor, kPanelBorderColor));
-
-    const IRECT reverbInner = reverbRow.GetPadded(-10.f);
-    const IRECT reverbKnobArea(reverbInner.L, reverbInner.T + 3.f, reverbInner.L + 432.f, reverbInner.B);
+    // ROOM: 2 x 2 dials above one reverb IR strip. REVERB OUT is a calibrated
+    // wet send added on top of the dry output, not a crossfade.
+    const IRECT roomInner = roomPanel.GetPadded(-10.f);
+    const IRECT roomKnobs(roomInner.L, roomInner.T + 4.f, roomInner.R, roomInner.B - 54.f);
     const int reverbKnobParams[4] = {kReverbLevelDb, kReverbTrimDb, kReverbIRHighPassHz, kReverbIRLowPassHz};
     const char* const reverbKnobLabels[4] = {"REVERB OUT", "IR TRIM", "HIGH PASS", "LOW PASS"};
     IControl* reverbKnobs[4] = {nullptr, nullptr, nullptr, nullptr};
 
+    const float roomRowHeight = roomKnobs.H() * 0.5f;
+    const IRECT roomCells[4] = {
+      IRECT(roomKnobs.L, roomKnobs.T, roomKnobs.MW() - 4.f, roomKnobs.T + roomRowHeight),
+      IRECT(roomKnobs.MW() + 4.f, roomKnobs.T, roomKnobs.R, roomKnobs.T + roomRowHeight),
+      IRECT(roomKnobs.L, roomKnobs.T + roomRowHeight, roomKnobs.MW() - 4.f, roomKnobs.B),
+      IRECT(roomKnobs.MW() + 4.f, roomKnobs.T + roomRowHeight, roomKnobs.R, roomKnobs.B),
+    };
+
     for (int i = 0; i < 4; i++)
     {
-      auto* pKnob = MakeEditableKnob(ColumnRect(reverbKnobArea, i, 4, 10.f), reverbKnobParams[i], reverbKnobLabels[i],
-                                     kControlStyle);
+      auto* pKnob = MakeEditableKnob(roomCells[i], reverbKnobParams[i], reverbKnobLabels[i], kControlStyle);
 
       switch (i)
       {
@@ -1588,7 +1646,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     }
 
     mAutoLevelButtons[kAutoSlotReverbOut] = AttachAutoLevelButton(
-      pGraphics, kCtrlAutoReverbOut, ColumnRect(reverbKnobArea, 0, 4, 10.f),
+      pGraphics, kCtrlAutoReverbOut, roomCells[0],
       "Auto level: re-measures the reverb wet path offline and sets REVERB OUT to the exact value that restores the "
       "wet send's default volume - IR TRIM 0 dB with fully open HIGH PASS and LOW PASS. Unchanged settings snap the "
       "dial to 0.0 dB; tweaks that made the reverb louder land it at a negative value. The button lights up while "
@@ -1600,21 +1658,18 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     mReverbHighPassControl = reverbKnobs[2];
     mReverbLowPassControl = reverbKnobs[3];
 
-    const float reverbStepWidth = 26.f;
-    const float reverbClearWidth = 30.f;
-    const float reverbClearGap = 4.f;
-    const IRECT reverbFileRow(reverbInner.L + 440.f, reverbInner.T + 40.f, reverbInner.R, reverbInner.T + 70.f);
-    const IRECT reverbPrevButton(reverbFileRow.L, reverbFileRow.T, reverbFileRow.L + reverbStepWidth,
+    const IRECT reverbFileRow(roomInner.L, roomInner.B - 48.f, roomInner.R, roomInner.B - 20.f);
+    const IRECT reverbPrevButton(reverbFileRow.L, reverbFileRow.T, reverbFileRow.L + stepWidth,
                                  reverbFileRow.B);
-    const IRECT reverbClearButton(reverbFileRow.R - reverbClearWidth, reverbFileRow.T, reverbFileRow.R,
+    const IRECT reverbClearButton(reverbFileRow.R - clearWidth, reverbFileRow.T, reverbFileRow.R,
                                   reverbFileRow.B);
-    const IRECT reverbNextButton(reverbClearButton.L - reverbClearGap - reverbStepWidth, reverbFileRow.T,
-                                 reverbClearButton.L - reverbClearGap, reverbFileRow.B);
+    const IRECT reverbNextButton(reverbClearButton.L - clearGap - stepWidth, reverbFileRow.T,
+                                 reverbClearButton.L - clearGap, reverbFileRow.B);
     const IRECT reverbLoadButton(reverbPrevButton.R, reverbFileRow.T, reverbNextButton.L, reverbFileRow.B);
-    const IRECT reverbStatus(reverbPrevButton.L, reverbFileRow.B + 1.f, reverbNextButton.R,
-                             reverbFileRow.B + 13.f);
+    const IRECT reverbStatus(reverbPrevButton.L, reverbFileRow.B + 2.f, reverbNextButton.R,
+                             reverbFileRow.B + 18.f);
 
-    AttachFileRow(pGraphics, reverbPrevButton, reverbLoadButton, reverbNextButton, reverbStatus, "LOAD REVERB IR",
+    AttachFileRow(pGraphics, reverbPrevButton, reverbLoadButton, reverbNextButton, reverbStatus, "ROOM REVERB IR",
                   "No reverb IR loaded", kModelButtonText, [this](IControl*) { StepReverbIR(-1); },
                   [this](IControl*) { LoadReverbIR(); }, [this](IControl*) { StepReverbIR(1); },
                   "Load the previous .wav reverb IR in this folder",
@@ -1623,7 +1678,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                   FileRowTags{kCtrlReverbPrev, kCtrlReverbLoad, kCtrlReverbNext, kCtrlReverbLabel});
 
     auto* pReverbClear = new ActionButtonControl(reverbClearButton, [this](IControl*) { ClearReverbIR(); },
-                                                 ICON_RI_CLOSE_CIRCLE_FILL, kButtonOffColor, kRemixIconButtonText, false,
+                                                 ICON_RI_DELETE_BIN_LINE, kButtonOffColor, kRemixIconButtonText, false,
                                                  ActionButtonControl::CornerStyle::None);
     pReverbClear->SetTooltip("Unload the final reverb IR");
     pGraphics->AttachControl(pReverbClear, kCtrlReverbClear);
@@ -1637,10 +1692,10 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const float footerButtonTop = footer.T + kFooterButtonInset;
     const float footerButtonBottom = footer.B - kFooterButtonInset;
 
-    // Three footer columns: status at the left edge, the complete band-split
-    // group centred, and the output-match block with the BPM box at the far
-    // right edge. OUTPUT MATCH is narrowed just enough to keep clear of BAND
-    // LIMIT; the control scales its label/segments to the rect it is given.
+    // Left column: status, then the complete BAND SPLIT group. Middle: the
+    // global NAM mode switch. Right: OUTPUT MATCH and the BPM box. The swap
+    // puts the split controls immediately after the status readouts and moves
+    // NAM mode into the middle of the strip.
     const IRECT footerStatus(footer.L + kFooterSidePadding, footerButtonTop,
                              footer.L + kFooterSidePadding + kFooterStatusWidth, footerButtonBottom);
     constexpr float kFooterBandLimitWidth = 92.f;
@@ -1649,23 +1704,29 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
     const char* const methodLabels[] = {"BW2", "LR2", "LR4"};
     const char* const matchLabels[] = {"NAM", "CAB", "REVERB"};
+    const char* const namSizeLabels[] = {"FULL", "LITE"};
     const float footerSplitLabelWidth = FooterLabelWidth(*pGraphics, kFlagText, "BAND SPLIT");
     const float footerSplitStripWidth = FooterSegmentWidth(*pGraphics, kFlagText, methodLabels, 3) * 3.f;
-    const float footerSplitGroupWidth =
-      footerSplitLabelWidth + footerSplitStripWidth + kFooterGroupGap + kFooterBandLimitWidth;
     const float footerMatchWidth = FooterLabelWidth(*pGraphics, kFlagText, "OUTPUT MATCH")
                                    + FooterSegmentWidth(*pGraphics, kFlagText, matchLabels, 3) * 3.f;
+    const float namLabelWidth = FooterLabelWidth(*pGraphics, kFlagText, "NAM MODE");
+    const float namStripWidth = FooterSegmentWidth(*pGraphics, kFlagText, namSizeLabels, 2) * 2.f;
+    const float namModeGroupWidth = namLabelWidth + namStripWidth;
 
-    const float footerSplitLeft = footer.MW() - footerSplitGroupWidth * 0.5f;
-    const IRECT footerSplit(footerSplitLeft, footerButtonTop,
-                            footerSplitLeft + footerSplitLabelWidth + footerSplitStripWidth,
-                            footerButtonBottom);
+    const float splitLeft = footerStatus.R + kFooterGroupGap;
+    const IRECT footerSplit(splitLeft, footerButtonTop,
+                            splitLeft + footerSplitLabelWidth + footerSplitStripWidth, footerButtonBottom);
     const IRECT footerBandLimit(footerSplit.R + kFooterGroupGap, footerButtonTop,
                                 footerSplit.R + kFooterGroupGap + kFooterBandLimitWidth, footerButtonBottom);
     const IRECT footerBpm(footer.R - kFooterSidePadding - kFooterBpmWidth, footerButtonTop,
                           footer.R - kFooterSidePadding, footerButtonBottom);
     const float matchRight = footerBpm.L - kFooterGroupGap;
-    const float matchLeftLimit = footerBandLimit.R + kFooterGroupGap;
+
+    // NAM mode sits in the middle; OUTPUT MATCH takes the remaining width and
+    // scales its label/segments to the rect it is given.
+    const IRECT namSizeGroup(footerBandLimit.R + kFooterGroupGap, footerButtonTop,
+                             footerBandLimit.R + kFooterGroupGap + namModeGroupWidth, footerButtonBottom);
+    const float matchLeftLimit = namSizeGroup.R + kFooterGroupGap;
     const float matchWidth = std::max(0.f, std::min(footerMatchWidth, matchRight - matchLeftLimit));
     const IRECT footerRight(matchRight - matchWidth, footerButtonTop, matchRight, footerButtonBottom);
 
@@ -1679,6 +1740,21 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     pStatus->SetTooltip("CPU and latency are reported by the standalone app only.");
     pGraphics->AttachControl(pStatus);
 #endif
+
+    // "NAM MODE" is one global switch, so a preset can only ever be fully
+    // FULL or fully LITE.
+    {
+      pGraphics->AttachControl(new ITextControl(
+        IRECT(namSizeGroup.L, namSizeGroup.T, namSizeGroup.L + namLabelWidth, namSizeGroup.B), "NAM MODE",
+        kFlagText.WithAlign(EAlign::Near).WithFGColor(COLOR_WHITE), COLOR_TRANSPARENT));
+
+      auto* pNamSize = new OuterRoundedTabSwitchControl(
+        IRECT(namSizeGroup.L + namLabelWidth, namSizeGroup.T, namSizeGroup.R, namSizeGroup.B), kNamLite,
+        {"FULL", "LITE"}, "", kTabStyle);
+      pNamSize->SetTooltip("Global NAM model size. FULL keeps the complete model; LITE uses NAM slimming on models "
+                           "that support it and re-runs gain matching. Applies to all three blocks.");
+      pGraphics->AttachControl(pNamSize);
+    }
 
     mFooterSplitMethodControl = new FooterSplitMethodControl(footerSplit, kCrossoverAlign, methodLabels, kFlagText,
                                                              kPostFilterColor, kButtonOffColor);
@@ -1707,8 +1783,8 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
     for (int b = 0; b < kNumBands; b++)
     {
-      const IRECT panel(bounds.MW() - 240.f, bounds.MH() - 116.f,
-                        bounds.MW() + 240.f, bounds.MH() + 116.f);
+      const IRECT panel(bounds.MW() - 260.f, bounds.MH() - 140.f,
+                        bounds.MW() + 260.f, bounds.MH() + 140.f);
 
       const WDL_String title = NamPopupTitle(b, initialAmpMode, initialAmpCount, initialSplitMode);
 
@@ -1716,34 +1792,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         bounds, panel, title.Get(), [this, b, panel](IContainerBase* pContainer, const IRECT&) {
           AddPopupCloseButton(pContainer, panel);
 
-          const IText smallText(10.f, EAlign::Near, IColor(255, 178, 186, 198));
+          const IText hintText(UiFont::kValue, EAlign::Center, IColor(255, 178, 186, 198));
           pContainer->AddChildControl(new ITextControl(
-            IRECT(panel.L + 20.f, panel.T + 50.f, panel.L + 180.f, panel.T + 68.f), "MODEL SIZE", smallText,
-            COLOR_TRANSPARENT));
-
-          const IVStyle modelTabStyle = kControlStyle.WithShowLabel(false)
-                                          .WithShowValue(false)
-                                          .WithColor(kFG, kButtonOffColor)
-                                          .WithColor(kPR, IColor(255, 66, 118, 196))
-                                          .WithColor(kFR, IColor(190, 12, 14, 18))
-                                          .WithDrawFrame(true);
-          auto* pModelSize = new IVTabSwitchControl(
-            IRECT(panel.L + 20.f, panel.T + 70.f, panel.L + 170.f, panel.T + 100.f), kLiteParams[b],
-            {"FULL", "LITE"}, "", modelTabStyle);
-          pModelSize->SetTooltip("FULL keeps the complete model; LITE uses NAM slimming on models that support it "
-                                 "and re-runs gain matching when changed");
-          pContainer->AddChildControl(pModelSize);
-
-          pContainer->AddChildControl(new ITextControl(
-            IRECT(panel.L + 190.f, panel.T + 63.f, panel.R - 20.f, panel.T + 81.f),
-            "FULL = best quality   LITE = lower CPU", smallText, COLOR_TRANSPARENT));
-          pContainer->AddChildControl(new ITextControl(
-            IRECT(panel.L + 190.f, panel.T + 83.f, panel.R - 20.f, panel.T + 101.f),
-            "Switching re-runs NAM gain match", smallText, COLOR_TRANSPARENT));
+            IRECT(panel.L + 24.f, panel.T + 52.f, panel.R - 24.f, panel.T + 72.f),
+            "Model size FULL / LITE is set globally in the footer.", hintText, COLOR_TRANSPARENT));
 
           const IVStyle popupStyle = MakePopupStyle();
 
-          const IRECT eqArea(panel.L + 20.f, panel.T + 108.f, panel.R - 20.f, panel.B - 16.f);
+          const IRECT eqArea(panel.L + 20.f, panel.T + 96.f, panel.R - 20.f, panel.B - 20.f);
           const char* const eqLabels[3] = {"EQ LOW", "EQ MID", "EQ HIGH"};
           const char* const eqTips[3] = {
             "120 Hz low shelf, ±15 dB",
@@ -1767,13 +1823,13 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // One shared FX pedal-board popup. Each PRE/POST cog rebinds its callbacks
     // to the chain group it edits (see OpenFxChainPopup).
     {
-      const IRECT panel(bounds.MW() - 380.f, bounds.MH() - 210.f, bounds.MW() + 380.f, bounds.MH() + 210.f);
+      const IRECT panel(bounds.MW() - 400.f, bounds.MH() - 225.f, bounds.MW() + 400.f, bounds.MH() + 225.f);
       auto* pPopup = new SettingsPopupControl(bounds, panel, "FX PEDAL BOARD",
         [this, panel](IContainerBase* pContainer, const IRECT&) {
           AddPopupCloseButton(pContainer, panel);
           const IRECT board(panel.L + 12.f, panel.T + 46.f, panel.R - 12.f, panel.B - 12.f);
           mFxBoard = new FxPedalBoardControl(board, MakeFxBoardCallbacks(FxChainScope::BlockPost, 0),
-                                             IText(12.f, EAlign::Center, kFlagText.mFGColor));
+                                             IText(UiFont::kFlag, EAlign::Center, kFlagText.mFGColor));
           pContainer->AddChildControl(mFxBoard);
         });
       pGraphics->AttachControl(pPopup);
@@ -1795,7 +1851,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       mBpmControl = new BpmControl(bpmRect, editable,
         [this]() { return CurrentBpm(); },
         [this](double bpm) { SetParameterValue(kBpm, bpm); },
-        IText(13.f, EAlign::Center, kFlagText.mFGColor));
+        IText(UiFont::kFlag, EAlign::Center, kFlagText.mFGColor));
       mBpmControl->SetTooltip(editable ? "Metronome: click the value to type a tempo (20-300 BPM); "
                                          "future time-based effects read it"
                                        : "Metronome: current DAW tempo; future time-based effects read it");
@@ -4413,7 +4469,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
   const bool ampForcedStereo = ampMode && DspUtils::AmpModeForcesStereo(ampCount);
   const bool inputStereo = GetParam(kInputStereoMode)->Value() > 0.5;
 
-  if (paramIdx == kLowLite || paramIdx == kMidLite || paramIdx == kHighLite)
+  if (paramIdx == kNamLite)
   {
     mNeedsSlimUpdate.store(true);
     mNeedsLabelUpdate.store(true);
@@ -4520,10 +4576,10 @@ void DropbearLoader::OnParamChange(int paramIdx)
 
 void DropbearLoader::ApplySlimming()
 {
+  const bool lite = GetParam(kNamLite)->Value() > 0.5;
+
   for (int b = 0; b < kNumBands; b++)
   {
-    const bool lite = GetParam(kLiteParams[b])->Value() > 0.5;
-
     for (int side = 0; side < kNumPaths; side++)
       mBands[b][side].SetSlimmableSize(lite ? 0.0 : 1.0);
   }
@@ -5303,7 +5359,6 @@ void DropbearLoader::ApplyBandEnabledState(IGraphics* pGraphics, int band, bool 
   pGraphics->DisableControl(kLevelParams[band], !active);
   pGraphics->DisableControl(kMuteParams[band], !active);
   pGraphics->DisableControl(kSoloParams[band], !active);
-  pGraphics->DisableControl(kLiteParams[band], !active);
   pGraphics->DisableControl(kIRBypassParams[band], !active);
 
   if (auto* pLoad = pGraphics->GetControlWithTag(kLoadTags[band]))
@@ -5598,7 +5653,7 @@ void DropbearLoader::UpdateFileLabels()
 
         if (hasModel)
         {
-          if (GetParam(kLiteParams[b])->Value() > 0.5)
+          if (GetParam(kNamLite)->Value() > 0.5)
             AppendStatus(label, "LITE");
 
           if (GetParam(kIRBypassParams[b])->Value() > 0.5)
@@ -5708,7 +5763,7 @@ void DropbearLoader::UpdateFileLabels()
 
     if (auto* pButton = dynamic_cast<ActionButtonControl*>(pGraphics->GetControlWithTag(kCtrlReverbLoad)))
     {
-      pButton->SetLabel(hasReverb ? irPaths[kReverbIRSlot].get_filepart() : "LOAD REVERB IR");
+      pButton->SetLabel(hasReverb ? irPaths[kReverbIRSlot].get_filepart() : "ROOM REVERB IR");
       pButton->SetColor(hasReverb ? kPrimaryAccentColor : kButtonOffColor);
     }
 
@@ -5818,7 +5873,7 @@ void DropbearLoader::UpdateMatching()
       counter = mModelLoadCounter[b];
     }
 
-    const bool lite = GetParam(kLiteParams[b])->Value() > 0.5;
+    const bool lite = GetParam(kNamLite)->Value() > 0.5;
     const bool changed = !mMatchKeyValid[b] || mMatchKeyCounter[b] != counter ||
                          mMatchKeySampleRate[b] != sampleRate || mMatchKeyLite[b] != lite ||
                          mNamMatchKeyEnabled[b] != namGainMatch ||
@@ -6455,7 +6510,7 @@ DropbearLoader::AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
 
   for (int b = 0; b < kNumBands; b++)
   {
-    snapshot.lite[b] = GetParam(kLiteParams[b])->Value() > 0.5;
+    snapshot.lite[b] = GetParam(kNamLite)->Value() > 0.5;
     snapshot.driveDb[b] = GetParam(kDriveParams[b])->Value();
     snapshot.levelDb[b] = GetParam(kLevelParams[b])->Value();
 

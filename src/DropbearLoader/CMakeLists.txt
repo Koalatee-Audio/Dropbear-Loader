@@ -81,6 +81,8 @@ iplug_add_plugin(DropbearLoader
     effects/ConvolutionReverbEffect.h
     resources/resource.h
   RESOURCES
+    resources/fonts/ibm-plex-sans-medium.ttf
+    resources/fonts/space-grotesk-medium.ttf
     resources/fonts/space-mono-regular.ttf
     resources/fonts/fontaudio.ttf
     resources/fonts/remixicon.ttf

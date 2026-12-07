@@ -280,6 +280,7 @@ covered by the MIT License; see
 
 Built on [iPlug2](https://github.com/iPlug2/iPlug2) and
 [Neural Amp Modeler Core](https://github.com/sdatkinson/NeuralAmpModelerCore).
-UI text uses Space Mono Regular (SIL OFL 1.1); the header wordmark uses Space
-Grotesk Medium (SIL OFL 1.1). Icon fonts are fontaudio (SIL OFL 1.1) and Remix
+UI text uses IBM Plex Sans Medium (SIL OFL 1.1); the header wordmark uses Space
+Grotesk Medium (SIL OFL 1.1), and Space Mono Regular (SIL OFL 1.1) remains
+bundled for tabular readouts. Icon fonts are fontaudio (SIL OFL 1.1) and Remix
 Icon (Apache 2.0).

@@ -24,10 +24,12 @@ const IColor kBack(255, 38, 41, 48);
 const IColor kBorder(255, 96, 104, 122);
 const IColor kText(255, 232, 236, 240);
 const IColor kDimText(255, 150, 158, 172);
-const IColor kCompressor(255, 196, 132, 52);
-const IColor kCompressorDark(255, 120, 80, 32);
-const IColor kReverb(255, 74, 128, 168);
-const IColor kReverbDark(255, 42, 84, 116);
+const IColor kCompressor(255, 56, 42, 28);
+const IColor kCompressorDark(255, 36, 27, 18);
+const IColor kCompressorAccent(255, 224, 158, 70);
+const IColor kReverb(255, 28, 42, 56);
+const IColor kReverbDark(255, 17, 27, 38);
+const IColor kReverbAccent(255, 96, 168, 220);
 const IColor kKnob(255, 30, 33, 39);
 const IColor kKnobRing(255, 90, 96, 108);
 const IColor kPointer(255, 240, 240, 240);
@@ -204,18 +206,23 @@ class FxPedalBoardControl final : public IControl
 {
 public:
   static constexpr int kMaxNodes = 99; // effectively unbounded; scrolls horizontally
+  // Shared pedal geometry so drawing and hit-testing never drift apart.
+  static constexpr float kKnobTop = 38.f;
+  static constexpr float kKnobCellH = 58.f;
+  static constexpr float kKnobRadius = 13.f;
+  static constexpr float kKnobPad = 6.f;
 
   FxPedalBoardControl(const IRECT& bounds, FxBoardCallbacks callbacks, const IText& labelText)
   : IControl(bounds)
   , mCallbacks(std::move(callbacks))
   , mText(labelText)
   {
-    mSmallText = IText(8.f, EAlign::Center, FxBoardColors::kDimText);
-    mValueText = IText(8.5f, EAlign::Center, FxBoardColors::kText);
-    mNameText = IText(13.f, EAlign::Center, FxBoardColors::kText);
+    mSmallText = IText(11.f, EAlign::Center, FxBoardColors::kDimText);
+    mValueText = IText(12.f, EAlign::Center, FxBoardColors::kText);
+    mNameText = IText(15.f, EAlign::Center, FxBoardColors::kText);
     mIconText = IText(11.f, EAlign::Center, FxBoardColors::kText);
-    mArrowText = IText(18.f, IColor(255, 236, 238, 242), "Fontaudio", EAlign::Center, EVAlign::Middle);
-    mTrashText = IText(13.f, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
+    mArrowText = IText(19.f, IColor(255, 236, 238, 242), "Fontaudio", EAlign::Center, EVAlign::Middle);
+    mTrashText = IText(14.f, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
   }
 
   void SetContext(const char* title, const EffectChain& initial, FxBoardCallbacks callbacks)
@@ -253,7 +260,7 @@ public:
     const float maxScroll = std::max(0.f, contentW - row.W());
     mScrollX = std::clamp(mScrollX, 0.f, maxScroll);
 
-    const IRECT drawClip(row.L, row.T, row.R, std::min(mRECT.B - 2.f, row.B + 27.f));
+    const IRECT drawClip(row.L, row.T, row.R, std::min(mRECT.B - 2.f, row.B + 40.f));
     g.PathClipRegion(drawClip);
     float x = -mScrollX;
     if (frontSlots > 0)
@@ -515,8 +522,18 @@ private:
 
   IRECT SlotRow() const
   {
-    // Leave room under the pedals for the action row + scrollbar.
-    return IRECT(mRECT.L + 8.f, mRECT.T + 8.f, mRECT.R - 8.f, mRECT.B - 44.f);
+    // Cap the pedal height and centre the pedal body plus its action row in
+    // the space above the scrollbar, so shorter pedals leave a clear gap
+    // between the move/delete buttons and the scrollbar.
+    constexpr float kTopInset = 8.f;
+    constexpr float kActionGap = 8.f;
+    constexpr float kActionHeight = 26.f;
+    constexpr float kScrollZone = 30.f;
+    const float availableH = mRECT.H() - kTopInset - kScrollZone;
+    const float pedalH = std::clamp(availableH - kActionGap - kActionHeight, 160.f, 270.f);
+    const float totalH = pedalH + kActionGap + kActionHeight;
+    const float top = mRECT.T + kTopInset + (availableH - totalH) * 0.5f;
+    return IRECT(mRECT.L + 8.f, top, mRECT.R - 8.f, top + pedalH);
   }
 
   int SlotCount() const
@@ -544,28 +561,25 @@ private:
   IRECT KnobRect(const IRECT& pedal, int index) const
   {
     const float cols = 2.f;
-    const float pad = 6.f;
-    const float cellW = (pedal.W() - pad * 2.f) / cols;
-    const float cellH = 62.f;
-    const float top = pedal.T + 42.f;
+    const float cellW = (pedal.W() - kKnobPad * 2.f) / cols;
     const int col = index % 2;
     const int row = index / 2;
-    return IRECT(pedal.L + pad + static_cast<float>(col) * cellW,
-                 top + static_cast<float>(row) * cellH,
-                 pedal.L + pad + static_cast<float>(col) * cellW + cellW,
-                 top + static_cast<float>(row) * cellH + cellH);
+    return IRECT(pedal.L + kKnobPad + static_cast<float>(col) * cellW,
+                 pedal.T + kKnobTop + static_cast<float>(row) * kKnobCellH,
+                 pedal.L + kKnobPad + static_cast<float>(col) * cellW + cellW,
+                 pedal.T + kKnobTop + static_cast<float>(row) * kKnobCellH + kKnobCellH);
   }
 
   IRECT FootswitchRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.MW() - 20.f, pedal.B - 46.f, pedal.MW() + 20.f, pedal.B - 6.f);
+    return IRECT(pedal.MW() - 20.f, pedal.B - 44.f, pedal.MW() + 20.f, pedal.B - 8.f);
   }
 
 
 
   IRECT ActionRowRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.L, pedal.B + 5.f, pedal.R, pedal.B + 27.f);
+    return IRECT(pedal.L, pedal.B + 8.f, pedal.R, pedal.B + 34.f);
   }
 
   IRECT MoveLeftRect(const IRECT& pedal) const
@@ -597,7 +611,7 @@ private:
 
   IRECT IRRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.L + 6.f, pedal.T + 42.f + 2.f * 62.f, pedal.R - 6.f, pedal.B - 52.f);
+    return IRECT(pedal.L + 6.f, pedal.T + kKnobTop + 2.f * kKnobCellH + 4.f, pedal.R - 6.f, pedal.B - 52.f);
   }
 
   HitResult HitTest(float x, float y) const
@@ -627,7 +641,7 @@ private:
     {
       const float px = (frontSlots > 0 ? itemW : 0.f) + static_cast<float>(i) * itemW;
       const IRECT pedalLocal(px, 0.f, px + pedalW, row.H());
-      const IRECT actionsLocal(pedalLocal.L, pedalLocal.B + 5.f, pedalLocal.R, pedalLocal.B + 27.f);
+      const IRECT actionsLocal(pedalLocal.L, pedalLocal.B + 8.f, pedalLocal.R, pedalLocal.B + 34.f);
       const bool inPedal = pedalLocal.Contains(lx, ly);
       const bool inActions = actionsLocal.Contains(lx, ly);
       if (!inPedal && !inActions)
@@ -652,16 +666,18 @@ private:
       if (foot.Contains(lx, ly)) { result.action = Hit::Footswitch; return result; }
       if (std::holds_alternative<ConvolutionReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
-        const IRECT ir(pl.L + 6.f, pl.T + 42.f + 2.f * 62.f, pl.R - 6.f, pl.B - 52.f);
+        const IRECT ir(pl.L + 6.f, pl.T + kKnobTop + 2.f * kKnobCellH + 4.f, pl.R - 6.f, pl.B - 52.f);
         if (ir.Contains(lx, ly)) { result.action = Hit::LoadIR; return result; }
       }
       const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(i)]);
       for (int k = 0; k < static_cast<int>(specs.size()); k++)
       {
-        const float cols = 2.f, pad = 6.f, cellW = (pl.W() - pad * 2.f) / cols, cellH = 62.f, top = pl.T + 42.f;
+        const float cols = 2.f, cellW = (pl.W() - kKnobPad * 2.f) / cols;
         const int col = k % 2, rowk = k / 2;
-        const IRECT kc(pl.L + pad + static_cast<float>(col) * cellW, top + static_cast<float>(rowk) * cellH,
-                       pl.L + pad + static_cast<float>(col) * cellW + cellW, top + static_cast<float>(rowk) * cellH + cellH);
+        const IRECT kc(pl.L + kKnobPad + static_cast<float>(col) * cellW,
+                       pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH,
+                       pl.L + kKnobPad + static_cast<float>(col) * cellW + cellW,
+                       pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH + kKnobCellH);
         if (kc.Contains(lx, ly)) { result.action = Hit::Knob; result.index = k; return result; }
       }
       return result;
@@ -685,22 +701,23 @@ private:
     const bool compressor = std::holds_alternative<CompressorParams>(node.params);
     const IColor body = compressor ? FxBoardColors::kCompressor : FxBoardColors::kReverb;
     const IColor bodyDark = compressor ? FxBoardColors::kCompressorDark : FxBoardColors::kReverbDark;
+    const IColor accent = compressor ? FxBoardColors::kCompressorAccent : FxBoardColors::kReverbAccent;
 
     g.FillRoundRect(body, pedal, 8.f);
     g.DrawRoundRect(bodyDark, pedal, 8.f, nullptr, 2.f);
-    g.FillRoundRect(bodyDark, IRECT(pedal.L + 3.f, pedal.T + 26.f, pedal.R - 3.f, pedal.T + 28.f), 1.f);
+
+    // One bright accent strip identifies the effect type; the name reads
+    // directly on the enclosure instead of on a separate title plate.
+    g.FillRoundRect(accent, IRECT(pedal.L + 10.f, pedal.T + 9.f, pedal.R - 10.f, pedal.T + 13.f), 2.f);
 
     // Enclosure screws.
     for (float sx : {pedal.L + 7.f, pedal.R - 7.f})
-      for (float sy : {pedal.T + 7.f, pedal.B - 7.f})
+      for (float sy : {pedal.T + 20.f, pedal.B - 7.f})
         g.FillCircle(bodyDark, sx, sy, 2.f, nullptr);
 
-    // Name plate.
-    g.FillRoundRect(bodyDark, IRECT(pedal.L + 22.f, pedal.T + 5.f, pedal.R - 22.f, pedal.T + 26.f), 4.f);
+    // Name, drawn larger and directly on the body.
     g.DrawText(mNameText, EffectShortName(node),
-               IRECT(pedal.L + 22.f, pedal.T + 5.f, pedal.R - 22.f, pedal.T + 23.f));
-
-    // Remove + reorder buttons are drawn under the pedal row by Draw().
+               IRECT(pedal.L + 10.f, pedal.T + 16.f, pedal.R - 10.f, pedal.T + 36.f));
 
     // Knobs.
     const auto& specs = KnobSpecs(node);
@@ -713,6 +730,7 @@ private:
       const auto* rp = std::get_if<ConvolutionReverbParams>(&node.params);
       const IRECT ir = IRRect(pedal);
       g.FillRoundRect(FxBoardColors::kKnob, ir, 4.f);
+      g.DrawRoundRect(accent, ir, 4.f, nullptr, 1.f);
       WDL_String label;
       if (rp && !rp->irPath.empty())
       {
@@ -732,11 +750,11 @@ private:
     const IRECT foot = FootswitchRect(pedal);
     const float ledR = 4.f;
     g.FillCircle(node.enabled ? FxBoardColors::kLedOn : FxBoardColors::kLedOff,
-                 pedal.MW(), pedal.B - 52.f, ledR, nullptr);
+                 pedal.MW(), pedal.B - 50.f, ledR, nullptr);
     g.FillCircle(FxBoardColors::kKnob, foot.MW(), foot.MH(), 15.f, nullptr);
-    g.DrawCircle(FxBoardColors::kKnobRing, foot.MW(), foot.MH(), 15.f, nullptr, 2.f);
+    g.DrawCircle(node.enabled ? accent : FxBoardColors::kKnobRing, foot.MW(), foot.MH(), 15.f, nullptr, 2.f);
     g.DrawText(mSmallText, node.enabled ? "ON" : "OFF",
-               IRECT(foot.L, foot.B - 10.f, foot.R, foot.B + 2.f));
+               IRECT(foot.L, foot.B - 12.f, foot.R, foot.B + 2.f));
   }
 
   void DrawKnob(IGraphics& g, const IRECT& cell, const EffectNode& node, int index, const FxKnobSpec& spec)
@@ -746,8 +764,8 @@ private:
                           ? std::clamp((value - spec.minValue) / (spec.maxValue - spec.minValue), 0.0, 1.0)
                           : 0.0;
     const float cx = cell.MW();
-    const float cy = cell.T + 22.f;
-    const float r = 17.f;
+    const float cy = cell.T + 15.f;
+    const float r = kKnobRadius;
 
     g.FillCircle(FxBoardColors::kKnob, cx, cy, r, nullptr);
     g.DrawCircle(FxBoardColors::kKnobRing, cx, cy, r, nullptr, 2.f);
@@ -760,11 +778,11 @@ private:
     g.DrawLine(FxBoardColors::kPointer, cx, cy, px, py, nullptr, 2.f);
 
     g.DrawText(mSmallText, spec.label,
-               IRECT(cell.L, cy + r + 2.f, cell.R, cy + r + 14.f));
+               IRECT(cell.L, cy + r + 1.f, cell.R, cy + r + 16.f));
     WDL_String formatted;
     FormatKnob(formatted, value, spec);
     g.DrawText(mValueText, formatted.Get(),
-               IRECT(cell.L, cy + r + 14.f, cell.R, cy + r + 27.f));
+               IRECT(cell.L, cy + r + 16.f, cell.R, cy + r + 31.f));
   }
 
   void DrawAddSlot(IGraphics& g, const IRECT& slot, bool front)

@@ -25,11 +25,11 @@
 namespace StateFormat
 {
 constexpr int kStateMagic = 0x44424C52; // 'DBLR'
-constexpr int kStateVersion = 1;
-constexpr int kMinMigratableVersion = 1;
+constexpr int kStateVersion = 2;
+constexpr int kMinMigratableVersion = 2;
 
 // Must equal DropbearLoader::kNumParams (checked with a static_assert there).
-constexpr int kNumParams = 64;
+constexpr int kNumParams = 62;
 
 constexpr int kNumModelPaths = 3;
 constexpr int kNumIRPaths = 3;

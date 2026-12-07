@@ -19,6 +19,28 @@
 #include "PresetList.h"
 #include "PresetManager.h"
 
+// Shared typography scale. Keeping one set of sizes makes the editor and every
+// pop-up read at the same weight instead of each control guessing a font size.
+// The default UI font is IBM Plex Sans Medium (see LoadFont in
+// DropbearLoader.cpp): open counters, clear letterforms and a medium stem
+// weight keep these sizes readable at a normal viewing distance.
+namespace UiFont
+{
+constexpr float kMicro = 11.f;      // meter ticks and channel letters
+constexpr float kCaption = 12.f;    // status/caption lines under file rows
+constexpr float kFlag = 14.f;       // button and segment labels
+constexpr float kValue = 15.f;      // knob value readouts
+constexpr float kLabel = 16.f;      // knob labels, preset name
+constexpr float kButton = 13.f;     // file-row buttons
+constexpr float kPopupTitle = 19.f;
+constexpr float kHeader = 23.f;
+constexpr float kBrand = 17.f;
+constexpr float kIcon = 16.f;
+constexpr float kArrow = 27.f;
+constexpr float kSmallLabel = 13.f;
+constexpr float kSmallValue = 13.f;
+} // namespace UiFont
+
 // Primary accent: the same blue as the centre NAM block header. Shared by the
 // gate button and every other action or mode button that used purple.
 const IColor kPrimaryAccentColor(255, 52, 72, 96);
@@ -37,7 +59,7 @@ const IColor kPresetSelectedFillColor(255, 52, 72, 96);
 const IColor kPresetDangerFillColor(255, 104, 56, 60);
 const IColor kPresetPrimaryTextColor(255, 242, 244, 248);
 const IColor kPresetSecondaryTextColor(255, 178, 186, 198);
-const IText kPresetCloseIconText(14.f, kPresetPrimaryTextColor, "RemixIcon");
+const IText kPresetCloseIconText(UiFont::kIcon, kPresetPrimaryTextColor, "RemixIcon", EAlign::Center, EVAlign::Middle);
 
 // Shared text-entry look for iPlug's drawn text-entry control: a dark
 // panel-like surface with light text, matching the rest of the plugin.
@@ -46,8 +68,20 @@ const IColor kTextEntryTextColor(255, 225, 228, 234);
 
 // Footer label/segment spacing. Segment strips stay content-sized so their
 // labels never float in extra horizontal space.
-constexpr float kFooterLabelPadding = 8.f;
-constexpr float kFooterSegmentTextPadding = 8.f;
+constexpr float kFooterLabelPadding = 6.f;
+constexpr float kFooterSegmentTextPadding = 6.f;
+
+// A 1 px stroke is centred on its path, so drawing a frame on the full control
+// rect spills 0.5 px outside on every side. iPlug2's vector tab switches avoid
+// this by insetting their handle by half the frame thickness
+// (IVectorBase::GetAdjustedHandleBounds). Our custom controls are independent
+// IControl subclasses, so they all use this helper instead: the frame's outer
+// edge lands exactly on the nominal rect and every button family shares the
+// same visual height.
+inline IRECT FramedButtonRect(const IRECT& r, float thickness = 1.f)
+{
+  return r.GetPadded(-0.5f * thickness);
+}
 
 inline float FooterSegmentWidth(IGraphics& g, const IText& text, const char* const* labels, int count)
 {
@@ -233,7 +267,7 @@ struct PresetScrollDragState
 };
 
 // Gutter reserved beside a meter for its dB scale labels.
-constexpr float kMeterScaleWidth = 24.f;
+constexpr float kMeterScaleWidth = 30.f;
 
 // Panel-neutral meter colors: the RMS body reuses the knob-ring grey-blue and
 // the peak line reuses the knob-dot white, so the meters read as part of the
@@ -434,7 +468,7 @@ private:
     // Numbers sit in the gutter beside the meter so the bars stay uncluttered.
     // Selected markers are labelled so the text does not crowd itself.
     static const int kLabels[] = {0, -12, -24, -36};
-    const IText scaleText(10.f, mScaleSide == MeterScaleSide::Left ? EAlign::Far : EAlign::Near,
+    const IText scaleText(UiFont::kMicro, mScaleSide == MeterScaleSide::Left ? EAlign::Far : EAlign::Near,
                           IColor(255, 190, 198, 210));
 
     for (int db : kLabels)
@@ -457,8 +491,8 @@ private:
   void DrawChannelLabels(IGraphics& g) const
   {
     // Small L/R hints so stereo meters read as two channels, not one wider bar.
-    const IText text(8.f, EAlign::Center, kMeterChannelLabelColor);
-    const IRECT top(mWidgetBounds.L, mWidgetBounds.T - 10.f, mWidgetBounds.R, mWidgetBounds.T - 1.f);
+    const IText text(UiFont::kMicro, EAlign::Center, kMeterChannelLabelColor);
+    const IRECT top(mWidgetBounds.L, mWidgetBounds.T - 14.f, mWidgetBounds.R, mWidgetBounds.T - 1.f);
     g.DrawText(text, "L", top.SubRectHorizontal(2, 0));
     g.DrawText(text, "R", top.SubRectHorizontal(2, 1));
   }
@@ -532,7 +566,7 @@ public:
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
 
     g.FillRoundRect(on ? mOnColor : mOffColor, mRECT, 4.f, pBlend);
-    g.DrawRoundRect(mBorderColor, mRECT, 4.f, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, FramedButtonRect(mRECT), 4.f, pBlend, 1.f);
     g.DrawText(mText, mLabel.Get(), mRECT, pBlend);
   }
 
@@ -603,7 +637,7 @@ public:
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
 
     g.FillRoundRect(stereo ? mOnColor : mOffColor, mRECT, 4.f, pBlend);
-    g.DrawRoundRect(mBorderColor, mRECT, 4.f, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, FramedButtonRect(mRECT), 4.f, pBlend, 1.f);
 
     const IRECT iconRect(mRECT.L + 2.f, mRECT.T + 1.f, mRECT.L + 22.f, mRECT.B - 1.f);
     const IRECT labelRect(iconRect.R, mRECT.T, mRECT.R - 4.f, mRECT.B);
@@ -735,7 +769,7 @@ public:
     g.FillRoundRect(modeFill, ModeRect(), kRadius, 0.f, kRadius, 0.f, pModeBlend);
     g.FillRect(widenFill, WidenRect(), pBlend);
     g.FillRoundRect(delayFill, DelayRect(), 0.f, kRadius, 0.f, kRadius, pBlend);
-    g.DrawRoundRect(mBorderColor, mRECT, kRadius, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, FramedButtonRect(mRECT), kRadius, pBlend, 1.f);
     g.DrawLine(mBorderColor, WidenRect().L, mRECT.T + 3.f, WidenRect().L, mRECT.B - 3.f, pBlend, 1.f);
     g.DrawLine(mBorderColor, DelayRect().L, mRECT.T + 3.f, DelayRect().L, mRECT.B - 3.f, pBlend, 1.f);
 
@@ -934,7 +968,7 @@ public:
       g.DrawText(mText, mMethodLabels[i].Get(), r, pBlend);
     }
 
-    g.DrawRoundRect(mBorderColor, MethodRect(), kRadius, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, FramedButtonRect(MethodRect()), kRadius, pBlend, 1.f);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -1120,7 +1154,7 @@ public:
       g.DrawText(mText, segmentLabels[i], r, pBlend);
     }
 
-    g.DrawRoundRect(mBorderColor, StripRect(), kRadius, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, FramedButtonRect(StripRect()), kRadius, pBlend, 1.f);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -1283,7 +1317,7 @@ public:
     const float roundBR = roundTR;
 
     g.FillRoundRect(fill, mRECT, roundTL, roundTR, roundBL, roundBR, pBlend);
-    g.DrawRoundRect(mBorderColor, mRECT, roundTL, roundTR, roundBL, roundBR, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, FramedButtonRect(mRECT), roundTL, roundTR, roundBL, roundBR, pBlend, 1.f);
     g.DrawText(mText, mEllipsize ? FitLabel(g).Get() : mLabel.Get(), mRECT, pBlend);
   }
 
@@ -1414,7 +1448,7 @@ public:
     constexpr float kRadius = 4.f;
     g.FillRoundRect(fill, labelRect, kRadius, 0.f, kRadius, 0.f, pBlend);
     g.FillRoundRect(fill.WithContrast(-0.12f), cogRect, 0.f, kRadius, 0.f, kRadius, pBlend);
-    g.DrawRoundRect(mBorderColor, mRECT, kRadius, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, FramedButtonRect(mRECT), kRadius, pBlend, 1.f);
     g.DrawLine(mBorderColor, cogRect.L, mRECT.T + 3.f, cogRect.L, mRECT.B - 3.f, pBlend, 1.f);
 
     g.DrawText(mText, mLabel.Get(), labelRect, pBlend);
@@ -1523,9 +1557,9 @@ public:
     g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
     g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
-    const IText title(16.f, EAlign::Center, COLOR_WHITE);
+    const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f,
-                                          mPanelBounds.R - 44.f, mPanelBounds.T + 36.f));
+                                          mPanelBounds.R - 44.f, mPanelBounds.T + 38.f));
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -1646,7 +1680,7 @@ public:
   {
     if (const char* glyph = IconGlyph(icon))
     {
-      const IText iconText(16.f, color, "RemixIcon", EAlign::Center, EVAlign::Middle);
+      const IText iconText(UiFont::kIcon, color, "RemixIcon", EAlign::Center, EVAlign::Middle);
       g.DrawText(iconText, glyph, rect, pBlend);
       return;
     }
@@ -1753,7 +1787,7 @@ public:
     g.FillRoundRect(prevFill, PrevRect(), kRadius, 0.f, kRadius, 0.f, pArrowBlend);
     g.FillRect(nameFill, NameRect());
     g.FillRoundRect(nextFill, NextRect(), 0.f, kRadius, 0.f, kRadius, pArrowBlend);
-    g.DrawRoundRect(kPresetPanelBorderColor, mRECT, kRadius, nullptr, 1.f);
+    g.DrawRoundRect(kPresetPanelBorderColor, FramedButtonRect(mRECT), kRadius, nullptr, 1.f);
     g.DrawLine(kPresetPanelBorderColor, PrevRect().R, mRECT.T + 3.f, PrevRect().R, mRECT.B - 3.f, nullptr, 1.f);
     g.DrawLine(kPresetPanelBorderColor, NameRect().R, mRECT.T + 3.f, NameRect().R, mRECT.B - 3.f, nullptr, 1.f);
 
@@ -2036,12 +2070,12 @@ public:
     g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
     g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
-    // Same title treatment as SettingsPopupControl: centred, 16 px, white.
-    const IText title(16.f, EAlign::Center, COLOR_WHITE);
+    // Same title treatment as SettingsPopupControl: centred, 18 px, white.
+    const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, "PRESETS", IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f,
-                                       mPanelBounds.T + 36.f));
+                                       mPanelBounds.T + 38.f));
 
-    const IText headerText(12.f, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IText headerText(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
     g.DrawText(headerText, "Folders", mFolderHeader);
     g.DrawText(headerText, "Presets", mPresetHeader);
 
@@ -2333,7 +2367,7 @@ private:
 
     // Same close control as the gate/NAM/comp popups.
     AddChildControl(new ActionButtonControl(
-      IRECT(panel.R - 34.f, panel.T + 8.f, panel.R - 12.f, panel.T + 30.f), [this](IControl*) { Hide(true); },
+      IRECT(panel.R - 36.f, panel.T + 8.f, panel.R - 12.f, panel.T + 32.f), [this](IControl*) { Hide(true); },
       ICON_RI_CLOSE_FILL, kPresetButtonOffColor, kPresetCloseIconText, false));
   }
 
@@ -2371,7 +2405,7 @@ private:
 
   void DrawFolderList(IGraphics& g) const
   {
-    const IText rowText(13.f, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
+    const IText rowText(UiFont::kValue, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
 
     for (int row = 0; row < kRows; row++)
     {
@@ -2443,7 +2477,7 @@ private:
       raw.Set(current && mCurrentDirty ? "* " : "");
       raw.Append(item.Label().c_str());
 
-      const IText rowText(13.f, textColor, nullptr, EAlign::Near, EVAlign::Middle);
+      const IText rowText(UiFont::kValue, textColor, nullptr, EAlign::Near, EVAlign::Middle);
       const WDL_String label = FitPresetText(g, raw.Get(), rowText, text.W());
       g.DrawText(rowText, label.Get(), text);
 
@@ -2584,11 +2618,11 @@ public:
     g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
     g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
-    const IText title(16.f, EAlign::Center, COLOR_WHITE);
+    const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, "ADD EFFECT", IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f,
                                           mPanelBounds.R - 44.f, mPanelBounds.T + 36.f));
 
-    const IText headerText(12.f, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IText headerText(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
     g.DrawText(headerText, "CATEGORY", mCategoryHeader);
     g.DrawText(headerText, "EFFECT", mEffectHeader);
 
@@ -2825,7 +2859,7 @@ private:
 
     // Same close control as the presets browser.
     AddChildControl(new ActionButtonControl(
-      IRECT(panel.R - 34.f, panel.T + 8.f, panel.R - 12.f, panel.T + 30.f),
+      IRECT(panel.R - 36.f, panel.T + 8.f, panel.R - 12.f, panel.T + 32.f),
       [this](IControl*) { Hide(true); }, ICON_RI_CLOSE_FILL, kPresetButtonOffColor,
       kPresetCloseIconText, false));
   }
@@ -2833,8 +2867,8 @@ private:
   void DrawCategoryList(IGraphics& g) const
   {
     const IColor emptyColor(255, 112, 120, 134);
-    const IText rowText(13.f, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
-    const IText emptyText(13.f, emptyColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IText rowText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IText emptyText(UiFont::kValue, emptyColor, nullptr, EAlign::Near, EVAlign::Middle);
 
     for (int row = 0; row < kRows && row < static_cast<int>(mCategories.size()); row++)
     {
@@ -2855,11 +2889,11 @@ private:
   void DrawEffectList(IGraphics& g) const
   {
     const std::vector<EffectItem>& items = SelectedEffects();
-    const IText rowText(13.f, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IText rowText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
 
     if (items.empty())
     {
-      const IText hint(12.f, kPresetSecondaryTextColor, nullptr, EAlign::Center, EVAlign::Middle);
+      const IText hint(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Center, EVAlign::Middle);
       g.DrawText(hint, "(no effects in this category yet)", mEffectList);
     }
     else
@@ -2972,11 +3006,11 @@ public:
     g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
     g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
-    const IText title(16.f, EAlign::Center, COLOR_WHITE);
+    const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f,
                                           mPanelBounds.T + 36.f));
 
-    const IText hint(12.f, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IText hint(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
     const bool hasError = mError.GetLength() > 0;
 
     if (hasError && mFolderError)
@@ -3102,7 +3136,7 @@ private:
     const float buttonTop = panel.B - 38.f;
     const float buttonBottom = panel.B - 12.f;
     const float buttonWidth = (right - left - 8.f) * 0.5f;
-    const IText buttonText(13.f, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle);
+    const IText buttonText(UiFont::kFlag, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle);
 
     mSaveButton = new ActionButtonControl(IRECT(left, buttonTop, left + buttonWidth, buttonBottom),
                                           [this](IControl*) { Save(); }, mSaveLabel.Get(), kPresetSelectedFillColor,
@@ -3178,7 +3212,7 @@ private:
 
   static IText FieldText()
   {
-    return IText(13.f, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
+    return IText(UiFont::kValue, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
   }
 
   void DrawFolderList(IGraphics& g) const
@@ -3329,11 +3363,11 @@ public:
     g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
     g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
-    const IText title(16.f, EAlign::Center, COLOR_WHITE);
+    const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, mTarget == Target::Folder ? "RENAME FOLDER" : "RENAME PRESET",
                IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f, mPanelBounds.T + 36.f));
 
-    const IText hint(12.f, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IText hint(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
 
     if (mError.GetLength() > 0)
       g.DrawText(hint.WithFGColor(IColor(255, 235, 120, 90)), FitPresetText(g, mError.Get(), hint, mNameLabel.W()).Get(),
@@ -3371,7 +3405,7 @@ private:
   {
     const float left = panel.L + 18.f;
     const float right = panel.R - 18.f;
-    const IText fieldText(13.f, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
+    const IText fieldText(UiFont::kValue, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
 
     mNameLabel = IRECT(left + 8.f, panel.T + 50.f, right - 8.f, panel.T + 64.f);
     mNameEntry = new PresetTextEntryControl(IRECT(left, panel.T + 66.f, right, panel.T + 90.f), "", "Preset name",
@@ -3383,7 +3417,7 @@ private:
     const float buttonTop = panel.B - 38.f;
     const float buttonBottom = panel.B - 12.f;
     const float buttonWidth = (right - left - 8.f) * 0.5f;
-    const IText buttonText(13.f, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle);
+    const IText buttonText(UiFont::kFlag, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle);
 
     mRenameButton = new ActionButtonControl(IRECT(left, buttonTop, left + buttonWidth, buttonBottom),
                                             [this](IControl*) { Rename(); }, "RENAME", kPresetSelectedFillColor,
@@ -3493,11 +3527,11 @@ public:
     g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
     g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
-    const IText title(16.f, EAlign::Center, COLOR_WHITE);
+    const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, "NEW FOLDER", IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f,
                                           mPanelBounds.T + 36.f));
 
-    const IText hint(12.f, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IText hint(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
 
     if (mError.GetLength() > 0)
       g.DrawText(hint.WithFGColor(IColor(255, 235, 120, 90)), FitPresetText(g, mError.Get(), hint, mNameLabel.W()).Get(),
@@ -3533,7 +3567,7 @@ private:
   {
     const float left = panel.L + 18.f;
     const float right = panel.R - 18.f;
-    const IText fieldText(13.f, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
+    const IText fieldText(UiFont::kValue, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle);
 
     mNameLabel = IRECT(left + 8.f, panel.T + 50.f, right - 8.f, panel.T + 64.f);
     mNameEntry = new PresetTextEntryControl(IRECT(left, panel.T + 66.f, right, panel.T + 90.f), "", "Folder name",
@@ -3543,7 +3577,7 @@ private:
     const float buttonTop = panel.B - 38.f;
     const float buttonBottom = panel.B - 12.f;
     const float buttonWidth = (right - left - 8.f) * 0.5f;
-    const IText buttonText(13.f, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle);
+    const IText buttonText(UiFont::kFlag, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle);
 
     mCreateButton = new ActionButtonControl(IRECT(left, buttonTop, left + buttonWidth, buttonBottom),
                                             [this](IControl*) { Create(); }, "CREATE", kPresetSelectedFillColor,

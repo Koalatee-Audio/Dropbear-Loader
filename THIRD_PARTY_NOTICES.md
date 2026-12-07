@@ -86,8 +86,22 @@ appear in a build tree.
 - License: SIL Open Font License, Version 1.1 (see
   `LICENSES/SpaceMono-OFL.txt`)
 
-The font file is bundled unmodified. It is used for all UI text that does not
-use an icon font.
+The font file is bundled unmodified. It is registered as `SpaceMono` for
+optional tabular/numeric readouts; it is no longer the default UI font.
+
+## IBM Plex Sans
+
+- Font: `src/DropbearLoader/resources/fonts/ibm-plex-sans-medium.ttf` (Medium,
+  static TTF)
+- Designer: Mike Abbink / IBM Design, with Bold Monday
+- Project: https://github.com/IBM/plex
+- Source: https://github.com/IBM/plex/tree/master/packages/plex-sans/fonts/complete/ttf
+- Copyright 2017 IBM Corp. with Reserved Font Name "Plex"
+- License: SIL Open Font License, Version 1.1 (see
+  `LICENSES/IBMPlexSans-OFL.txt`)
+
+The font file is bundled unmodified. It is the default UI font, registered
+under iPlug2's `DEFAULT_FONT` ID and also as `IBMPlexSans`.
 
 ## Space Grotesk
 
