@@ -1997,6 +1997,45 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       mCreateFolderPopup->Hide(true);
     }
 
+    // ADD EFFECT picker: an extra modal above the FX pedal board, laid out like
+    // the presets browser (fixed category column + scrollable effect column).
+    // Attached last so its dim backdrop covers the editor and the pedal board.
+    {
+      const IRECT panel(bounds.MW() - 310.f, bounds.MH() - 140.f,
+                        bounds.MW() + 310.f, bounds.MH() + 140.f);
+
+      FxEffectPickerPopupControl::Actions actions;
+      actions.onSelect = [this](int id, bool front) {
+        const auto& available = AvailableEffects();
+        if (mFxBoard && id >= 0 && id < static_cast<int>(available.size()))
+          mFxBoard->AddEffect(available[static_cast<size_t>(id)], front);
+      };
+
+      mFxAddPopup = new FxEffectPickerPopupControl(bounds, panel, std::move(actions));
+
+      const auto& available = AvailableEffects();
+      std::vector<FxEffectPickerPopupControl::Category> categories;
+      for (EffectCategory category : AllEffectCategories())
+      {
+        FxEffectPickerPopupControl::Category cat;
+        cat.name = EffectCategoryName(category);
+        std::vector<std::pair<int, const FxEffectDescriptor*>> effects;
+        for (int i = 0; i < static_cast<int>(available.size()); i++)
+          if (available[static_cast<size_t>(i)].category == category)
+            effects.push_back({ i, &available[static_cast<size_t>(i)] });
+        std::sort(effects.begin(), effects.end(),
+                  [](const std::pair<int, const FxEffectDescriptor*>& a,
+                     const std::pair<int, const FxEffectDescriptor*>& b)
+                  { return std::strcmp(a.second->name, b.second->name) < 0; });
+        for (const auto& entry : effects)
+          cat.effects.push_back({ entry.second->name, entry.first });
+        categories.push_back(std::move(cat));
+      }
+      mFxAddPopup->SetCategories(std::move(categories));
+      pGraphics->AttachControl(mFxAddPopup);
+      mFxAddPopup->Hide(true);
+    }
+
     UpdateFileLabels();
     UpdateBandUi();
     UpdateGateUi();
@@ -4970,6 +5009,9 @@ FxBoardCallbacks DropbearLoader::MakeFxBoardCallbacks(FxChainScope scope, int ba
   cb.chooseIR = [this, scope, band](int nodeIndex, std::function<void(const char*)> onChosen) {
     ChooseConvolutionIR(scope, band, nodeIndex, onChosen);
   };
+  cb.openAddEffect = [this](bool front) {
+    if (mFxAddPopup) mFxAddPopup->Open(front);
+  };
   return cb;
 }
 
@@ -5193,6 +5235,9 @@ void DropbearLoader::OpenNamPopup(int band)
   if (mFxChainPopup)
     mFxChainPopup->Hide(true);
 
+  if (mFxAddPopup)
+    mFxAddPopup->Hide(true);
+
   if (mGatePopup)
     mGatePopup->Hide(true);
 
@@ -5218,6 +5263,9 @@ void DropbearLoader::OpenGatePopup()
   if (mFxChainPopup)
     mFxChainPopup->Hide(true);
 
+  if (mFxAddPopup)
+    mFxAddPopup->Hide(true);
+
   if (mPresetPopup)
     mPresetPopup->Hide(true);
 
@@ -5232,6 +5280,7 @@ void DropbearLoader::CloseSettingsPopups()
     if (mNamPopups[i]) mNamPopups[i]->Hide(true);
   }
   if (mFxChainPopup) mFxChainPopup->Hide(true);
+  if (mFxAddPopup) mFxAddPopup->Hide(true);
   if (mGatePopup) mGatePopup->Hide(true);
   if (mPresetPopup) mPresetPopup->Hide(true);
   if (mSaveCopyPopup) mSaveCopyPopup->Hide(true);

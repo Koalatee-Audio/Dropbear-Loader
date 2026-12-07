@@ -51,6 +51,9 @@ struct FxBoardCallbacks
   // Open a WAV IR picker for a Convolution Reverb node; call onChosen(path)
   // with the chosen path ("" = cancelled).
   std::function<void(int nodeIndex, std::function<void(const char*)> onChosen)> chooseIR;
+  // Open the ADD EFFECT picker; front=true inserts at the front, false appends.
+  // The board itself no longer draws a menu - it is a separate modal popup.
+  std::function<void(bool front)> openAddEffect;
 };
 
 // Knob metadata for one effect type.
@@ -82,6 +85,29 @@ inline const std::vector<FxKnobSpec>& ReverbKnobs()
     {"PRE-DELAY", 0.0, 250.0, 20.0, "ms"},
   };
   return specs;
+}
+
+/**
+ * One selectable entry in the pedal-board add menu. Display name and category
+ * come from the effect classes themselves, so adding an effect only needs a
+ * descriptor here plus the usual EffectChain/StateFormat cases.
+ */
+struct FxEffectDescriptor
+{
+  const char* name;
+  EffectCategory category;
+  std::function<EffectNode()> makeNode;
+};
+
+inline const std::vector<FxEffectDescriptor>& AvailableEffects()
+{
+  static const std::vector<FxEffectDescriptor> effects = {
+    { CompressorEffect::DisplayName, CompressorEffect::Category,
+      []() { return MakeEffectNode(CompressorParams{}, true); } },
+    { ConvolutionReverbEffect::DisplayName, ConvolutionReverbEffect::Category,
+      []() { return MakeEffectNode(ConvolutionReverbParams{}, true); } },
+  };
+  return effects;
 }
 
 inline const std::vector<FxKnobSpec>& KnobSpecs(const EffectNode& node)
@@ -201,6 +227,12 @@ public:
     mDragKnob = -1;
     mDragPedal = -1;
     SetDirty(false);
+  }
+
+  /** Adds a pedal chosen in the picker; front inserts at the chain start. */
+  void AddEffect(const FxEffectDescriptor& effect, bool front)
+  {
+    AddNode(effect, front);
   }
 
   void Draw(IGraphics& g) override
@@ -335,10 +367,12 @@ public:
       case Hit::Remove: RemoveNode(hit.pedal); break;
       case Hit::MoveLeft: MoveNode(hit.pedal, -1); break;
       case Hit::MoveRight: MoveNode(hit.pedal, +1); break;
-      case Hit::AddCompressor: AddNode(true, false); break;
-      case Hit::AddReverb: AddNode(false, false); break;
-      case Hit::AddCompressorFront: AddNode(true, true); break;
-      case Hit::AddReverbFront: AddNode(false, true); break;
+      case Hit::AddFront:
+        if (mCallbacks.openAddEffect) mCallbacks.openAddEffect(true);
+        break;
+      case Hit::AddEnd:
+        if (mCallbacks.openAddEffect) mCallbacks.openAddEffect(false);
+        break;
       case Hit::LoadIR: LoadIR(hit.pedal); break;
       case Hit::None: break;
     }
@@ -459,10 +493,8 @@ private:
     Remove,
     MoveLeft,
     MoveRight,
-    AddCompressor,
-    AddReverb,
-    AddCompressorFront,
-    AddReverbFront,
+    AddFront,
+    AddEnd,
     LoadIR
   };
 
@@ -587,10 +619,8 @@ private:
       const IRECT addFrontLocal(0.f, 0.f, pedalW, row.H());
       if (addFrontLocal.Contains(lx, ly))
       {
-        const IRECT upper(addFrontLocal.L, addFrontLocal.T, addFrontLocal.R, addFrontLocal.MH());
-        const IRECT lower(addFrontLocal.L, addFrontLocal.MH(), addFrontLocal.R, addFrontLocal.B);
-        if (upper.Contains(lx, ly)) { result.action = Hit::AddCompressorFront; return result; }
-        if (lower.Contains(lx, ly)) { result.action = Hit::AddReverbFront; return result; }
+        result.action = Hit::AddFront;
+        return result;
       }
     }
     for (int i = 0; i < count; i++)
@@ -643,10 +673,8 @@ private:
       const IRECT addEndLocal(ex, 0.f, ex + pedalW, row.H());
       if (addEndLocal.Contains(lx, ly))
       {
-        const IRECT upper(addEndLocal.L, addEndLocal.T, addEndLocal.R, addEndLocal.MH());
-        const IRECT lower(addEndLocal.L, addEndLocal.MH(), addEndLocal.R, addEndLocal.B);
-        if (upper.Contains(lx, ly)) { result.action = Hit::AddCompressor; return result; }
-        if (lower.Contains(lx, ly)) { result.action = Hit::AddReverb; return result; }
+        result.action = Hit::AddEnd;
+        return result;
       }
     }
     return result;
@@ -741,12 +769,13 @@ private:
 
   void DrawAddSlot(IGraphics& g, const IRECT& slot, bool front)
   {
-    const IRECT upper(slot.L, slot.T, slot.R, slot.MH());
-    const IRECT lower(slot.L, slot.MH(), slot.R, slot.B);
-    g.FillRoundRect(FxBoardColors::kButton, upper, 8.f, 8.f, 0.f, 0.f);
-    g.FillRoundRect(FxBoardColors::kButton, lower, 0.f, 0.f, 8.f, 8.f);
-    g.DrawText(mSmallText, front ? "+ COMP (front)" : "+ COMP", IRECT(upper.L, upper.MH() - 10.f, upper.R, upper.MH() + 10.f));
-    g.DrawText(mSmallText, front ? "+ VERB (front)" : "+ VERB", IRECT(lower.L, lower.MH() - 10.f, lower.R, lower.MH() + 10.f));
+    // One pedal-sized button with a centred plus. Clicking it opens the effect
+    // picker; the front slot inserts at the front, the end slot appends.
+    g.FillRoundRect(FxBoardColors::kButton, slot, 8.f);
+    g.DrawRoundRect(FxBoardColors::kBorder, slot, 8.f, nullptr, 1.f);
+    const IText plusText(30.f, FxBoardColors::kDimText, nullptr, EAlign::Center, EVAlign::Middle);
+    g.DrawText(plusText, "+", slot);
+    g.DrawText(mSmallText, front ? "ADD FIRST" : "ADD", IRECT(slot.L, slot.B - 16.f, slot.R, slot.B - 2.f));
   }
 
   void ToggleNode(int index)
@@ -781,13 +810,13 @@ private:
     CommitEdit(edited, true);
   }
 
-  void AddNode(bool compressor, bool front)
+  void AddNode(const FxEffectDescriptor& effect, bool front)
   {
     if (!mCallbacks.commit) return;
     const EffectChain* chain = &mView;
     if (!chain || static_cast<int>(chain->nodes.size()) >= kMaxNodes) return;
     EffectChain edited = CopyDescription(*chain);
-    EffectNode node = compressor ? MakeEffectNode(CompressorParams{}, true) : MakeEffectNode(ConvolutionReverbParams{}, true);
+    EffectNode node = effect.makeNode();
     if (front)
       edited.nodes.insert(edited.nodes.begin(), node);
     else

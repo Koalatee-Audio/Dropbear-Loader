@@ -40,6 +40,10 @@ struct ConvolutionReverbParams
 class ConvolutionReverbEffect final : public IEffect
 {
 public:
+  /** Metadata for the pedal-board add menu. */
+  static constexpr EffectCategory Category = EffectCategory::Reverb;
+  static constexpr const char* DisplayName = "Convolution Reverb";
+
   static constexpr int kMaxIRTaps = 8192;
 
   explicit ConvolutionReverbEffect(const ConvolutionReverbParams& p) : mParams(p) {}

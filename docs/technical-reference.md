@@ -476,11 +476,19 @@ effects inside each chain* is free.
   split buttons toggle a chain on/off (primary colour when active) and their cog
   opens a shared **FX pedal board** (`FxPedalBoardControl.h`). Each effect node is
   drawn as a guitar-stompbox enclosure - coloured body, name plate, pointer
-  knobs, an LED + footswitch (node bypass), a remove button and reorder arrows -
-  with an "add pedal" slot for Compressor / Convolution Reverb. Knobs respond to
-  vertical drag, wheel and double-click (reset); the Convolution Reverb pedal has
-  a LOAD IR strip. The cog is inert while a chain is disabled (the left toggle
-  enables it first). Adding a pedal implicitly enables the chain.
+  knobs, an LED + footswitch (node bypass), a remove button and reorder arrows.
+  A single pedal-sized **+** slot (front and end) opens an **ADD EFFECT** modal
+  (`FxEffectPickerPopupControl` in `UiControls.h`), attached as an extra layer
+  above the pedal board and laid out like the presets browser: a fixed,
+  non-scrolling column of all six categories on the left (Delay / Drive /
+  Dynamics / EQ / Modulation / Reverb, alphabetical; empty categories greyed but
+  still present) and a scrollable column listing the selected category's effects
+  on the right, sorted by display name. Categories and display names live on the
+  effect classes; the picker is built from `AvailableEffects()`. The front slot
+  inserts at the chain start, the end slot appends. Knobs respond to vertical
+  drag, wheel and double-click (reset); the Convolution Reverb pedal has a LOAD
+  IR strip. The cog is inert while a chain is disabled (the left toggle enables
+  it first). Adding a pedal implicitly enables the chain.
 - Chain edits are staged on the UI thread (`FxPendingEdit`) and applied at the top
   of `ProcessBlock()` so runtime effects/node vectors are never mutated by the UI
   thread mid-block. WAV decoding happens on the UI thread; only the decoded

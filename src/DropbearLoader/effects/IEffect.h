@@ -1,5 +1,9 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <cstring>
+
 #include "IPlugConstants.h"
 
 /**
@@ -12,6 +16,51 @@ enum class EffectType : int
   Compressor = 1,
   ConvolutionReverb = 2,
 };
+
+/**
+ * Menu grouping for effects. The pedal-board add menu lists every category in
+ * alphabetical order; categories with no registered effects are shown disabled
+ * so new effect types can slot in without changing the menu layout.
+ */
+enum class EffectCategory : int
+{
+  Delay,
+  Drive,
+  Dynamics,
+  EQ,
+  Modulation,
+  Reverb,
+};
+
+inline const char* EffectCategoryName(EffectCategory category)
+{
+  switch (category)
+  {
+    case EffectCategory::Delay: return "DELAY";
+    case EffectCategory::Drive: return "DRIVE";
+    case EffectCategory::Dynamics: return "DYNAMICS";
+    case EffectCategory::EQ: return "EQ";
+    case EffectCategory::Modulation: return "MODULATION";
+    case EffectCategory::Reverb: return "REVERB";
+  }
+  return "";
+}
+
+/** All categories, sorted once by display name. */
+inline const std::array<EffectCategory, 6>& AllEffectCategories()
+{
+  static const std::array<EffectCategory, 6> categories = [] {
+    std::array<EffectCategory, 6> sorted = {
+      EffectCategory::Delay, EffectCategory::Drive, EffectCategory::Dynamics,
+      EffectCategory::EQ, EffectCategory::Modulation, EffectCategory::Reverb,
+    };
+    std::sort(sorted.begin(), sorted.end(),
+              [](EffectCategory a, EffectCategory b)
+              { return std::strcmp(EffectCategoryName(a), EffectCategoryName(b)) < 0; });
+    return sorted;
+  }();
+  return categories;
+}
 
 /**
  * Common interface implemented by every effect under effects/.

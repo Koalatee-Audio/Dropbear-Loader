@@ -41,6 +41,7 @@ enum class FxChainScope
 class ActionButtonControl;
 class BpmControl;
 class FooterMatchControl;
+class FxEffectPickerPopupControl;
 class FxPedalBoardControl;
 struct FxBoardCallbacks;
 class FooterSplitMethodControl;
@@ -761,6 +762,9 @@ private:
   // cog rebinds its callbacks to that chain group.
   SettingsPopupControl* mFxChainPopup = nullptr;
   FxPedalBoardControl* mFxBoard = nullptr;
+  // Extra modal opened by the board's + slots; attached last so it draws above
+  // the pedal board (and its backdrop covers the editor).
+  FxEffectPickerPopupControl* mFxAddPopup = nullptr;
   BpmControl* mBpmControl = nullptr;
   std::atomic<double> mCurrentBpm{120.0};
 

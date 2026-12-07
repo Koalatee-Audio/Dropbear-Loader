@@ -29,6 +29,10 @@ struct CompressorParams
 class CompressorEffect final : public IEffect
 {
 public:
+  /** Metadata for the pedal-board add menu. */
+  static constexpr EffectCategory Category = EffectCategory::Dynamics;
+  static constexpr const char* DisplayName = "Compressor";
+
   explicit CompressorEffect(const CompressorParams& p) : mParams(p) {}
 
   EffectType Type() const override { return EffectType::Compressor; }
