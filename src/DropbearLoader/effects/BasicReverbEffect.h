@@ -1,0 +1,198 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include "IEffect.h"
+
+enum class BasicReverbMode : int
+{
+  Spring = 0,
+  Hall = 1,
+  Plate = 2,
+};
+
+inline const char* BasicReverbModeLabel(BasicReverbMode m)
+{
+  switch (m)
+  {
+    case BasicReverbMode::Spring: return "SPRING";
+    case BasicReverbMode::Hall: return "HALL";
+    case BasicReverbMode::Plate: return "PLATE";
+  }
+  return "HALL";
+}
+
+struct BasicReverbParams
+{
+  BasicReverbMode mode = BasicReverbMode::Hall;
+  double reverb = 0.35; // 0..1, amount added (not dry/wet mix in the usual sense; we add wet)
+};
+
+class BasicReverbEffect final : public IEffect
+{
+public:
+  static constexpr EffectCategory Category = EffectCategory::Reverb;
+  static constexpr const char* DisplayName = "Reverb";
+
+  explicit BasicReverbEffect(const BasicReverbParams& p) : mParams(p) {}
+
+  EffectType Type() const override { return EffectType::BasicReverb; }
+
+  void Reset(double sampleRate, int /*maxBlockSize*/) override
+  {
+    mSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+    InitDelays();
+    Flush();
+  }
+
+  void Flush() override
+  {
+    for (auto& c : mComb) std::fill(c.buf.begin(), c.buf.end(), 0.0);
+    for (auto& a : mAllpass) std::fill(a.buf.begin(), a.buf.end(), 0.0);
+    for (auto& c : mComb) c.idx = 0;
+    for (auto& a : mAllpass) a.idx = 0;
+  }
+
+  void SetParams(const BasicReverbParams& p)
+  {
+    mParams = p;
+    // Recalc feedback/damping when mode changes
+    UpdateModeParams();
+  }
+
+  const BasicReverbParams& Params() const { return mParams; }
+
+  void Process(iplug::sample** buffers, int numBuffers, int nFrames) override
+  {
+    if (!buffers || numBuffers <= 0 || nFrames <= 0) return;
+    const double amount = std::clamp(mParams.reverb, 0.0, 1.0);
+    if (amount <= 0.0001) return;
+
+    UpdateModeParams();
+
+    for (int b = 0; b < numBuffers; b++)
+    {
+      iplug::sample* buf = buffers[b];
+      if (!buf) continue;
+      for (int i = 0; i < nFrames; i++)
+      {
+        const double input = static_cast<double>(buf[i]);
+        double out = 0.0;
+        // Comb filters
+        for (int c = 0; c < kNumCombs; c++)
+        {
+          Comb& comb = mComb[static_cast<size_t>(c)];
+          const double y = comb.buf[static_cast<size_t>(comb.idx)];
+          comb.filterstore = y * (1.0 - mDamping) + comb.filterstore * mDamping;
+          comb.buf[static_cast<size_t>(comb.idx)] = input + comb.filterstore * mFeedback[c];
+          comb.idx++;
+          if (comb.idx >= comb.size) comb.idx = 0;
+          out += y;
+        }
+        out /= static_cast<double>(kNumCombs);
+        // Allpass filters
+        for (int a = 0; a < kNumAllpasses; a++)
+        {
+          Allpass& ap = mAllpass[static_cast<size_t>(a)];
+          const double bufout = ap.buf[static_cast<size_t>(ap.idx)];
+          const double y = -out + bufout;
+          ap.buf[static_cast<size_t>(ap.idx)] = out + bufout * 0.5;
+          ap.idx++;
+          if (ap.idx >= ap.size) ap.idx = 0;
+          out = y;
+        }
+        // Add reverb (not wet/dry mix replacing dry): output = dry + wet*amount
+        buf[i] = static_cast<iplug::sample>(input + out * amount);
+      }
+    }
+  }
+
+private:
+  struct Comb { std::vector<double> buf; int idx = 0; int size = 1; double filterstore = 0.0; };
+  struct Allpass { std::vector<double> buf; int idx = 0; int size = 1; };
+
+  static constexpr int kNumCombs = 4;
+  static constexpr int kNumAllpasses = 2;
+
+  void InitDelays()
+  {
+    const double sr = mSampleRate;
+    // Base delay lengths (in samples) tuned roughly per mode
+    int combSizes[kNumCombs];
+    int apSizes[kNumAllpasses];
+    if (mParams.mode == BasicReverbMode::Spring)
+    {
+      combSizes[0] = static_cast<int>(sr * 0.0297);
+      combSizes[1] = static_cast<int>(sr * 0.0371);
+      combSizes[2] = static_cast<int>(sr * 0.0411);
+      combSizes[3] = static_cast<int>(sr * 0.0437);
+      apSizes[0] = static_cast<int>(sr * 0.0050);
+      apSizes[1] = static_cast<int>(sr * 0.0017);
+      mDamping = 0.7;
+    }
+    else if (mParams.mode == BasicReverbMode::Plate)
+    {
+      combSizes[0] = static_cast<int>(sr * 0.0253);
+      combSizes[1] = static_cast<int>(sr * 0.0319);
+      combSizes[2] = static_cast<int>(sr * 0.0337);
+      combSizes[3] = static_cast<int>(sr * 0.0389);
+      apSizes[0] = static_cast<int>(sr * 0.0047);
+      apSizes[1] = static_cast<int>(sr * 0.0015);
+      mDamping = 0.5;
+    }
+    else // Hall
+    {
+      combSizes[0] = static_cast<int>(sr * 0.0462);
+      combSizes[1] = static_cast<int>(sr * 0.0580);
+      combSizes[2] = static_cast<int>(sr * 0.0637);
+      combSizes[3] = static_cast<int>(sr * 0.0741);
+      apSizes[0] = static_cast<int>(sr * 0.0051);
+      apSizes[1] = static_cast<int>(sr * 0.0019);
+      mDamping = 0.3;
+    }
+    for (int c = 0; c < kNumCombs; c++)
+    {
+      mComb[c].size = std::max(8, combSizes[c]);
+      mComb[c].buf.assign(static_cast<size_t>(mComb[c].size), 0.0);
+      mComb[c].idx = 0;
+      mComb[c].filterstore = 0.0;
+    }
+    for (int a = 0; a < kNumAllpasses; a++)
+    {
+      mAllpass[a].size = std::max(8, apSizes[a]);
+      mAllpass[a].buf.assign(static_cast<size_t>(mAllpass[a].size), 0.0);
+      mAllpass[a].idx = 0;
+    }
+  }
+
+  void UpdateModeParams()
+  {
+    // Adjust feedback based on mode (keeps reverb time reasonable)
+    if (mParams.mode == BasicReverbMode::Spring)
+    {
+      mFeedback = {0.72, 0.74, 0.75, 0.76};
+      mDamping = 0.75;
+    }
+    else if (mParams.mode == BasicReverbMode::Plate)
+    {
+      mFeedback = {0.78, 0.80, 0.81, 0.82};
+      mDamping = 0.55;
+    }
+    else
+    {
+      mFeedback = {0.82, 0.84, 0.85, 0.86};
+      mDamping = 0.35;
+    }
+  }
+
+  BasicReverbParams mParams;
+  double mSampleRate = 48000.0;
+  double mDamping = 0.5;
+  std::array<double, kNumCombs> mFeedback = {0.8, 0.8, 0.8, 0.8};
+  std::array<Comb, kNumCombs> mComb;
+  std::array<Allpass, kNumAllpasses> mAllpass;
+};

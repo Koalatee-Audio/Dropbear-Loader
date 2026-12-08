@@ -56,7 +56,7 @@ struct DigitalDelayParams
 {
   double timeMs = 375.0;      // 1..3000 ms
   double feedback = 0.35;     // 0..0.95
-  double level = 0.5;         // wet level 0..1
+  double level = 0.5;         // dry/wet mix (0 = dry, 1 = wet)
 };
 
 /** Serializable params for Tempo Digital Delay. */
@@ -64,7 +64,7 @@ struct TempoDigitalDelayParams
 {
   DelaySubdivision subdivision = DelaySubdivision::Eighth;
   double feedback = 0.35;     // 0..0.95
-  double level = 0.5;         // wet level 0..1
+  double level = 0.5;         // dry/wet mix (0 = dry, 1 = wet)
 };
 
 /**
@@ -152,7 +152,7 @@ private:
   std::vector<int> mWritePos;
 };
 
-/** Digital Delay: LEVEL, FEEDBACK, TIME (ms). */
+/** Digital Delay: MIX, FEEDBACK, TIME (ms). */
 class DigitalDelayEffect final : public IEffect
 {
 public:
@@ -184,7 +184,7 @@ private:
   SimpleDelayLine mDelay;
 };
 
-/** Tempo Digital Delay: LEVEL, FEEDBACK, subdivision of BPM. */
+/** Tempo Digital Delay: MIX, FEEDBACK, subdivision of BPM. */
 class TempoDigitalDelayEffect final : public IEffect
 {
 public:

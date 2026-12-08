@@ -468,11 +468,7 @@ effects inside each chain* is free.
 - All chains start disabled. Available effect types (in `AvailableEffects()`):
   **Compressor** (Dynamics), **Digital Delay** (Delay), **Tempo Digital Delay**
   (Delay), **Convolution Reverb** (Reverb). **Compressor** wraps `BandCompressor`.
-  **Digital Delay** is a simple stereo/multi-buffer delay with **LEVEL**,
-  **FEEDBACK** and **TIME** (1–3000 ms). **Tempo Digital Delay** uses the app/host
-  BPM: **LEVEL**, **FEEDBACK** and **SUBDIVISION** (`1/4, 1/8, 1/8D, 1/8T, 1/16`),
-  with delay time computed from `SetTempo(bpm)` pushed each audio block. Delays use
-  a reusable core (`SimpleDelayLine` / `DigitalDelayEffect.h`).
+  **Digital Delay** is a simple stereo/multi-buffer delay with **MIX** (dry/wet), **FEEDBACK** and **TIME** (1–3000 ms). **Tempo Digital Delay** uses the app/host BPM: **MIX** (dry/wet), **FEEDBACK** and **SUBDIVISION** (`1/4, 1/8, 1/8D, 1/8T, 1/16`), with delay time computed from `SetTempo(bpm)` pushed each audio block. Delays use a reusable core (`SimpleDelayLine` / `DigitalDelayEffect.h`).
   **Convolution Reverb** performs genuine streaming FIR convolution from a WAV
   impulse response held in the node's `irPath`; the always-on-screen final Reverb
   IR stage remains a separate post-amp room simulation. A Convolution Reverb node
@@ -501,9 +497,7 @@ effects inside each chain* is free.
   on the right, sorted by display name. Categories and display names live on the
   effect classes; the picker is built from `AvailableEffects()`. The front slot
   inserts at the chain start, the end slot appends. Knobs respond to vertical
-  drag, wheel and double-click (reset); the Convolution Reverb pedal has a LOAD
-  IR strip. The cog is inert while a chain is disabled (the left toggle enables
-  it first). Adding a pedal implicitly enables the chain.
+  drag, wheel and double-click (reset); the IR Reverb (Convolution Reverb) pedal has a LOAD IR strip. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
 - Chain edits are staged on the UI thread (`FxPendingEdit`) and applied at the top
   of `ProcessBlock()` so runtime effects/node vectors are never mutated by the UI
   thread mid-block. WAV decoding happens on the UI thread; only the decoded

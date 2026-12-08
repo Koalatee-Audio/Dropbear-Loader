@@ -160,6 +160,11 @@ inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
       if (!WriteDouble(chunk, tp->feedback)) return false;
       if (!WriteDouble(chunk, tp->level)) return false;
     }
+    else if (const auto* brp = std::get_if<BasicReverbParams>(&node.params))
+    {
+      if (!WriteInt(chunk, static_cast<int>(brp->mode))) return false;
+      if (!WriteDouble(chunk, brp->reverb)) return false;
+    }
     else
     {
       return false;
@@ -216,6 +221,17 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       if (!ReadDouble(chunk, pos, tp.feedback)) return false;
       if (!ReadDouble(chunk, pos, tp.level)) return false;
       chain.nodes.push_back(MakeEffectNode(tp, en));
+    }
+    else if (t == static_cast<int>(EffectType::BasicReverb))
+    {
+      BasicReverbParams brp;
+      int mode = 0;
+      if (!ReadInt(chunk, pos, mode)) return false;
+      mode = std::clamp(mode, 0, 2);
+      brp.mode = static_cast<BasicReverbMode>(mode);
+      if (!ReadDouble(chunk, pos, brp.reverb)) return false;
+      brp.reverb = std::clamp(brp.reverb, 0.0, 1.0);
+      chain.nodes.push_back(MakeEffectNode(brp, en));
     }
     else
     {

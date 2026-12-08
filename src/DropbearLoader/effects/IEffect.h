@@ -17,6 +17,7 @@ enum class EffectType : int
   ConvolutionReverb = 2,
   DigitalDelay = 3,
   TempoDigitalDelay = 4,
+  BasicReverb = 5,
 };
 
 /**

@@ -80,6 +80,7 @@ iplug_add_plugin(DropbearLoader
     effects/CompressorEffect.h
     effects/ConvolutionReverbEffect.h
     effects/DigitalDelayEffect.h
+    effects/BasicReverbEffect.h
     resources/resource.h
   RESOURCES
     resources/fonts/ibm-plex-sans-medium.ttf

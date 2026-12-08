@@ -92,10 +92,19 @@ inline const std::vector<FxKnobSpec>& ReverbKnobs()
   return specs;
 }
 
+inline const std::vector<FxKnobSpec>& BasicReverbKnobs()
+{
+  static const std::vector<FxKnobSpec> specs = {
+    {"MODE", 0.0, 2.0, 1.0, "revmode"},
+    {"REVERB", 0.0, 100.0, 35.0, "%"},
+  };
+  return specs;
+}
+
 inline const std::vector<FxKnobSpec>& DigitalDelayKnobs()
 {
   static const std::vector<FxKnobSpec> specs = {
-    {"LEVEL", 0.0, 100.0, 50.0, "%"},
+    {"MIX", 0.0, 100.0, 50.0, "%"},
     {"FEEDBACK", 0.0, 95.0, 35.0, "%"},
     {"TIME", 1.0, 3000.0, 375.0, "ms"},
   };
@@ -105,9 +114,9 @@ inline const std::vector<FxKnobSpec>& DigitalDelayKnobs()
 inline const std::vector<FxKnobSpec>& TempoDigitalDelayKnobs()
 {
   static const std::vector<FxKnobSpec> specs = {
-    {"LEVEL", 0.0, 100.0, 50.0, "%"},
+    {"MIX", 0.0, 100.0, 50.0, "%"},
     {"FEEDBACK", 0.0, 95.0, 35.0, "%"},
-    // TIME is replaced by subdivision selector in UI (handled specially)
+    // TIME replaced by subdivision selector in UI
     {"SUBDIV", 0.0, 4.0, 1.0, "sub"},
   };
   return specs;
@@ -134,6 +143,8 @@ inline const std::vector<FxEffectDescriptor>& AvailableEffects()
       []() { return MakeEffectNode(DigitalDelayParams{}, true); } },
     { TempoDigitalDelayEffect::DisplayName, TempoDigitalDelayEffect::Category,
       []() { return MakeEffectNode(TempoDigitalDelayParams{}, true); } },
+    { BasicReverbEffect::DisplayName, BasicReverbEffect::Category,
+      []() { return MakeEffectNode(BasicReverbParams{}, true); } },
     { ConvolutionReverbEffect::DisplayName, ConvolutionReverbEffect::Category,
       []() { return MakeEffectNode(ConvolutionReverbParams{}, true); } },
   };
@@ -145,23 +156,26 @@ inline const std::vector<FxKnobSpec>& KnobSpecs(const EffectNode& node)
   if (std::holds_alternative<CompressorParams>(node.params)) return CompressorKnobs();
   if (std::holds_alternative<ConvolutionReverbParams>(node.params)) return ReverbKnobs();
   if (std::holds_alternative<DigitalDelayParams>(node.params)) return DigitalDelayKnobs();
-  return TempoDigitalDelayKnobs();
+  if (std::holds_alternative<TempoDigitalDelayParams>(node.params)) return TempoDigitalDelayKnobs();
+  return BasicReverbKnobs();
 }
 
 inline const char* EffectShortName(const EffectNode& node)
 {
   if (std::holds_alternative<CompressorParams>(node.params)) return "COMP";
-  if (std::holds_alternative<ConvolutionReverbParams>(node.params)) return "VERB";
+  if (std::holds_alternative<ConvolutionReverbParams>(node.params)) return "IRVB";
   if (std::holds_alternative<DigitalDelayParams>(node.params)) return "DLY";
-  return "TDLY";
+  if (std::holds_alternative<TempoDigitalDelayParams>(node.params)) return "TDLY";
+  return "RVRB";
 }
 
 inline const char* EffectLongName(const EffectNode& node)
 {
   if (std::holds_alternative<CompressorParams>(node.params)) return "COMPRESSOR";
-  if (std::holds_alternative<ConvolutionReverbParams>(node.params)) return "CONVOLUTION REVERB";
+  if (std::holds_alternative<ConvolutionReverbParams>(node.params)) return "IR REVERB";
   if (std::holds_alternative<DigitalDelayParams>(node.params)) return "DIGITAL DELAY";
-  return "TEMPO DIGITAL DELAY";
+  if (std::holds_alternative<TempoDigitalDelayParams>(node.params)) return "TEMPO DIGITAL DELAY";
+  return "REVERB";
 }
 
 inline double ReadKnob(const EffectNode& node, int index)
@@ -201,6 +215,14 @@ inline double ReadKnob(const EffectNode& node, int index)
       case 0: return tp->level * 100.0;
       case 1: return tp->feedback * 100.0;
       case 2: return static_cast<double>(static_cast<int>(tp->subdivision));
+    }
+  }
+  else if (const auto* brp = std::get_if<BasicReverbParams>(&node.params))
+  {
+    switch (index)
+    {
+      case 0: return static_cast<double>(static_cast<int>(brp->mode));
+      case 1: return brp->reverb * 100.0;
     }
   }
   return 0.0;
@@ -249,6 +271,14 @@ inline void WriteKnob(EffectNode& node, int index, double value)
       case 2: tp->subdivision = static_cast<DelaySubdivision>(std::clamp(static_cast<int>(std::lround(value)), 0, 4)); break;
     }
   }
+  else if (auto* brp = std::get_if<BasicReverbParams>(&node.params))
+  {
+    switch (index)
+    {
+      case 0: brp->mode = static_cast<BasicReverbMode>(std::clamp(static_cast<int>(std::lround(value)), 0, 2)); break;
+      case 1: brp->reverb = value / 100.0; break;
+    }
+  }
 }
 
 inline void FormatKnob(WDL_String& out, double value, const FxKnobSpec& spec)
@@ -257,6 +287,12 @@ inline void FormatKnob(WDL_String& out, double value, const FxKnobSpec& spec)
   {
     const int si = std::clamp(static_cast<int>(std::lround(value)), 0, 4);
     out.Set(DelaySubdivisionLabel(static_cast<DelaySubdivision>(si)));
+    return;
+  }
+  if (std::strcmp(spec.unit, "revmode") == 0)
+  {
+    const int mi = std::clamp(static_cast<int>(std::lround(value)), 0, 2);
+    out.Set(BasicReverbModeLabel(static_cast<BasicReverbMode>(mi)));
     return;
   }
   if (std::strcmp(spec.unit, ":1") == 0)
@@ -447,7 +483,6 @@ public:
           if (hit.index >= 0 && hit.index < static_cast<int>(specs.size()) &&
               std::strcmp(specs[static_cast<size_t>(hit.index)].unit, "sub") == 0)
           {
-            // Click cycles subdivision (more reliable than wheel/drag)
             const double cur = ReadKnob(chain->nodes[static_cast<size_t>(hit.pedal)], hit.index);
             const int next = (static_cast<int>(std::lround(cur)) >= 4) ? 0 : (static_cast<int>(std::lround(cur)) + 1);
             EffectChain edited = CopyDescription(*chain);
@@ -460,6 +495,30 @@ public:
             mDragPedal = hit.pedal;
             mDragKnob = hit.index;
             mDragStartValue = ReadKnob(chain->nodes[static_cast<size_t>(hit.pedal)], hit.index);
+          }
+        }
+        break;
+      }
+      case Hit::ReverbModePrev:
+      case Hit::ReverbModeNext:
+      {
+        if (chain && hit.pedal >= 0 && hit.pedal < static_cast<int>(chain->nodes.size()) && hit.index >= 0)
+        {
+          const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(hit.pedal)]);
+          if (hit.index < static_cast<int>(specs.size()))
+          {
+            const FxKnobSpec& spec = specs[static_cast<size_t>(hit.index)];
+            const double cur = ReadKnob(chain->nodes[static_cast<size_t>(hit.pedal)], hit.index);
+            int curi = static_cast<int>(std::lround(cur));
+            const int imin = static_cast<int>(std::lround(spec.minValue));
+            const int imax = static_cast<int>(std::lround(spec.maxValue));
+            int nexti = curi;
+            if (hit.action == Hit::ReverbModePrev) nexti = (curi <= imin) ? imax : (curi - 1);
+            else nexti = (curi >= imax) ? imin : (curi + 1);
+            EffectChain edited = CopyDescription(*chain);
+            WriteKnob(edited.nodes[static_cast<size_t>(hit.pedal)], hit.index, static_cast<double>(nexti));
+            CommitEdit(edited, false);
+            SetDirty(false);
           }
         }
         break;
@@ -633,7 +692,9 @@ private:
     MoveRight,
     AddFront,
     AddEnd,
-    LoadIR
+    LoadIR,
+    ReverbModePrev,
+    ReverbModeNext
   };
 
   struct HitResult
@@ -801,28 +862,99 @@ private:
         if (ir.Contains(lx, ly)) { result.action = Hit::LoadIR; return result; }
       }
       const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(i)]);
-      for (int k = 0; k < static_cast<int>(specs.size()); k++)
+      if (std::holds_alternative<BasicReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
-        const float cols = 2.f, cellW = (pl.W() - kKnobPad * 2.f) / cols;
-        const int col = k % 2, rowk = k / 2;
-        const IRECT kc(pl.L + kKnobPad + static_cast<float>(col) * cellW,
-                       pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH,
-                       pl.L + kKnobPad + static_cast<float>(col) * cellW + cellW,
-                       pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH + kKnobCellH);
-        if (kc.Contains(lx, ly))
+        // Reverb knob row (top)
+        const IRECT revCell(pl.L + 22.f, pl.T + 38.f, pl.R - 22.f, pl.T + 118.f);
+        if (revCell.Contains(lx, ly) && specs.size() > 1)
         {
-          const float cy = kc.T + 15.f;
-          const float r = kKnobRadius;
-          const IRECT valRect(kc.L, cy + r + 16.f, kc.R, cy + r + 31.f);
-          if (valRect.Contains(lx, ly))
+          const float cy = revCell.T + 15.f * 1.6f;
+          const float r = kKnobRadius * 1.6f;
+          const IRECT valRect(revCell.L, cy + r + 16.f, revCell.R, cy + r + 31.f);
+          if (valRect.Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = 1; return result; }
+          result.action = Hit::Knob; result.index = 1; return result;
+        }
+        // Mode row (bottom)
+        const IRECT modeCell(pl.L + 8.f, pl.T + 124.f, pl.R - 8.f, pl.T + 170.f);
+        if (modeCell.Contains(lx, ly) && specs.size() > 0)
+        {
+          const IRECT strip(modeCell.L + 4.f, modeCell.T + 6.f, modeCell.R - 4.f, modeCell.T + 44.f);
+          const IRECT leftBtn(strip.L, strip.T, strip.L + 26.f, strip.B);
+          const IRECT rightBtn(strip.R - 26.f, strip.T, strip.R, strip.B);
+          if (leftBtn.Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 0; return result; }
+          if (rightBtn.Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 0; return result; }
+          return result;
+        }
+      }
+      else if (std::holds_alternative<TempoDigitalDelayParams>(chain->nodes[static_cast<size_t>(i)].params))
+      {
+        // top two knobs
+        if (specs.size() >= 2)
+        {
+          const float cols = 2.f, cellW = (pl.W() - kKnobPad * 2.f) / cols;
+          for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
           {
-            result.action = Hit::KnobEdit;
+            const int col = k % 2;
+            const IRECT kc(pl.L + kKnobPad + static_cast<float>(col) * cellW, pl.T + kKnobTop,
+                           pl.L + kKnobPad + static_cast<float>(col + 1) * cellW, pl.T + kKnobTop + kKnobCellH);
+            if (kc.Contains(lx, ly))
+            {
+              const float cy = kc.T + 15.f;
+              const float r = kKnobRadius;
+              const IRECT valRect(kc.L, cy + r + 16.f, kc.R, cy + r + 31.f);
+              if (valRect.Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = k; return result; }
+              result.action = Hit::Knob; result.index = k; return result;
+            }
+          }
+        }
+        if (specs.size() > 2)
+        {
+          const IRECT subCell(pl.L + 8.f, pl.T + kKnobTop + kKnobCellH + 6.f, pl.R - 8.f, pl.T + kKnobTop + kKnobCellH + 46.f);
+          if (subCell.Contains(lx, ly))
+          {
+            const IRECT strip(subCell.L + 4.f, subCell.T + 6.f, subCell.R - 4.f, subCell.T + 44.f);
+            const IRECT leftBtn(strip.L, strip.T, strip.L + 26.f, strip.B);
+            const IRECT rightBtn(strip.R - 26.f, strip.T, strip.R, strip.B);
+            if (leftBtn.Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 2; return result; }
+            if (rightBtn.Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 2; return result; }
+            return result;
+          }
+        }
+      }
+      else
+      {
+        for (int k = 0; k < static_cast<int>(specs.size()); k++)
+        {
+          const float cols = 2.f, cellW = (pl.W() - kKnobPad * 2.f) / cols;
+          const int col = k % 2, rowk = k / 2;
+          const IRECT kc(pl.L + kKnobPad + static_cast<float>(col) * cellW,
+                         pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH,
+                         pl.L + kKnobPad + static_cast<float>(col) * cellW + cellW,
+                         pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH + kKnobCellH);
+          if (kc.Contains(lx, ly))
+          {
+            if (std::strcmp(specs[static_cast<size_t>(k)].unit, "revmode") == 0 || std::strcmp(specs[static_cast<size_t>(k)].unit, "sub") == 0)
+            {
+              const IRECT strip(kc.L + 4.f, kc.T + 6.f, kc.R - 4.f, kc.T + 44.f);
+              const IRECT leftBtn(strip.L, strip.T, strip.L + 24.f, strip.B);
+              const IRECT rightBtn(strip.R - 24.f, strip.T, strip.R, strip.B);
+              if (leftBtn.Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
+              if (rightBtn.Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
+              return result;
+            }
+            const float cy = kc.T + 15.f;
+            const float r = kKnobRadius;
+            const IRECT valRect(kc.L, cy + r + 16.f, kc.R, cy + r + 31.f);
+            if (valRect.Contains(lx, ly))
+            {
+              result.action = Hit::KnobEdit;
+              result.index = k;
+              return result;
+            }
+            result.action = Hit::Knob;
             result.index = k;
             return result;
           }
-          result.action = Hit::Knob;
-          result.index = k;
-          return result;
         }
       }
       return result;
@@ -845,6 +977,7 @@ private:
   {
     const bool compressor = std::holds_alternative<CompressorParams>(node.params);
     const bool isReverb = std::holds_alternative<ConvolutionReverbParams>(node.params);
+    const bool isAnyReverb = isReverb || std::holds_alternative<BasicReverbParams>(node.params);
     IColor body = FxBoardColors::kDelay;
     IColor bodyDark = FxBoardColors::kDelayDark;
     IColor accent = FxBoardColors::kDelayAccent;
@@ -854,7 +987,7 @@ private:
       bodyDark = FxBoardColors::kCompressorDark;
       accent = FxBoardColors::kCompressorAccent;
     }
-    else if (isReverb)
+    else if (isAnyReverb)
     {
       body = FxBoardColors::kReverb;
       bodyDark = FxBoardColors::kReverbDark;
@@ -877,10 +1010,42 @@ private:
     g.DrawText(mNameText, EffectShortName(node),
                IRECT(pedal.L + 10.f, pedal.T + 16.f, pedal.R - 10.f, pedal.T + 36.f));
 
-    // Knobs.
+    // Knobs/layout
     const auto& specs = KnobSpecs(node);
-    for (int k = 0; k < static_cast<int>(specs.size()); k++)
-      DrawKnob(g, KnobRect(pedal, k), node, k, specs[static_cast<size_t>(k)]);
+    if (std::holds_alternative<BasicReverbParams>(node.params))
+    {
+      // Row 1: REVERB knob centered, larger (top)
+      const IRECT revCell(pedal.L + 22.f, pedal.T + 38.f, pedal.R - 22.f, pedal.T + 118.f);
+      if (specs.size() > 1) DrawKnob(g, revCell, node, 1, specs[1], 1.6f);
+      // Row 2: MODE split (full width, below)
+      const IRECT modeCell(pedal.L + 8.f, pedal.T + 124.f, pedal.R - 8.f, pedal.T + 170.f);
+      if (specs.size() > 0) DrawKnob(g, modeCell, node, 0, specs[0], 1.0f);
+    }
+    else if (std::holds_alternative<TempoDigitalDelayParams>(node.params))
+    {
+      // LEVEL, FEEDBACK as knobs on top row(s), SUBDIV full width below
+      if (specs.size() >= 2)
+      {
+        const float cols = 2.f, cellW = (pedal.W() - kKnobPad * 2.f) / cols;
+        for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
+        {
+          const int col = k % 2;
+          const IRECT kc(pedal.L + kKnobPad + static_cast<float>(col) * cellW, pedal.T + kKnobTop,
+                         pedal.L + kKnobPad + static_cast<float>(col + 1) * cellW, pedal.T + kKnobTop + kKnobCellH);
+          DrawKnob(g, kc, node, k, specs[static_cast<size_t>(k)]);
+        }
+      }
+      if (specs.size() > 2)
+      {
+        const IRECT subCell(pedal.L + 8.f, pedal.T + kKnobTop + kKnobCellH + 6.f, pedal.R - 8.f, pedal.T + kKnobTop + kKnobCellH + 46.f);
+        DrawKnob(g, subCell, node, 2, specs[2], 1.0f);
+      }
+    }
+    else
+    {
+      for (int k = 0; k < static_cast<int>(specs.size()); k++)
+        DrawKnob(g, KnobRect(pedal, k), node, k, specs[static_cast<size_t>(k)]);
+    }
 
     // Convolution reverb IR strip.
     if (isReverb)
@@ -913,21 +1078,45 @@ private:
     g.DrawCircle(node.enabled ? accent : FxBoardColors::kKnobRing, foot.MW(), foot.MH(), 15.f, nullptr, 2.f);
   }
 
-  void DrawKnob(IGraphics& g, const IRECT& cell, const EffectNode& node, int index, const FxKnobSpec& spec)
+  void DrawSplitStep(IGraphics& g, const IRECT& rect, const char* label, const char* valueText)
+  {
+    const float r = 4.f;
+    g.FillRoundRect(FxBoardColors::kKnob, rect, r);
+    g.DrawRoundRect(FxBoardColors::kKnobRing, rect, r, nullptr, 1.f);
+    const IRECT leftBtn(rect.L, rect.T, rect.L + 26.f, rect.B);
+    const IRECT rightBtn(rect.R - 26.f, rect.T, rect.R, rect.B);
+    g.DrawLine(FxBoardColors::kKnobRing, leftBtn.R, rect.T + 4.f, leftBtn.R, rect.B - 4.f, nullptr, 1.f);
+    g.DrawLine(FxBoardColors::kKnobRing, rightBtn.L, rect.T + 4.f, rightBtn.L, rect.B - 4.f, nullptr, 1.f);
+    g.DrawText(mArrowText, ICON_FAU_CARET_LEFT, leftBtn);
+    g.DrawText(mValueText, valueText, IRECT(leftBtn.R, rect.T, rightBtn.L, rect.B));
+    g.DrawText(mArrowText, ICON_FAU_CARET_RIGHT, rightBtn);
+    if (label && label[0])
+      g.DrawText(mSmallText, label, IRECT(rect.L, rect.B + 2.f, rect.R, rect.B + 16.f));
+  }
+
+  void DrawKnob(IGraphics& g, const IRECT& cell, const EffectNode& node, int index, const FxKnobSpec& spec, float radiusScale = 1.0f)
   {
     const double value = ReadKnob(node, index);
+
+    if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
+    {
+      const IRECT strip(cell.L + 4.f, cell.T + 6.f, cell.R - 4.f, cell.T + 44.f);
+      WDL_String formatted;
+      FormatKnob(formatted, value, spec);
+      DrawSplitStep(g, strip, spec.label, formatted.Get());
+      return;
+    }
+
     const double norm = (spec.maxValue > spec.minValue)
                           ? std::clamp((value - spec.minValue) / (spec.maxValue - spec.minValue), 0.0, 1.0)
                           : 0.0;
     const float cx = cell.MW();
-    const float cy = cell.T + 15.f;
-    const float r = kKnobRadius;
+    const float cy = cell.T + 15.f * radiusScale;
+    const float r = kKnobRadius * radiusScale;
 
     g.FillCircle(FxBoardColors::kKnob, cx, cy, r, nullptr);
     g.DrawCircle(FxBoardColors::kKnobRing, cx, cy, r, nullptr, 2.f);
 
-    // Pointer from -135 deg to +135 deg, drawn with explicit trig so the
-    // control does not depend on the backend's arc angle convention.
     const double angle = (-135.0 + 270.0 * norm) * 3.141592653589793 / 180.0;
     const float px = cx + static_cast<float>(std::sin(angle)) * (r - 4.f);
     const float py = cy - static_cast<float>(std::cos(angle)) * (r - 4.f);
@@ -1036,13 +1225,13 @@ private:
   IText mTrashText;
   void OpenKnobTextEntry(int pedal, int knob)
   {
+    if (!mCallbacks.commit) return;
     const EffectChain* chain = &mView;
     if (!chain || pedal < 0 || pedal >= static_cast<int>(chain->nodes.size()))
       return;
     const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(pedal)]);
     if (knob < 0 || knob >= static_cast<int>(specs.size()))
       return;
-
     mEditPedal = pedal;
     mEditKnob = knob;
 
@@ -1053,24 +1242,41 @@ private:
     const float gap = 8.f;
     const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
     const float itemW = pedalW + gap;
-    const int frontSlots = (chain->nodes.empty() ? 0 : (static_cast<int>(chain->nodes.size()) > 0 && static_cast<int>(chain->nodes.size()) < kMaxNodes ? 1 : 0)); // same calc as draw
-    // recompute frontSlots same way
     const int cnt = static_cast<int>(chain->nodes.size());
     const int fSlots = (cnt > 0 && cnt < kMaxNodes) ? 1 : 0;
     const float xPedal = row.L + static_cast<float>(fSlots + pedal) * itemW - mScrollX;
     const IRECT pedalRect(xPedal, row.T, xPedal + pedalW, row.B);
-    const IRECT cell = KnobRect(pedalRect, knob);
-    const float cy = cell.T + 15.f;
-    const float r = kKnobRadius;
-    const IRECT valRect(cell.L, cy + r + 16.f, cell.R, cy + r + 31.f);
 
+    IRECT valRect;
     const FxKnobSpec& spec = specs[static_cast<size_t>(knob)];
+    if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
+    {
+      return; // no text entry for split controls
+    }
+    if (std::holds_alternative<BasicReverbParams>(chain->nodes[static_cast<size_t>(pedal)].params))
+    {
+      if (knob == 1) { const IRECT revCell(pedalRect.L + 22.f, pedalRect.T + 38.f, pedalRect.R - 22.f, pedalRect.T + 118.f); const float cy = revCell.T + 15.f * 1.6f; const float r = kKnobRadius * 1.6f; valRect = IRECT(revCell.L, cy + r + 16.f, revCell.R, cy + r + 31.f); }
+      else return;
+    }
+    else
+    {
+      const IRECT cell = KnobRect(pedalRect, knob);
+      const float cy = cell.T + 15.f;
+      const float r = kKnobRadius;
+      valRect = IRECT(cell.L, cy + r + 16.f, cell.R, cy + r + 31.f);
+    }
+
     const double v = ReadKnob(chain->nodes[static_cast<size_t>(pedal)], knob);
     WDL_String current;
     if (std::strcmp(spec.unit, "sub") == 0)
     {
       const int si = std::clamp(static_cast<int>(std::lround(v)), 0, 4);
       current.Set(DelaySubdivisionLabel(static_cast<DelaySubdivision>(si)));
+    }
+    else if (std::strcmp(spec.unit, "revmode") == 0)
+    {
+      const int mi = std::clamp(static_cast<int>(std::lround(v)), 0, 2);
+      current.Set(BasicReverbModeLabel(static_cast<BasicReverbMode>(mi)));
     }
     else if (std::strcmp(spec.unit, ":1") == 0)
       current.SetFormatted(64, "%.1f", v);
@@ -1085,7 +1291,7 @@ private:
     {
       const auto& node = chain->nodes[static_cast<size_t>(pedal)];
       if (std::holds_alternative<CompressorParams>(node.params)) teBg = FxBoardColors::kCompressor;
-      else if (std::holds_alternative<ConvolutionReverbParams>(node.params)) teBg = FxBoardColors::kReverb;
+      else if (std::holds_alternative<ConvolutionReverbParams>(node.params) || std::holds_alternative<BasicReverbParams>(node.params)) teBg = FxBoardColors::kReverb;
       else teBg = FxBoardColors::kDelay;
     }
     const IText entryText = IText(12.f, EAlign::Center, FxBoardColors::kText).WithTEColors(teBg, FxBoardColors::kText);

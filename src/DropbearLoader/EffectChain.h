@@ -11,6 +11,7 @@
 #include "effects/CompressorEffect.h"
 #include "effects/ConvolutionReverbEffect.h"
 #include "effects/DigitalDelayEffect.h"
+#include "effects/BasicReverbEffect.h"
 
 /**
  * The parameters of a single effect node. Adding a third effect type means
@@ -18,7 +19,7 @@
  * case in EffectTypeOf(), CreateEffect()/ApplyEffectParams() and the
  * StateFormat read/write.
  */
-using EffectParams = std::variant<CompressorParams, ConvolutionReverbParams, DigitalDelayParams, TempoDigitalDelayParams>;
+using EffectParams = std::variant<CompressorParams, ConvolutionReverbParams, DigitalDelayParams, TempoDigitalDelayParams, BasicReverbParams>;
 
 /**
  * Pure description of one slot in a chain. It carries no DSP state, so it can be
@@ -44,7 +45,8 @@ inline EffectType EffectTypeOf(const EffectParams& params)
   if (std::holds_alternative<CompressorParams>(params)) return EffectType::Compressor;
   if (std::holds_alternative<ConvolutionReverbParams>(params)) return EffectType::ConvolutionReverb;
   if (std::holds_alternative<DigitalDelayParams>(params)) return EffectType::DigitalDelay;
-  return EffectType::TempoDigitalDelay;
+  if (std::holds_alternative<TempoDigitalDelayParams>(params)) return EffectType::TempoDigitalDelay;
+  return EffectType::BasicReverb;
 }
 
 // Factory: build the runtime effect that corresponds to a node's params.
@@ -59,8 +61,10 @@ inline std::unique_ptr<IEffect> CreateEffect(const EffectParams& params)
         return std::make_unique<ConvolutionReverbEffect>(p);
       else if constexpr (std::is_same_v<P, DigitalDelayParams>)
         return std::make_unique<DigitalDelayEffect>(p);
-      else
+      else if constexpr (std::is_same_v<P, TempoDigitalDelayParams>)
         return std::make_unique<TempoDigitalDelayEffect>(p);
+      else
+        return std::make_unique<BasicReverbEffect>(p);
     },
     params);
 }
@@ -84,9 +88,13 @@ inline void ApplyEffectParams(IEffect& effect, const EffectParams& params)
       {
         if (auto* d = dynamic_cast<DigitalDelayEffect*>(&effect)) d->SetParams(p);
       }
-      else
+      else if constexpr (std::is_same_v<P, TempoDigitalDelayParams>)
       {
         if (auto* td = dynamic_cast<TempoDigitalDelayEffect*>(&effect)) td->SetParams(p);
+      }
+      else
+      {
+        if (auto* br = dynamic_cast<BasicReverbEffect*>(&effect)) br->SetParams(p);
       }
     },
     params);

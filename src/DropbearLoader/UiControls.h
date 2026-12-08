@@ -1720,6 +1720,63 @@ private:
 };
 
 /**
+ * Small stepper split control: [<] VALUE [>], used for indexed mode/subdivision steps.
+ */
+class StepSplitControl final : public IControl
+{
+public:
+  using StepFunc = std::function<void(int dir)>; // -1 prev, +1 next
+
+  StepSplitControl(const IRECT& bounds, StepFunc onStep, const IText& valueText, const IText& arrowText)
+  : IControl(bounds), mOnStep(std::move(onStep)), mValueText(valueText), mArrowText(arrowText)
+  {
+    mValueText.mAlign = EAlign::Center;
+    mValueText.mVAlign = EVAlign::Middle;
+    mArrowText.mAlign = EAlign::Center;
+    mArrowText.mVAlign = EVAlign::Middle;
+  }
+
+  void SetValue(const char* text) { mValue.Set(text ? text : ""); SetDirty(false); }
+  void SetArrowsEnabled(bool enabled) { mArrowsEnabled = enabled; SetDirty(false); }
+
+  void Draw(IGraphics& g) override
+  {
+    const float r = 4.f;
+    const IColor fill = kPresetButtonOffColor;
+    const IColor border = kPresetPanelBorderColor;
+    g.FillRoundRect(fill, mRECT, r);
+    g.DrawRoundRect(border, mRECT, r, nullptr, 1.f);
+
+    const IRECT leftBtn(mRECT.L, mRECT.T, mRECT.L + kArrowW, mRECT.B);
+    const IRECT rightBtn(mRECT.R - kArrowW, mRECT.T, mRECT.R, mRECT.B);
+    g.DrawLine(border, leftBtn.R, mRECT.T + 2.f, leftBtn.R, mRECT.B - 2.f, nullptr, 1.f);
+    g.DrawLine(border, rightBtn.L, mRECT.T + 2.f, rightBtn.L, mRECT.B - 2.f, nullptr, 1.f);
+
+    const IText arrowText = mArrowsEnabled ? mArrowText : mArrowText.WithFGColor(IColor(255, 118, 126, 138));
+    g.DrawText(arrowText, ICON_FAU_CARET_LEFT, leftBtn);
+    g.DrawText(mValueText, mValue.Get(), IRECT(leftBtn.R + 1.f, mRECT.T, rightBtn.L - 1.f, mRECT.B));
+    g.DrawText(arrowText, ICON_FAU_CARET_RIGHT, rightBtn);
+  }
+
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  {
+    if (!mod.L || !mArrowsEnabled) return;
+    const IRECT leftBtn(mRECT.L, mRECT.T, mRECT.L + kArrowW, mRECT.B);
+    const IRECT rightBtn(mRECT.R - kArrowW, mRECT.T, mRECT.R, mRECT.B);
+    if (leftBtn.Contains(x, y)) { if (mOnStep) mOnStep(-1); }
+    else if (rightBtn.Contains(x, y)) { if (mOnStep) mOnStep(+1); }
+  }
+
+private:
+  static constexpr float kArrowW = 22.f;
+  StepFunc mOnStep;
+  IText mValueText;
+  IText mArrowText;
+  WDL_String mValue;
+  bool mArrowsEnabled = true;
+};
+
+/**
  * Centre of the preset header. The previous arrow, single-row name and next
  * arrow are one segmented control, matching the split buttons elsewhere. The
  * name itself opens the browser popup, so there is no duplicate caret.
