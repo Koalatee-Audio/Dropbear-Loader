@@ -10,6 +10,7 @@
 #include "effects/IEffect.h"
 #include "effects/CompressorEffect.h"
 #include "effects/ConvolutionReverbEffect.h"
+#include "effects/DigitalDelayEffect.h"
 
 /**
  * The parameters of a single effect node. Adding a third effect type means
@@ -17,7 +18,7 @@
  * case in EffectTypeOf(), CreateEffect()/ApplyEffectParams() and the
  * StateFormat read/write.
  */
-using EffectParams = std::variant<CompressorParams, ConvolutionReverbParams>;
+using EffectParams = std::variant<CompressorParams, ConvolutionReverbParams, DigitalDelayParams, TempoDigitalDelayParams>;
 
 /**
  * Pure description of one slot in a chain. It carries no DSP state, so it can be
@@ -40,8 +41,10 @@ inline EffectNode MakeEffectNode(EffectParams params, bool enabled = true)
 
 inline EffectType EffectTypeOf(const EffectParams& params)
 {
-  return std::holds_alternative<CompressorParams>(params) ? EffectType::Compressor
-                                                          : EffectType::ConvolutionReverb;
+  if (std::holds_alternative<CompressorParams>(params)) return EffectType::Compressor;
+  if (std::holds_alternative<ConvolutionReverbParams>(params)) return EffectType::ConvolutionReverb;
+  if (std::holds_alternative<DigitalDelayParams>(params)) return EffectType::DigitalDelay;
+  return EffectType::TempoDigitalDelay;
 }
 
 // Factory: build the runtime effect that corresponds to a node's params.
@@ -52,8 +55,12 @@ inline std::unique_ptr<IEffect> CreateEffect(const EffectParams& params)
       using P = std::decay_t<decltype(p)>;
       if constexpr (std::is_same_v<P, CompressorParams>)
         return std::make_unique<CompressorEffect>(p);
-      else
+      else if constexpr (std::is_same_v<P, ConvolutionReverbParams>)
         return std::make_unique<ConvolutionReverbEffect>(p);
+      else if constexpr (std::is_same_v<P, DigitalDelayParams>)
+        return std::make_unique<DigitalDelayEffect>(p);
+      else
+        return std::make_unique<TempoDigitalDelayEffect>(p);
     },
     params);
 }
@@ -69,9 +76,17 @@ inline void ApplyEffectParams(IEffect& effect, const EffectParams& params)
       {
         if (auto* c = dynamic_cast<CompressorEffect*>(&effect)) c->SetParams(p);
       }
-      else
+      else if constexpr (std::is_same_v<P, ConvolutionReverbParams>)
       {
         if (auto* r = dynamic_cast<ConvolutionReverbEffect*>(&effect)) r->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, DigitalDelayParams>)
+      {
+        if (auto* d = dynamic_cast<DigitalDelayEffect*>(&effect)) d->SetParams(p);
+      }
+      else
+      {
+        if (auto* td = dynamic_cast<TempoDigitalDelayEffect*>(&effect)) td->SetParams(p);
       }
     },
     params);
@@ -147,6 +162,12 @@ public:
   {
     for (auto& effect : mEffects)
       if (effect) effect->Flush();
+  }
+
+  void SetTempo(double bpm)
+  {
+    for (auto& effect : mEffects)
+      if (effect) effect->SetTempo(bpm);
   }
 
   void Process(iplug::sample** buffers, int numBuffers, int nFrames)

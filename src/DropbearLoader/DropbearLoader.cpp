@@ -2477,6 +2477,18 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
 #endif
   mCurrentBpm.store(blockBpm, std::memory_order_release);
 
+  // Push tempo into all chains (for tempo-synced delays)
+  for (int p = 0; p < kNumPaths; p++)
+  {
+    mGlobalPre[p].SetTempo(blockBpm);
+    mGlobalPost[p].SetTempo(blockBpm);
+    for (int b = 0; b < kNumBands; b++)
+    {
+      mBlockPre[b][p].SetTempo(blockBpm);
+      mBlockPost[b][p].SetTempo(blockBpm);
+    }
+  }
+
   // Apply a staged FX chain edit on the audio thread so DSP state is never
   // mutated by the UI thread mid-block.
   if (mNeedsFxEdit.exchange(false, std::memory_order_acq_rel))

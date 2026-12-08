@@ -15,6 +15,8 @@ enum class EffectType : int
 {
   Compressor = 1,
   ConvolutionReverb = 2,
+  DigitalDelay = 3,
+  TempoDigitalDelay = 4,
 };
 
 /**
@@ -84,6 +86,10 @@ public:
 
   // Clear tails / detector state without tearing down the instance.
   virtual void Flush() = 0;
+
+  // Optional tempo update (beats per minute). Default no-op for effects that
+  // do not care about tempo. Called from the audio thread context.
+  virtual void SetTempo(double /*bpm*/) {}
 
   // Process one or more audio signals in place.
   virtual void Process(iplug::sample** buffers, int numBuffers, int nFrames) = 0;

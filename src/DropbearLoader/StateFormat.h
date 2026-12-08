@@ -148,6 +148,18 @@ inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
       if (!WriteDouble(chunk, rp->preDelayMs)) return false;
       if (!WriteString(chunk, rp->irPath)) return false;
     }
+    else if (const auto* dp = std::get_if<DigitalDelayParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, dp->timeMs)) return false;
+      if (!WriteDouble(chunk, dp->feedback)) return false;
+      if (!WriteDouble(chunk, dp->level)) return false;
+    }
+    else if (const auto* tp = std::get_if<TempoDigitalDelayParams>(&node.params))
+    {
+      if (!WriteInt(chunk, static_cast<int>(tp->subdivision))) return false;
+      if (!WriteDouble(chunk, tp->feedback)) return false;
+      if (!WriteDouble(chunk, tp->level)) return false;
+    }
     else
     {
       return false;
@@ -186,6 +198,24 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       if (!ReadDouble(chunk, pos, rp.preDelayMs)) return false;
       if (!ReadString(chunk, pos, rp.irPath)) return false;
       chain.nodes.push_back(MakeEffectNode(rp, en));
+    }
+    else if (t == static_cast<int>(EffectType::DigitalDelay))
+    {
+      DigitalDelayParams dp;
+      if (!ReadDouble(chunk, pos, dp.timeMs)) return false;
+      if (!ReadDouble(chunk, pos, dp.feedback)) return false;
+      if (!ReadDouble(chunk, pos, dp.level)) return false;
+      chain.nodes.push_back(MakeEffectNode(dp, en));
+    }
+    else if (t == static_cast<int>(EffectType::TempoDigitalDelay))
+    {
+      TempoDigitalDelayParams tp;
+      int sub = 0;
+      if (!ReadInt(chunk, pos, sub)) return false;
+      tp.subdivision = static_cast<DelaySubdivision>(std::clamp(sub, 0, 4));
+      if (!ReadDouble(chunk, pos, tp.feedback)) return false;
+      if (!ReadDouble(chunk, pos, tp.level)) return false;
+      chain.nodes.push_back(MakeEffectNode(tp, en));
     }
     else
     {

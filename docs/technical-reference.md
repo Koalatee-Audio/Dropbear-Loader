@@ -465,16 +465,24 @@ effects inside each chain* is free.
   instances. `SyncNodesToRuntime()` rebuilds instances after structural changes
   (clearing DSP state), while `SyncParamsToRuntime()` only refreshes parameter
   values so detector/tail state survives per-block updates.
-- All chains start disabled. Two effect types exist so far: **Compressor** and
-  **Convolution Reverb**. Convolution Reverb performs genuine streaming FIR
-  convolution from a WAV impulse response held in the node's `irPath`; the
-  always-on-screen final Reverb IR stage remains a separate post-amp room
-  simulation. A Convolution Reverb node with no IR is fully transparent (dry).
-  `SetIR()` is fed decoded samples on the UI thread via `nam::detail::load_wav_ir`;
-  the WAV is linearly resampled to the host rate when necessary.
+- All chains start disabled. Available effect types (in `AvailableEffects()`):
+  **Compressor** (Dynamics), **Digital Delay** (Delay), **Tempo Digital Delay**
+  (Delay), **Convolution Reverb** (Reverb). **Compressor** wraps `BandCompressor`.
+  **Digital Delay** is a simple stereo/multi-buffer delay with **LEVEL**,
+  **FEEDBACK** and **TIME** (1–3000 ms). **Tempo Digital Delay** uses the app/host
+  BPM: **LEVEL**, **FEEDBACK** and **SUBDIVISION** (`1/4, 1/8, 1/8D, 1/8T, 1/16`),
+  with delay time computed from `SetTempo(bpm)` pushed each audio block. Delays use
+  a reusable core (`SimpleDelayLine` / `DigitalDelayEffect.h`).
+  **Convolution Reverb** performs genuine streaming FIR convolution from a WAV
+  impulse response held in the node's `irPath`; the always-on-screen final Reverb
+  IR stage remains a separate post-amp room simulation. A Convolution Reverb node
+  with no IR is fully transparent (dry). `SetIR()` is fed decoded samples on the
+  UI thread via `nam::detail::load_wav_ir`; the WAV is linearly resampled to the
+  host rate when necessary.
 - Chain state is serialized in v1 (type id then per-effect params; Convolution
-  Reverb also stores its IR path string). Effect type ids are stable:
-  `Compressor = 1`, `ConvolutionReverb = 2`.
+  Reverb also stores its IR path string; delay params store ms/levels/subdivision).
+  Effect type ids are stable: `Compressor = 1`, `ConvolutionReverb = 2`,
+  `DigitalDelay = 3`, `TempoDigitalDelay = 4`.
 - UI: per-block **PRE FX** / **POST FX** and the section-strip **PRE FX** /
   **POST FX** (global chains) split buttons toggle a chain on/off (primary colour
   when active) and their cog
@@ -511,8 +519,9 @@ effects inside each chain* is free.
   opens a text entry that writes the `kBpm` parameter (20–300 BPM, default 120),
   which is stored in state.
 - `ProcessBlock()` publishes the effective tempo once per block to the atomic
-  `mCurrentBpm`; `CurrentBpm()` is the accessor future time-based effects read.
-  It is not yet used by any effect.
+  `mCurrentBpm` (via `CurrentBpm()`), pushes it into every `EffectChain` with
+  `SetTempo(...)`, and tempo-synced effects (currently **Tempo Digital Delay**)
+  read it.
 
 ## UI implementation notes
 
