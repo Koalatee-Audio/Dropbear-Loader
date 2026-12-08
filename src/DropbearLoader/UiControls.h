@@ -1537,13 +1537,20 @@ public:
     SetDirty(false);
   }
 
+  /** Header title alignment; defaults to centred for the other popups. */
+  void SetTitleAlign(EAlign align)
+  {
+    mTitleAlign = align;
+    SetDirty(false);
+  }
+
   void Draw(IGraphics& g) override
   {
     g.FillRect(IColor(150, 8, 10, 14), mRECT);
     g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
     g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
-    const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
+    const IText title(UiFont::kPopupTitle, mTitleAlign, COLOR_WHITE);
     g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f,
                                           mPanelBounds.R - mTitleRightInset, mPanelBounds.T + 38.f));
   }
@@ -1574,6 +1581,7 @@ private:
   IRECT mPanelBounds;
   WDL_String mTitle;
   float mTitleRightInset = 44.f;
+  EAlign mTitleAlign = EAlign::Center;
   bool mPressOutside = false;
 };
 

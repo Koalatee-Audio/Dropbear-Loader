@@ -324,10 +324,15 @@ class FxPedalBoardControl final : public IControl
 public:
   static constexpr int kMaxNodes = 99; // effectively unbounded; scrolls horizontally
   // Shared pedal geometry so drawing and hit-testing never drift apart.
-  static constexpr float kKnobTop = 38.f;
-  static constexpr float kKnobCellH = 58.f;
-  static constexpr float kKnobRadius = 13.f;
-  static constexpr float kKnobPad = 6.f;
+  static constexpr float kPedalGap = 8.f;
+  static constexpr float kPedalMaxW = 172.f;
+  static constexpr float kKnobTop = 52.f;   // below the name (which clears the trash icon)
+  static constexpr float kKnobCellH = 64.f;
+  static constexpr float kKnobRadius = 16.f;
+  static constexpr float kKnobPad = 8.f;
+  static constexpr float kIconPad = 8.f;    // standard spacing from a pedal edge
+  static constexpr float kSplitH = 24.f;    // slim split selector height
+  static constexpr float kSplitArrowW = 28.f;
 
   FxPedalBoardControl(const IRECT& bounds, FxBoardCallbacks callbacks, const IText& labelText)
   : IControl(bounds)
@@ -377,7 +382,7 @@ public:
 
     const IRECT row = SlotRow();
     const float gap = 8.f;
-    const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+    const float pedalW = PedalWidthForRow(row.W());
     const float itemW = pedalW + gap;
     const int frontSlots = (count > 0 && count < kMaxNodes) ? 1 : 0;
     const int endSlots = (count < kMaxNodes) ? 1 : 0;
@@ -439,7 +444,7 @@ public:
     const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
     const IRECT row = SlotRow();
     const float gap = 8.f;
-    const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+    const float pedalW = PedalWidthForRow(row.W());
     const float itemW = pedalW + gap;
     const int frontSlots = (count > 0 && count < kMaxNodes) ? 1 : 0;
     const int endSlots = (count < kMaxNodes) ? 1 : 0;
@@ -553,7 +558,7 @@ public:
       const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
       const IRECT row = SlotRow();
       const float gap = 8.f;
-      const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+      const float pedalW = PedalWidthForRow(row.W());
       const float itemW = pedalW + gap;
       const int frontSlots = (count > 0 && count < kMaxNodes) ? 1 : 0;
       const int endSlots = (count < kMaxNodes) ? 1 : 0;
@@ -712,16 +717,18 @@ private:
     return copy;
   }
 
+  static float PedalWidthForRow(float rowWidth)
+  {
+    return std::min(kPedalMaxW, (rowWidth - kPedalGap) / 2.f);
+  }
+
   IRECT SlotRow() const
   {
-    // All controls now live inside the pedal; centre the pedal body in the
-    // space above the scrollbar.
-    constexpr float kTopInset = 8.f;
-    constexpr float kScrollZone = 30.f;
-    const float availableH = mRECT.H() - kTopInset - kScrollZone;
-    const float pedalH = std::clamp(availableH, 160.f, 270.f);
-    const float top = mRECT.T + kTopInset + (availableH - pedalH) * 0.5f;
-    return IRECT(mRECT.L + 8.f, top, mRECT.R - 8.f, top + pedalH);
+    // Standard spacing only: 8 px above the pedals and 8 px between the pedal
+    // bottom and the scrollbar (which sits at B-14..B-8).
+    constexpr float kPad = 8.f;
+    constexpr float kScrollZone = 22.f;
+    return IRECT(mRECT.L + kPad, mRECT.T + kPad, mRECT.R - kPad, mRECT.B - kScrollZone);
   }
 
   int SlotCount() const
@@ -735,7 +742,7 @@ private:
   {
     const IRECT row = SlotRow();
     const int slots = SlotCount();
-    return std::min(148.f, (row.W() - 8.f * static_cast<float>(slots - 1)) / static_cast<float>(slots));
+    return std::min(kPedalMaxW, (row.W() - 8.f * static_cast<float>(slots - 1)) / static_cast<float>(slots));
   }
 
   IRECT PedalRect(int index) const
@@ -763,29 +770,77 @@ private:
     return IRECT(pedal.MW() - 20.f, pedal.B - 38.f, pedal.MW() + 20.f, pedal.B - 2.f);
   }
 
+  // Slim split selector: bottom-anchored, a standard gap above the LED and
+  // footswitch group.
+  IRECT SplitRect(const IRECT& pedal) const
+  {
+    const IRECT foot = FootswitchRect(pedal);
+    return IRECT(pedal.L + 10.f, foot.T - 18.f - kSplitH, pedal.R - 10.f, foot.T - 18.f);
+  }
 
+  static IRECT SplitLeftRect(const IRECT& strip)
+  {
+    return IRECT(strip.L, strip.T, strip.L + kSplitArrowW, strip.B);
+  }
+
+  static IRECT SplitRightRect(const IRECT& strip)
+  {
+    return IRECT(strip.R - kSplitArrowW, strip.T, strip.R, strip.B);
+  }
 
   // Position/remove controls live inside the pedal as plain clickable icons.
-  // Left/right carets sit at the vertical centre of the side edges; the trash
-  // icon sits in the top-right corner.
+  // Left/right carets flank the footswitch at the bottom; the trash icon sits
+  // in the top-right corner with a standard margin.
   IRECT MoveLeftRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.L + 1.f, pedal.MH() - 15.f, pedal.L + 21.f, pedal.MH() + 15.f);
+    const IRECT foot = FootswitchRect(pedal);
+    return IRECT(pedal.L + kIconPad, foot.MH() - 12.f, pedal.L + kIconPad + 24.f, foot.MH() + 12.f);
   }
 
   IRECT MoveRightRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.R - 21.f, pedal.MH() - 15.f, pedal.R - 1.f, pedal.MH() + 15.f);
+    const IRECT foot = FootswitchRect(pedal);
+    return IRECT(pedal.R - kIconPad - 24.f, foot.MH() - 12.f, pedal.R - kIconPad, foot.MH() + 12.f);
   }
 
   IRECT RemoveRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.R - 22.f, pedal.T + 2.f, pedal.R - 2.f, pedal.T + 22.f);
+    return IRECT(pedal.R - kIconPad - 16.f, pedal.T + kIconPad, pedal.R - kIconPad, pedal.T + kIconPad + 16.f);
   }
 
   IRECT IRRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.L + 6.f, pedal.T + kKnobTop + 2.f * kKnobCellH + 4.f, pedal.R - 6.f, pedal.B - 52.f);
+    return IRECT(pedal.L + 6.f, pedal.T + kKnobTop + 2.f * kKnobCellH + 4.f, pedal.R - 6.f, pedal.B - 92.f);
+  }
+
+  // Dial geometry shared by drawing and hit-testing. The dial + label + value
+  // group is centred vertically in its cell so large single-knob layouts and
+  // the standard two-column grid both look right.
+  struct DialGeom
+  {
+    float cx;
+    float cy;
+    float r;
+  };
+
+  static DialGeom DialGeometry(const IRECT& cell, float scale = 1.f)
+  {
+    const float r = kKnobRadius * scale;
+    const float groupH = 2.f * r + 31.f;
+    const float groupTop = cell.T + std::max(0.f, (cell.H() - groupH) * 0.5f);
+    return { cell.MW(), groupTop + r, r };
+  }
+
+  static IRECT ValueRect(const IRECT& cell, float scale = 1.f)
+  {
+    const DialGeom d = DialGeometry(cell, scale);
+    return IRECT(cell.L, d.cy + d.r + 16.f, cell.R, d.cy + d.r + 31.f);
+  }
+
+  // Reverb pedal: one large centred dial above the split selector.
+  IRECT ReverbKnobCell(const IRECT& pedal) const
+  {
+    return IRECT(pedal.L + 16.f, kKnobTop, pedal.R - 16.f, SplitRect(pedal).T - 8.f);
   }
 
   HitResult HitTest(float x, float y) const
@@ -795,7 +850,7 @@ private:
     const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
     const IRECT row = SlotRow();
     const float gap = 8.f;
-    const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+    const float pedalW = PedalWidthForRow(row.W());
     const float itemW = pedalW + gap;
     const int frontSlots = (count > 0 && count < kMaxNodes) ? 1 : 0;
     const float lx = (x - row.L) + mScrollX;
@@ -828,67 +883,47 @@ private:
       if (foot.Contains(lx, ly)) { result.action = Hit::Footswitch; return result; }
       if (std::holds_alternative<ConvolutionReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
-        const IRECT ir(pl.L + 6.f, pl.T + kKnobTop + 2.f * kKnobCellH + 4.f, pl.R - 6.f, pl.B - 52.f);
+        const IRECT ir(pl.L + 6.f, pl.T + kKnobTop + 2.f * kKnobCellH + 4.f, pl.R - 6.f, pl.B - 92.f);
         if (ir.Contains(lx, ly)) { result.action = Hit::LoadIR; return result; }
       }
       const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(i)]);
       if (std::holds_alternative<BasicReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
-        // Reverb knob row (top)
-        const IRECT revCell(pl.L + 22.f, pl.T + 38.f, pl.R - 22.f, pl.T + 118.f);
+        // Large reverb dial (top)
+        const IRECT revCell = ReverbKnobCell(pl);
         if (revCell.Contains(lx, ly) && specs.size() > 1)
         {
-          const float cy = revCell.T + 15.f * 1.6f;
-          const float r = kKnobRadius * 1.6f;
-          const IRECT valRect(revCell.L, cy + r + 16.f, revCell.R, cy + r + 31.f);
-          if (valRect.Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = 1; return result; }
+          if (ValueRect(revCell, 1.5f).Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = 1; return result; }
           result.action = Hit::Knob; result.index = 1; return result;
         }
-        // Mode row (bottom)
-        const IRECT modeCell(pl.L + 8.f, pl.T + 124.f, pl.R - 8.f, pl.T + 170.f);
-        if (modeCell.Contains(lx, ly) && specs.size() > 0)
+        // Split selector (bottom): only the arrows respond.
+        const IRECT strip = SplitRect(pl);
+        if (strip.Contains(lx, ly) && specs.size() > 0)
         {
-          const IRECT strip(modeCell.L + 4.f, modeCell.T + 6.f, modeCell.R - 4.f, modeCell.T + 44.f);
-          const IRECT leftBtn(strip.L, strip.T, strip.L + 26.f, strip.B);
-          const IRECT rightBtn(strip.R - 26.f, strip.T, strip.R, strip.B);
-          if (leftBtn.Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 0; return result; }
-          if (rightBtn.Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 0; return result; }
+          if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 0; return result; }
+          if (SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 0; return result; }
           return result;
         }
       }
       else if (std::holds_alternative<TempoDigitalDelayParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
         // top two knobs
-        if (specs.size() >= 2)
+        for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
         {
-          const float cols = 2.f, cellW = (pl.W() - kKnobPad * 2.f) / cols;
-          for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
+          const IRECT kc = KnobRect(pl, k);
+          if (kc.Contains(lx, ly))
           {
-            const int col = k % 2;
-            const IRECT kc(pl.L + kKnobPad + static_cast<float>(col) * cellW, pl.T + kKnobTop,
-                           pl.L + kKnobPad + static_cast<float>(col + 1) * cellW, pl.T + kKnobTop + kKnobCellH);
-            if (kc.Contains(lx, ly))
-            {
-              const float cy = kc.T + 15.f;
-              const float r = kKnobRadius;
-              const IRECT valRect(kc.L, cy + r + 16.f, kc.R, cy + r + 31.f);
-              if (valRect.Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = k; return result; }
-              result.action = Hit::Knob; result.index = k; return result;
-            }
+            if (ValueRect(kc).Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = k; return result; }
+            result.action = Hit::Knob; result.index = k; return result;
           }
         }
-        if (specs.size() > 2)
+        // Split selector (bottom): only the arrows respond.
+        const IRECT strip = SplitRect(pl);
+        if (strip.Contains(lx, ly) && specs.size() > 2)
         {
-          const IRECT subCell(pl.L + 8.f, pl.T + kKnobTop + kKnobCellH + 6.f, pl.R - 8.f, pl.T + kKnobTop + kKnobCellH + 46.f);
-          if (subCell.Contains(lx, ly))
-          {
-            const IRECT strip(subCell.L + 4.f, subCell.T + 6.f, subCell.R - 4.f, subCell.T + 44.f);
-            const IRECT leftBtn(strip.L, strip.T, strip.L + 26.f, strip.B);
-            const IRECT rightBtn(strip.R - 26.f, strip.T, strip.R, strip.B);
-            if (leftBtn.Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 2; return result; }
-            if (rightBtn.Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 2; return result; }
-            return result;
-          }
+          if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 2; return result; }
+          if (SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 2; return result; }
+          return result;
         }
       }
       else
@@ -905,17 +940,12 @@ private:
           {
             if (std::strcmp(specs[static_cast<size_t>(k)].unit, "revmode") == 0 || std::strcmp(specs[static_cast<size_t>(k)].unit, "sub") == 0)
             {
-              const IRECT strip(kc.L + 4.f, kc.T + 6.f, kc.R - 4.f, kc.T + 44.f);
-              const IRECT leftBtn(strip.L, strip.T, strip.L + 24.f, strip.B);
-              const IRECT rightBtn(strip.R - 24.f, strip.T, strip.R, strip.B);
-              if (leftBtn.Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
-              if (rightBtn.Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
+              const IRECT strip(kc.L + 2.f, kc.T + 4.f, kc.R - 2.f, kc.T + 4.f + kSplitH);
+              if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
+              if (SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
               return result;
             }
-            const float cy = kc.T + 15.f;
-            const float r = kKnobRadius;
-            const IRECT valRect(kc.L, cy + r + 16.f, kc.R, cy + r + 31.f);
-            if (valRect.Contains(lx, ly))
+            if (ValueRect(kc).Contains(lx, ly))
             {
               result.action = Hit::KnobEdit;
               result.index = k;
@@ -972,45 +1002,40 @@ private:
       for (float sy : {pedal.T + 20.f, pedal.B - 7.f})
         g.FillCircle(bodyDark, sx, sy, 2.f, nullptr);
 
-    // Name, drawn larger and directly on the body.
+    // Name, below the top-right trash icon and directly on the body.
     g.DrawText(mNameText, EffectShortName(node),
-               IRECT(pedal.L + 10.f, pedal.T + 16.f, pedal.R - 10.f, pedal.T + 36.f));
+               IRECT(pedal.L + 10.f, pedal.T + 28.f, pedal.R - 10.f, pedal.T + 46.f));
 
     // Knobs/layout
     const auto& specs = KnobSpecs(node);
     if (std::holds_alternative<BasicReverbParams>(node.params))
     {
-      // Row 1: REVERB knob centered, larger (top)
-      const IRECT revCell(pedal.L + 22.f, pedal.T + 38.f, pedal.R - 22.f, pedal.T + 118.f);
-      if (specs.size() > 1) DrawKnob(g, revCell, node, 1, specs[1], 1.6f);
-      // Row 2: MODE split (full width, below)
-      const IRECT modeCell(pedal.L + 8.f, pedal.T + 124.f, pedal.R - 8.f, pedal.T + 170.f);
-      if (specs.size() > 0) DrawKnob(g, modeCell, node, 0, specs[0], 1.0f);
+      // Large REVERB dial on top, slim MODE split at the bottom.
+      if (specs.size() > 1) DrawKnob(g, ReverbKnobCell(pedal), node, 1, specs[1], 1.5f);
+      if (specs.size() > 0) DrawSplit(g, SplitRect(pedal), node, 0, specs[0]);
     }
     else if (std::holds_alternative<TempoDigitalDelayParams>(node.params))
     {
-      // LEVEL, FEEDBACK as knobs on top row(s), SUBDIV full width below
-      if (specs.size() >= 2)
-      {
-        const float cols = 2.f, cellW = (pedal.W() - kKnobPad * 2.f) / cols;
-        for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
-        {
-          const int col = k % 2;
-          const IRECT kc(pedal.L + kKnobPad + static_cast<float>(col) * cellW, pedal.T + kKnobTop,
-                         pedal.L + kKnobPad + static_cast<float>(col + 1) * cellW, pedal.T + kKnobTop + kKnobCellH);
-          DrawKnob(g, kc, node, k, specs[static_cast<size_t>(k)]);
-        }
-      }
-      if (specs.size() > 2)
-      {
-        const IRECT subCell(pedal.L + 8.f, pedal.T + kKnobTop + kKnobCellH + 6.f, pedal.R - 8.f, pedal.T + kKnobTop + kKnobCellH + 46.f);
-        DrawKnob(g, subCell, node, 2, specs[2], 1.0f);
-      }
+      // MIX / FEEDBACK knobs on top, slim SUBDIV split at the bottom.
+      for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
+        DrawKnob(g, KnobRect(pedal, k), node, k, specs[static_cast<size_t>(k)]);
+      if (specs.size() > 2) DrawSplit(g, SplitRect(pedal), node, 2, specs[2]);
     }
     else
     {
       for (int k = 0; k < static_cast<int>(specs.size()); k++)
-        DrawKnob(g, KnobRect(pedal, k), node, k, specs[static_cast<size_t>(k)]);
+      {
+        const FxKnobSpec& spec = specs[static_cast<size_t>(k)];
+        if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
+        {
+          const IRECT cell = KnobRect(pedal, k);
+          DrawSplit(g, IRECT(cell.L + 2.f, cell.T + 4.f, cell.R - 2.f, cell.T + 4.f + kSplitH), node, k, spec);
+        }
+        else
+        {
+          DrawKnob(g, KnobRect(pedal, k), node, k, spec);
+        }
+      }
     }
 
     // Convolution reverb IR strip.
@@ -1049,56 +1074,49 @@ private:
     g.DrawText(mTrashText, ICON_RI_DELETE_BIN_LINE, RemoveRect(pedal));
   }
 
-  void DrawSplitStep(IGraphics& g, const IRECT& rect, const char* label, const char* valueText)
+  // Slim [<] value [>] selector, matching the preset-nav split style.
+  void DrawSplit(IGraphics& g, const IRECT& rect, const EffectNode& node, int index, const FxKnobSpec& spec)
   {
-    const float r = 4.f;
-    g.FillRoundRect(FxBoardColors::kKnob, rect, r);
-    g.DrawRoundRect(FxBoardColors::kKnobRing, rect, r, nullptr, 1.f);
-    const IRECT leftBtn(rect.L, rect.T, rect.L + 26.f, rect.B);
-    const IRECT rightBtn(rect.R - 26.f, rect.T, rect.R, rect.B);
-    g.DrawLine(FxBoardColors::kKnobRing, leftBtn.R, rect.T + 4.f, leftBtn.R, rect.B - 4.f, nullptr, 1.f);
-    g.DrawLine(FxBoardColors::kKnobRing, rightBtn.L, rect.T + 4.f, rightBtn.L, rect.B - 4.f, nullptr, 1.f);
+    const double value = ReadKnob(node, index);
+    WDL_String formatted;
+    FormatKnob(formatted, value, spec);
+
+    g.FillRoundRect(FxBoardColors::kKnob, rect, 4.f);
+    g.DrawRoundRect(FxBoardColors::kKnobRing, rect, 4.f, nullptr, 1.f);
+
+    const IRECT leftBtn = SplitLeftRect(rect);
+    const IRECT rightBtn = SplitRightRect(rect);
+    g.DrawLine(FxBoardColors::kKnobRing, leftBtn.R, rect.T + 2.f, leftBtn.R, rect.B - 2.f, nullptr, 1.f);
+    g.DrawLine(FxBoardColors::kKnobRing, rightBtn.L, rect.T + 2.f, rightBtn.L, rect.B - 2.f, nullptr, 1.f);
+
     g.DrawText(mArrowText, ICON_FAU_CARET_LEFT, leftBtn);
-    g.DrawText(mValueText, valueText, IRECT(leftBtn.R, rect.T, rightBtn.L, rect.B));
+    g.DrawText(mValueText, formatted.Get(), IRECT(leftBtn.R, rect.T, rightBtn.L, rect.B));
     g.DrawText(mArrowText, ICON_FAU_CARET_RIGHT, rightBtn);
-    if (label && label[0])
-      g.DrawText(mSmallText, label, IRECT(rect.L, rect.B + 2.f, rect.R, rect.B + 16.f));
   }
 
   void DrawKnob(IGraphics& g, const IRECT& cell, const EffectNode& node, int index, const FxKnobSpec& spec, float radiusScale = 1.0f)
   {
     const double value = ReadKnob(node, index);
-
-    if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
-    {
-      const IRECT strip(cell.L + 4.f, cell.T + 6.f, cell.R - 4.f, cell.T + 44.f);
-      WDL_String formatted;
-      FormatKnob(formatted, value, spec);
-      DrawSplitStep(g, strip, spec.label, formatted.Get());
-      return;
-    }
+    const DialGeom d = DialGeometry(cell, radiusScale);
 
     const double norm = (spec.maxValue > spec.minValue)
                           ? std::clamp((value - spec.minValue) / (spec.maxValue - spec.minValue), 0.0, 1.0)
                           : 0.0;
-    const float cx = cell.MW();
-    const float cy = cell.T + 15.f * radiusScale;
-    const float r = kKnobRadius * radiusScale;
 
-    g.FillCircle(FxBoardColors::kKnob, cx, cy, r, nullptr);
-    g.DrawCircle(FxBoardColors::kKnobRing, cx, cy, r, nullptr, 2.f);
+    g.FillCircle(FxBoardColors::kKnob, d.cx, d.cy, d.r, nullptr);
+    g.DrawCircle(FxBoardColors::kKnobRing, d.cx, d.cy, d.r, nullptr, 2.f);
 
     const double angle = (-135.0 + 270.0 * norm) * 3.141592653589793 / 180.0;
-    const float px = cx + static_cast<float>(std::sin(angle)) * (r - 4.f);
-    const float py = cy - static_cast<float>(std::cos(angle)) * (r - 4.f);
-    g.DrawLine(FxBoardColors::kPointer, cx, cy, px, py, nullptr, 2.f);
+    const float px = d.cx + static_cast<float>(std::sin(angle)) * (d.r - 4.f);
+    const float py = d.cy - static_cast<float>(std::cos(angle)) * (d.r - 4.f);
+    g.DrawLine(FxBoardColors::kPointer, d.cx, d.cy, px, py, nullptr, 2.f);
 
     g.DrawText(mSmallText, spec.label,
-               IRECT(cell.L, cy + r + 1.f, cell.R, cy + r + 16.f));
+               IRECT(cell.L, d.cy + d.r + 1.f, cell.R, d.cy + d.r + 16.f));
     WDL_String formatted;
     FormatKnob(formatted, value, spec);
     g.DrawText(mValueText, formatted.Get(),
-               IRECT(cell.L, cy + r + 16.f, cell.R, cy + r + 31.f));
+               IRECT(cell.L, d.cy + d.r + 16.f, cell.R, d.cy + d.r + 31.f));
   }
 
   void DrawAddSlot(IGraphics& g, const IRECT& slot, bool /*front*/)
@@ -1210,7 +1228,7 @@ private:
 
     const IRECT row = SlotRow();
     const float gap = 8.f;
-    const float pedalW = std::min(148.f, (row.W() - gap) / 2.f);
+    const float pedalW = PedalWidthForRow(row.W());
     const float itemW = pedalW + gap;
     const int cnt = static_cast<int>(chain->nodes.size());
     const int fSlots = (cnt > 0 && cnt < kMaxNodes) ? 1 : 0;
@@ -1225,15 +1243,12 @@ private:
     }
     if (std::holds_alternative<BasicReverbParams>(chain->nodes[static_cast<size_t>(pedal)].params))
     {
-      if (knob == 1) { const IRECT revCell(pedalRect.L + 22.f, pedalRect.T + 38.f, pedalRect.R - 22.f, pedalRect.T + 118.f); const float cy = revCell.T + 15.f * 1.6f; const float r = kKnobRadius * 1.6f; valRect = IRECT(revCell.L, cy + r + 16.f, revCell.R, cy + r + 31.f); }
+      if (knob == 1) valRect = ValueRect(ReverbKnobCell(pedalRect), 1.5f);
       else return;
     }
     else
     {
-      const IRECT cell = KnobRect(pedalRect, knob);
-      const float cy = cell.T + 15.f;
-      const float r = kKnobRadius;
-      valRect = IRECT(cell.L, cy + r + 16.f, cell.R, cy + r + 31.f);
+      valRect = ValueRect(KnobRect(pedalRect, knob));
     }
 
     const double v = ReadKnob(chain->nodes[static_cast<size_t>(pedal)], knob);
@@ -1494,7 +1509,8 @@ public:
       WDL_String current;
       current.SetFormatted(24, "%+.1f", mDb);
       const IText entryText = mText.WithTEColors(FxBoardColors::kKnob, FxBoardColors::kText);
-      pGraphics->CreateTextEntry(*this, entryText, mRECT, current.Get());
+      // Inset the entry so its square fill never overlaps the rounded corners.
+      pGraphics->CreateTextEntry(*this, entryText, mRECT.GetPadded(-3.f), current.Get());
     }
   }
 

@@ -5296,6 +5296,7 @@ void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
     case FxChainScope::BlockPost: title = "BLOCK POST FX  |  PEDAL BOARD"; break;
   }
   mFxChainPopup->SetTitle(title);
+  mFxChainPopup->SetTitleAlign(EAlign::Near); // left-aligned heading for the FX board
   mFxChainScope = scope;
   mFxChainBand = std::clamp(band, 0, kNumBands - 1);
   const EffectChain* chain = FxChainFor(scope, band);
