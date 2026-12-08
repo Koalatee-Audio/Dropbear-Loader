@@ -289,11 +289,13 @@ compose with the footer's **OUTPUT MATCH** switches: matches normalise each
 loaded file once, auto level re-normalises the knob tweaks on top.
 
 - Buttons: one per block next to **OUT LEVEL**, one next to **IR OUT**, one
-  next to **REVERB OUT** and one next to the main **OUTPUT**. A running
-  measurement lights the button blue and disables it until the result lands.
+  next to **REVERB OUT**, one next to the main **OUTPUT** and one beside the
+  **FX OUT** readout in the pedal-board popup header. A running measurement
+  lights the button blue and disables it until the result lands.
   A band button is disabled while its panel is inactive; the IR button waits
-  for pending A/B matches, the reverb button for a pending reverb match, and
-  the OUTPUT button for any pending model/IR match.
+  for pending A/B matches, the reverb button for a pending reverb match, the
+  OUTPUT button for any pending model/IR match, and the FX-chain button is only
+  available while its popup is open.
 - Clicks capture a frozen `AutoLevelSnapshot` (routing, every dial, loaded
   paths and published match gains) and queue a job on the existing match
   thread. A second click supersedes the running job via a per-slot generation
@@ -348,6 +350,15 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   and EQ. This target is absolute, not relative to the current dial; the gate
   sits before INPUT and is not part of the measurement. Snapped to the dial
   grid and clamped to the ±48 dB dial range.
+- **FX OUT**: renders the training sweep twice through a private copy of the
+  pedal board's effect chain - once with the chain running and once with it
+  bypassed (dry) - and sets the chain's output gain to cancel the level
+  difference, so a chain that adds energy lands at a negative dB value and an
+  unchanged chain snaps back to 0.0 dB. Unlike the other renders this one does
+  model the FX nodes offline; IR Reverb nodes are transparent because no WAV is
+  decoded into the private copy. The result is applied to the chain description
+  (no `EParam`) via `SetFxChainOutputGain()`, snapped to the 0.1 dB grid and
+  clamped to ±24 dB.
 - Band and IR measurements use the same mono sweep and 0.25 s tail as
   `DspUtils::MeasureSweepGain`; NAM and CAB matching remain mono by nature.
   Reverb auto level and matching use decorrelated stereo pink references and
@@ -467,27 +478,38 @@ effects inside each chain* is free.
   values so detector/tail state survives per-block updates.
 - All chains start disabled. Available effect types (in `AvailableEffects()`):
   **Compressor** (Dynamics), **Digital Delay** (Delay), **Tempo Digital Delay**
-  (Delay), **Convolution Reverb** (Reverb). **Compressor** wraps `BandCompressor`.
+  (Delay), **Reverb** (basic, Reverb: Spring/Hall/Plate **MODE** and **REVERB**
+  amount added to the dry signal), **IR Reverb** (Convolution Reverb, Reverb).
+  **Compressor** wraps `BandCompressor`.
   **Digital Delay** is a simple stereo/multi-buffer delay with **MIX** (dry/wet), **FEEDBACK** and **TIME** (1–3000 ms). **Tempo Digital Delay** uses the app/host BPM: **MIX** (dry/wet), **FEEDBACK** and **SUBDIVISION** (`1/4, 1/8, 1/8D, 1/8T, 1/16`), with delay time computed from `SetTempo(bpm)` pushed each audio block. Delays use a reusable core (`SimpleDelayLine` / `DigitalDelayEffect.h`).
-  **Convolution Reverb** performs genuine streaming FIR convolution from a WAV
+  **IR Reverb** performs genuine streaming FIR convolution from a WAV
   impulse response held in the node's `irPath`; the always-on-screen final Reverb
-  IR stage remains a separate post-amp room simulation. A Convolution Reverb node
+  IR stage remains a separate post-amp room simulation. An IR Reverb node
   with no IR is fully transparent (dry). `SetIR()` is fed decoded samples on the
   UI thread via `nam::detail::load_wav_ir`; the WAV is linearly resampled to the
   host rate when necessary.
-- Chain state is serialized in v1 (type id then per-effect params; Convolution
-  Reverb also stores its IR path string; delay params store ms/levels/subdivision).
+- Each `EffectChain` carries a per-chain **FX OUT** gain (dB, -24..+24), applied
+  at the end of `EffectChain::Process()` with a short one-pole ramp so dial moves
+  do not zipper. A bypassed chain applies no gain. The gain is edited from the
+  popup header readout (drag / wheel / click-to-type / double-click reset) and
+  can be normalized with its magic-wand button (see **Auto level**).
+- Chain state is serialized in v3: per chain `enabled`, output gain (dB), node
+  count, then type id + per-effect params (IR Reverb also stores its IR path;
+  delay params store ms/levels/subdivision; Basic Reverb stores mode + reverb).
   Effect type ids are stable: `Compressor = 1`, `ConvolutionReverb = 2`,
-  `DigitalDelay = 3`, `TempoDigitalDelay = 4`.
+  `DigitalDelay = 3`, `TempoDigitalDelay = 4`, `BasicReverb = 5`. There is no
+  migration: v2 and older chunks are rejected and presets must be re-saved.
 - UI: per-block **PRE FX** / **POST FX** and the section-strip **PRE FX** /
   **POST FX** (global chains) split buttons toggle a chain on/off (primary colour
   when active) and their cog
   opens a shared **FX pedal board** (`FxPedalBoardControl.h`). Each effect node is
-  drawn as a short guitar-stompbox enclosure - a dark tinted body with a bright
-  per-effect accent strip, near-white name/labels drawn directly on the body,
-  pointer knobs, an LED + footswitch (node bypass), a remove button and reorder
-  arrows. The separate name plate is gone, labels/values are larger, and a clear
-  gap separates the move/delete row from the scrollbar.
+  drawn as a short guitar-stompbox enclosure - a dark tinted body with near-white
+  name/labels drawn directly on the body and pointer knobs, an LED + footswitch
+  (node bypass), a bare white trash icon in the top-right corner and bare caret
+  icons on the left/right edges for reordering. There is no accent strip or
+  separate action row; pedal text uses the shared `UiFont` small-control sizes
+  (`UiFont.h`). The header's top-right strip holds the **FX OUT** dB readout and
+  its magic auto-level button, left of the close button.
   A single pedal-sized **+** slot (front and end) opens an **ADD EFFECT** modal
   (`FxEffectPickerPopupControl` in `UiControls.h`), attached as an extra layer
   above the pedal board and laid out like the presets browser: a fixed,
@@ -578,11 +600,12 @@ CMakePresets.json              Windows x64 presets for VS 2022 and VS 2026
 src/DropbearLoader/
   config.h                     Plugin metadata and UI constants
   DropbearLoader.h/.cpp          Plugin, parameters, UI, state
-  StateFormat.h                DBLR v2 state layout (no migration) and validation helpers
+  StateFormat.h                DBLR v3 state layout (no migration) and validation helpers
   EffectChain.h                Effect nodes, chain container and effect factory
   FxPedalBoardControl.h        FX pedal-board popup + footer BPM control
   PresetManager.h              Shared named-preset folder/file storage
   UiControls.h                 Meters, flag buttons, preset header and manager popups
+  UiFont.h                     Shared typography scale (used by editor and pedals)
   DspUtils.h                   Shared coefficients, smoothing, SVF and sweep helpers
   ReverbStage.h                Final reverb high-pass/low-pass tone pair
   ReverbNormalizer.h           Offline reverb loudness and true-peak helper
@@ -595,7 +618,9 @@ src/DropbearLoader/
   effects/
     IEffect.h                  EffectType ids + IEffect interface
     CompressorEffect.h         Compressor params + effect (wraps BandCompressor)
-    ConvolutionReverbEffect.h  Convolution Reverb params + streaming FIR effect
+    ConvolutionReverbEffect.h  IR Reverb params + streaming FIR effect
+    DigitalDelayEffect.h       Shared delay line + digital/tempo delay effects
+    BasicReverbEffect.h        Spring/Hall/Plate reverb (amount added to dry)
   IconsFontaudio.h             Generated fontaudio icon classes
   IconsFontRemix.h             Generated Remix Icon classes
   resources/                   Windows resources, fonts + logo PNGs

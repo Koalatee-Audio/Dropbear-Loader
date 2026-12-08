@@ -76,6 +76,7 @@ iplug_add_plugin(DropbearLoader
     StateFormat.h
     ToneEq.h
     UiControls.h
+    UiFont.h
     effects/IEffect.h
     effects/CompressorEffect.h
     effects/ConvolutionReverbEffect.h

@@ -41,6 +41,7 @@ enum class FxChainScope
 class ActionButtonControl;
 class BpmControl;
 class FooterMatchControl;
+class FxChainGainControl;
 class FxEffectPickerPopupControl;
 class FxPedalBoardControl;
 struct FxBoardCallbacks;
@@ -311,14 +312,16 @@ private:
     BandOut,
     IROut,
     ReverbOut,
-    MasterOut
+    MasterOut,
+    ChainOut
   };
 
-  // Auto-level slots: bands 0-2, shared IR, reverb, main output.
-  static constexpr int kNumAutoLevelSlots = 6;
+  // Auto-level slots: bands 0-2, shared IR, reverb, main output, FX chain out.
+  static constexpr int kNumAutoLevelSlots = 7;
   static constexpr int kAutoSlotIROut = 3;
   static constexpr int kAutoSlotReverbOut = 4;
   static constexpr int kAutoSlotMasterOut = 5;
+  static constexpr int kAutoSlotChainOut = 6;
 
   /**
    * Frozen copy of every setting an auto-level render needs. Captured on the
@@ -369,6 +372,13 @@ private:
     double reverbLowPassHz = 20000.0;
     double reverbGain = 1.0;
     std::string reverbPath;
+
+    // FX-chain auto level: a frozen copy of the pedal board's description. The
+    // output gain itself is excluded; the measurement produces its new value.
+    FxChainScope fxChainScope = FxChainScope::BlockPost;
+    int fxChainBand = 0;
+    bool fxChainEnabled = false;
+    std::vector<EffectNode> fxChainNodes;
   };
 
   struct MatchJob
@@ -539,6 +549,7 @@ private:
   FxBoardCallbacks MakeFxBoardCallbacks(FxChainScope scope, int band);
   const EffectChain* FxChainFor(FxChainScope scope, int band) const;
   void ApplyFxChainEdit(FxChainScope scope, int band, const EffectChain& edited, bool structural);
+  void SetFxChainOutputGain(FxChainScope scope, int band, double db);
   void ApplyPendingFxEdit(double sampleRate);
   void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex,
                            const std::function<void(const char*)>& onChosen);
@@ -576,9 +587,9 @@ private:
   void UpdateAutoLevelButtonStates();
   int AutoLevelParamForSlot(int slot) const;
 
-  // The four section renders. Each returns false and fills \p error on
-  // failure; "interrupted" (superseded or shutting down) returns false with an
-  // empty \p error so no dialog is shown.
+  // The section renders. Each returns false and fills \p error on failure;
+  // "interrupted" (superseded or shutting down) returns false with an empty
+  // \p error so no dialog is shown.
   bool MeasureAutoLevelBand(const AutoLevelSnapshot& snapshot, int band, const std::function<bool()>& isCancelled,
                             double& levelDbOut, std::string& error);
   bool MeasureAutoLevelIR(const AutoLevelSnapshot& snapshot, const std::function<bool()>& isCancelled,
@@ -587,6 +598,8 @@ private:
                               double& reverbOutDbOut, std::string& error);
   bool MeasureAutoLevelMaster(const AutoLevelSnapshot& snapshot, const std::function<bool()>& isCancelled,
                               double& outputDbOut, std::string& error);
+  bool MeasureAutoLevelChain(const AutoLevelSnapshot& snapshot, const std::function<bool()>& isCancelled,
+                             double& gainDbOut, std::string& error);
 
   // Each path owns its DSP state. In the original both-mono mode only path 0
   // runs; its result is copied to every output, so that path is unchanged.
@@ -669,7 +682,11 @@ private:
   std::atomic<bool> mAutoLevelPending[kNumAutoLevelSlots];
   std::atomic<bool> mAutoLevelResultReady[kNumAutoLevelSlots];
   std::atomic<double> mAutoLevelResultDb[kNumAutoLevelSlots];
-  ActionButtonControl* mAutoLevelButtons[kNumAutoLevelSlots] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+  ActionButtonControl* mAutoLevelButtons[kNumAutoLevelSlots] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+  // Scope/band captured when the FX-chain auto-level button is clicked, so the
+  // result lands on that chain even if the popup is reopened elsewhere.
+  FxChainScope mAutoLevelChainScope = FxChainScope::BlockPost;
+  int mAutoLevelChainBand = 0;
 
   WDL_String mModelPaths[kNumBands];
   // Indexes 0/1 are shared IR A/B; index 2 is the final reverb IR.
@@ -763,6 +780,10 @@ private:
   // cog rebinds its callbacks to that chain group.
   SettingsPopupControl* mFxChainPopup = nullptr;
   FxPedalBoardControl* mFxBoard = nullptr;
+  FxChainGainControl* mFxChainGainControl = nullptr;
+  // Chain group currently shown by the shared pedal-board popup.
+  FxChainScope mFxChainScope = FxChainScope::BlockPost;
+  int mFxChainBand = 0;
   // Extra modal opened by the board's + slots; attached last so it draws above
   // the pedal board (and its backdrop covers the editor).
   FxEffectPickerPopupControl* mFxAddPopup = nullptr;
@@ -776,6 +797,7 @@ private:
     FxChainScope scope = FxChainScope::BlockPost;
     int band = 0;
     bool enabled = false;
+    double outputGainDb = 0.0;
     std::vector<EffectNode> nodes;
     bool structural = false;
     // Decoded IRs, indexed by node (only filled for structural edits).

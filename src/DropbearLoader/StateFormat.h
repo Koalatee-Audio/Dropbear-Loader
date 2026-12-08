@@ -10,7 +10,7 @@
 #include "EffectChain.h"
 
 /**
- * State format v1 - the clean pre-release baseline.
+ * State format v3 - the clean pre-release baseline.
  *
  * There is deliberately NO migration. This is the only user and the project is
  * pre-release, so older development chunks (v1-v4 of the previous format),
@@ -20,13 +20,14 @@
  *
  * Layout: magic (int), version (int), kNumParams doubles, three model paths,
  * three IR paths, then all effect chains (Global Pre/Post per path and Block
- * Pre/Post per band/path).
+ * Pre/Post per band/path). Each chain stores enabled, its output gain (dB),
+ * the node count and then each node's type/params.
  */
 namespace StateFormat
 {
 constexpr int kStateMagic = 0x44424C52; // 'DBLR'
-constexpr int kStateVersion = 2;
-constexpr int kMinMigratableVersion = 2;
+constexpr int kStateVersion = 3;
+constexpr int kMinMigratableVersion = 3;
 
 // Must equal DropbearLoader::kNumParams (checked with a static_assert there).
 constexpr int kNumParams = 62;
@@ -128,6 +129,7 @@ inline bool ReadBool(iplug::IByteChunk& chunk, int& pos, bool& value)
 inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
 {
   if (!WriteBool(chunk, chain.enabled)) return false;
+  if (!WriteDouble(chunk, chain.outputGainDb)) return false;
   const int count = static_cast<int>(chain.nodes.size());
   if (!WriteInt(chunk, count)) return false;
   for (const auto& node : chain.nodes)
@@ -176,6 +178,9 @@ inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
 inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& chain)
 {
   if (!ReadBool(chunk, pos, chain.enabled)) return false;
+  double outputGainDb = 0.0;
+  if (!ReadDouble(chunk, pos, outputGainDb)) return false;
+  chain.outputGainDb = std::clamp(outputGainDb, -24.0, 24.0);
   int count = 0;
   if (!ReadInt(chunk, pos, count) || count < 0) return false;
   chain.nodes.clear();

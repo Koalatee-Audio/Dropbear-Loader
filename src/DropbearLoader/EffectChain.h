@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -116,15 +117,17 @@ class EffectChain final
 public:
   bool enabled = false; // all FX chains start inactive
   std::vector<EffectNode> nodes;
+  double outputGainDb = 0.0; // per-chain output volume (dB), applied after the effects
 
   EffectChain() = default;
 
-  // Copying a chain copies its *description* (nodes + enabled) and rebuilds
-  // fresh runtime instances from those nodes. Runtime DSP state is never
-  // shared or copied - two chains always own independent effect instances.
+  // Copying a chain copies its *description* (enabled + nodes + output gain)
+  // and rebuilds fresh runtime instances from those nodes. Runtime DSP state is
+  // never shared or copied - two chains always own independent effect instances.
   EffectChain(const EffectChain& other)
   : enabled(other.enabled)
   , nodes(other.nodes)
+  , outputGainDb(other.outputGainDb)
   , mSampleRate(other.mSampleRate)
   , mMaxBlockSize(other.mMaxBlockSize)
   {
@@ -137,6 +140,7 @@ public:
     {
       enabled = other.enabled;
       nodes = other.nodes;
+      outputGainDb = other.outputGainDb;
       mSampleRate = other.mSampleRate;
       mMaxBlockSize = other.mMaxBlockSize;
       RebuildRuntime(mSampleRate, mMaxBlockSize);
@@ -189,6 +193,21 @@ public:
         continue;
       mEffects[i]->Process(buffers, numBuffers, nFrames);
     }
+
+    // Per-chain output volume. A short one-pole ramp avoids zipper noise while
+    // the dial moves (the gain is a plain description field, so it can change
+    // between blocks without rebuilding any effect).
+    const double target = std::pow(10.0, std::clamp(outputGainDb, -48.0, 48.0) / 20.0);
+    if (std::fabs(target - mCurrentGain) <= 1e-9)
+      return;
+    const double coeff = 1.0 - std::exp(-1.0 / std::max(1.0, 0.01 * mSampleRate));
+    for (int i = 0; i < nFrames; i++)
+    {
+      mCurrentGain += (target - mCurrentGain) * coeff;
+      const iplug::sample gain = static_cast<iplug::sample>(mCurrentGain);
+      for (int b = 0; b < numBuffers; b++)
+        if (buffers[b]) buffers[b][i] *= gain;
+    }
   }
 
   void Process(iplug::sample* buffer, int nFrames)
@@ -225,4 +244,5 @@ private:
   std::vector<std::unique_ptr<IEffect>> mEffects;
   double mSampleRate = 48000.0;
   int mMaxBlockSize = 512;
+  double mCurrentGain = 1.0; // smoothed linear output gain (runtime only)
 };

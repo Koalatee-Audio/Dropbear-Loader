@@ -12,6 +12,7 @@
 #include "IControls.h"
 #include "IconsFontaudio.h"
 #include "IconsFontRemix.h"
+#include "UiFont.h"
 
 #include "EffectChain.h"
 
@@ -310,9 +311,10 @@ inline void FormatKnob(WDL_String& out, double value, const FxKnobSpec& spec)
 /**
  * A row of guitar-pedal style enclosures, one per effect node, plus an "add"
  * slot. Knobs are drawn as pointer dials and edited by vertical drag / wheel /
- * double-click (reset). Each pedal has a footswitch (node enable), a remove
- * button and left/right reorder arrows. Convolution Reverb pedals also show
- * their IR and a LOAD button.
+ * double-click (reset). Each pedal has a footswitch (node enable), a trash icon
+ * in its top-right corner and bare left/right caret icons inside its side edges
+ * for reordering. Convolution Reverb pedals also show their IR and a LOAD
+ * button.
  *
  * Everything is drawn by this single control, so adding/removing/reordering
  * nodes never has to add or remove child controls.
@@ -332,12 +334,14 @@ public:
   , mCallbacks(std::move(callbacks))
   , mText(labelText)
   {
-    mSmallText = IText(11.f, EAlign::Center, FxBoardColors::kDimText);
-    mValueText = IText(12.f, EAlign::Center, FxBoardColors::kText);
-    mNameText = IText(15.f, EAlign::Center, FxBoardColors::kText);
-    mIconText = IText(11.f, EAlign::Center, FxBoardColors::kText);
-    mArrowText = IText(19.f, IColor(255, 236, 238, 242), "Fontaudio", EAlign::Center, EVAlign::Middle);
-    mTrashText = IText(14.f, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
+    // Sizes follow the shared UiFont scale (small-control variant), so pedal
+    // text matches the rest of the editor instead of using ad-hoc sizes.
+    mSmallText = IText(UiFont::kSmallLabel, EAlign::Center, FxBoardColors::kDimText);
+    mValueText = IText(UiFont::kSmallValue, EAlign::Center, FxBoardColors::kText);
+    mNameText = IText(UiFont::kValue, EAlign::Center, FxBoardColors::kText);
+    mIconText = IText(UiFont::kIcon, EAlign::Center, FxBoardColors::kText);
+    mArrowText = IText(UiFont::kIcon, IColor(255, 236, 238, 242), "Fontaudio", EAlign::Center, EVAlign::Middle);
+    mTrashText = IText(UiFont::kIcon, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
   }
 
   void SetContext(const char* title, const EffectChain& initial, FxBoardCallbacks callbacks)
@@ -345,11 +349,18 @@ public:
     mTitle.Set(title);
     mView.enabled = initial.enabled;
     mView.nodes = initial.nodes;
+    mView.outputGainDb = initial.outputGainDb;
     mCallbacks = std::move(callbacks);
     mDragKnob = -1;
     mDragPedal = -1;
     SetDirty(false);
   }
+
+  /** UI-owned description, safe to read from the UI thread. */
+  const EffectChain& View() const { return mView; }
+
+  /** Keep the board's description in sync with a gain set outside the board. */
+  void SetOutputGain(double db) { mView.outputGainDb = db; SetDirty(false); }
 
   /** Adds a pedal chosen in the picker; front inserts at the chain start. */
   void AddEffect(const FxEffectDescriptor& effect, bool front)
@@ -375,7 +386,7 @@ public:
     const float maxScroll = std::max(0.f, contentW - row.W());
     mScrollX = std::clamp(mScrollX, 0.f, maxScroll);
 
-    const IRECT drawClip(row.L, row.T, row.R, std::min(mRECT.B - 2.f, row.B + 40.f));
+    const IRECT drawClip(row.L, row.T, row.R, std::min(mRECT.B - 2.f, row.B + 2.f));
     g.PathClipRegion(drawClip);
     float x = -mScrollX;
     if (frontSlots > 0)
@@ -388,19 +399,6 @@ public:
     {
       const IRECT pedalScreen(row.L + x, row.T, row.L + x + pedalW, row.B);
       DrawPedal(g, pedalScreen, chain->nodes[static_cast<size_t>(i)], i);
-      const IRECT actions = ActionRowRect(pedalScreen);
-      const float aw = 26.f;
-      const float totalBtnW = aw * 3.f;
-      const float ax = actions.MW() - totalBtnW * 0.5f;
-      const IRECT leftR(ax, actions.T, ax + aw, actions.B);
-      const IRECT remR(ax + aw, actions.T, ax + aw * 2.f, actions.B);
-      const IRECT rightR(ax + aw * 2.f, actions.T, ax + aw * 3.f, actions.B);
-      g.FillRoundRect(FxBoardColors::kButton, leftR, 4.f, 0.f, 4.f, 0.f);
-      g.DrawText(mArrowText, ICON_FAU_CARET_LEFT, leftR);
-      g.FillRect(FxBoardColors::kDanger, remR);
-      g.DrawText(mTrashText, ICON_RI_DELETE_BIN_LINE, remR);
-      g.FillRoundRect(FxBoardColors::kButton, rightR, 0.f, 4.f, 0.f, 4.f);
-      g.DrawText(mArrowText, ICON_FAU_CARET_RIGHT, rightR);
       x += itemW;
     }
     if (endSlots > 0)
@@ -676,6 +674,7 @@ public:
   {
     mView.enabled = edited.enabled;
     mView.nodes = edited.nodes;
+    mView.outputGainDb = edited.outputGainDb;
     if (mCallbacks.commit)
       mCallbacks.commit(edited, structural);
   }
@@ -709,22 +708,19 @@ private:
     EffectChain copy;
     copy.enabled = src.enabled;
     copy.nodes = src.nodes;
+    copy.outputGainDb = src.outputGainDb;
     return copy;
   }
 
   IRECT SlotRow() const
   {
-    // Cap the pedal height and centre the pedal body plus its action row in
-    // the space above the scrollbar, so shorter pedals leave a clear gap
-    // between the move/delete buttons and the scrollbar.
+    // All controls now live inside the pedal; centre the pedal body in the
+    // space above the scrollbar.
     constexpr float kTopInset = 8.f;
-    constexpr float kActionGap = 8.f;
-    constexpr float kActionHeight = 26.f;
     constexpr float kScrollZone = 30.f;
     const float availableH = mRECT.H() - kTopInset - kScrollZone;
-    const float pedalH = std::clamp(availableH - kActionGap - kActionHeight, 160.f, 270.f);
-    const float totalH = pedalH + kActionGap + kActionHeight;
-    const float top = mRECT.T + kTopInset + (availableH - totalH) * 0.5f;
+    const float pedalH = std::clamp(availableH, 160.f, 270.f);
+    const float top = mRECT.T + kTopInset + (availableH - pedalH) * 0.5f;
     return IRECT(mRECT.L + 8.f, top, mRECT.R - 8.f, top + pedalH);
   }
 
@@ -769,36 +765,22 @@ private:
 
 
 
-  IRECT ActionRowRect(const IRECT& pedal) const
-  {
-    return IRECT(pedal.L, pedal.B + 8.f, pedal.R, pedal.B + 34.f);
-  }
-
+  // Position/remove controls live inside the pedal as plain clickable icons.
+  // Left/right carets sit at the vertical centre of the side edges; the trash
+  // icon sits in the top-right corner.
   IRECT MoveLeftRect(const IRECT& pedal) const
   {
-    const IRECT actions = ActionRowRect(pedal);
-    const float aw = 26.f;
-    const float totalW = aw * 3.f;
-    const float ax = actions.MW() - totalW * 0.5f;
-    return IRECT(ax, actions.T, ax + aw, actions.B);
-  }
-
-  IRECT RemoveRect(const IRECT& pedal) const
-  {
-    const IRECT actions = ActionRowRect(pedal);
-    const float aw = 26.f;
-    const float totalW = aw * 3.f;
-    const float ax = actions.MW() - totalW * 0.5f;
-    return IRECT(ax + aw, actions.T, ax + aw * 2.f, actions.B);
+    return IRECT(pedal.L + 1.f, pedal.MH() - 15.f, pedal.L + 21.f, pedal.MH() + 15.f);
   }
 
   IRECT MoveRightRect(const IRECT& pedal) const
   {
-    const IRECT actions = ActionRowRect(pedal);
-    const float aw = 26.f;
-    const float totalW = aw * 3.f;
-    const float ax = actions.MW() - totalW * 0.5f;
-    return IRECT(ax + aw * 2.f, actions.T, ax + aw * 3.f, actions.B);
+    return IRECT(pedal.R - 21.f, pedal.MH() - 15.f, pedal.R - 1.f, pedal.MH() + 15.f);
+  }
+
+  IRECT RemoveRect(const IRECT& pedal) const
+  {
+    return IRECT(pedal.R - 22.f, pedal.T + 2.f, pedal.R - 2.f, pedal.T + 22.f);
   }
 
   IRECT IRRect(const IRECT& pedal) const
@@ -833,27 +815,15 @@ private:
     {
       const float px = (frontSlots > 0 ? itemW : 0.f) + static_cast<float>(i) * itemW;
       const IRECT pedalLocal(px, 0.f, px + pedalW, row.H());
-      const IRECT actionsLocal(pedalLocal.L, pedalLocal.B + 8.f, pedalLocal.R, pedalLocal.B + 34.f);
-      const bool inPedal = pedalLocal.Contains(lx, ly);
-      const bool inActions = actionsLocal.Contains(lx, ly);
-      if (!inPedal && !inActions)
+      if (!pedalLocal.Contains(lx, ly))
         continue;
       result.pedal = i;
-      if (inActions)
-      {
-        const float aw = 26.f;
-        const float totalBtnW = aw * 3.f;
-        const float ax = pedalLocal.MW() - totalBtnW * 0.5f;
-        const IRECT leftR(ax, actionsLocal.T, ax + aw, actionsLocal.B);
-        const IRECT remR(ax + aw, actionsLocal.T, ax + aw * 2.f, actionsLocal.B);
-        const IRECT rightR(ax + aw * 2.f, actionsLocal.T, ax + aw * 3.f, actionsLocal.B);
-        if (leftR.Contains(lx, ly)) { result.action = Hit::MoveLeft; return result; }
-        if (remR.Contains(lx, ly)) { result.action = Hit::Remove; return result; }
-        if (rightR.Contains(lx, ly)) { result.action = Hit::MoveRight; return result; }
-        return result;
-      }
       // pedal internals: test in local coords (same space as drawing)
       const IRECT pl = pedalLocal;
+      // In-pedal icon controls take precedence over knobs.
+      if (MoveLeftRect(pl).Contains(lx, ly)) { result.action = Hit::MoveLeft; return result; }
+      if (MoveRightRect(pl).Contains(lx, ly)) { result.action = Hit::MoveRight; return result; }
+      if (RemoveRect(pl).Contains(lx, ly)) { result.action = Hit::Remove; return result; }
       const IRECT foot(pl.MW() - 20.f, pl.B - 38.f, pl.MW() + 20.f, pl.B - 2.f);
       if (foot.Contains(lx, ly)) { result.action = Hit::Footswitch; return result; }
       if (std::holds_alternative<ConvolutionReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
@@ -997,10 +967,6 @@ private:
     g.FillRoundRect(body, pedal, 8.f);
     g.DrawRoundRect(bodyDark, pedal, 8.f, nullptr, 2.f);
 
-    // One bright accent strip identifies the effect type; the name reads
-    // directly on the enclosure instead of on a separate title plate.
-    g.FillRoundRect(accent, IRECT(pedal.L + 10.f, pedal.T + 9.f, pedal.R - 10.f, pedal.T + 13.f), 2.f);
-
     // Enclosure screws.
     for (float sx : {pedal.L + 7.f, pedal.R - 7.f})
       for (float sy : {pedal.T + 20.f, pedal.B - 7.f})
@@ -1076,6 +1042,11 @@ private:
                  pedal.MW(), foot.T - 6.f, ledR, nullptr);
     g.FillCircle(FxBoardColors::kKnob, foot.MW(), foot.MH(), 15.f, nullptr);
     g.DrawCircle(node.enabled ? accent : FxBoardColors::kKnobRing, foot.MW(), foot.MH(), 15.f, nullptr, 2.f);
+
+    // In-pedal controls: bare clickable icons, no button plates.
+    g.DrawText(mArrowText.WithFGColor(FxBoardColors::kDimText), ICON_FAU_CARET_LEFT, MoveLeftRect(pedal));
+    g.DrawText(mArrowText.WithFGColor(FxBoardColors::kDimText), ICON_FAU_CARET_RIGHT, MoveRightRect(pedal));
+    g.DrawText(mTrashText, ICON_RI_DELETE_BIN_LINE, RemoveRect(pedal));
   }
 
   void DrawSplitStep(IGraphics& g, const IRECT& rect, const char* label, const char* valueText)
@@ -1130,15 +1101,14 @@ private:
                IRECT(cell.L, cy + r + 16.f, cell.R, cy + r + 31.f));
   }
 
-  void DrawAddSlot(IGraphics& g, const IRECT& slot, bool front)
+  void DrawAddSlot(IGraphics& g, const IRECT& slot, bool /*front*/)
   {
     // One pedal-sized button with a centred plus. Clicking it opens the effect
     // picker; the front slot inserts at the front, the end slot appends.
     g.FillRoundRect(FxBoardColors::kButton, slot, 8.f);
     g.DrawRoundRect(FxBoardColors::kBorder, slot, 8.f, nullptr, 1.f);
-    const IText plusText(30.f, FxBoardColors::kDimText, nullptr, EAlign::Center, EVAlign::Middle);
+    const IText plusText(UiFont::kArrow, FxBoardColors::kDimText, nullptr, EAlign::Center, EVAlign::Middle);
     g.DrawText(plusText, "+", slot);
-    g.DrawText(mSmallText, front ? "ADD FIRST" : "ADD", IRECT(slot.L, slot.B - 16.f, slot.R, slot.B - 2.f));
   }
 
   void ToggleNode(int index)
@@ -1294,7 +1264,7 @@ private:
       else if (std::holds_alternative<ConvolutionReverbParams>(node.params) || std::holds_alternative<BasicReverbParams>(node.params)) teBg = FxBoardColors::kReverb;
       else teBg = FxBoardColors::kDelay;
     }
-    const IText entryText = IText(12.f, EAlign::Center, FxBoardColors::kText).WithTEColors(teBg, FxBoardColors::kText);
+    const IText entryText = IText(UiFont::kCaption, EAlign::Center, FxBoardColors::kText).WithTEColors(teBg, FxBoardColors::kText);
     g->CreateTextEntry(*this, entryText, valRect, current.Get());
   }
 
@@ -1450,4 +1420,128 @@ private:
   IText mIconText;
   double mLastBpm = -1.0;
   bool mPressed = false;
+};
+
+/**
+ * Compact FX-chain output volume readout for the pedal-board popup header.
+ * Shows "FX OUT +/-x.x dB"; drag vertically, wheel or click to type a value,
+ * double-click resets to 0 dB. The adjacent magic button (an
+ * ActionButtonControl) is owned by the popup and fires the auto-level job.
+ */
+class FxChainGainControl final : public IControl
+{
+public:
+  static constexpr double kMinDb = -24.0;
+  static constexpr double kMaxDb = 24.0;
+
+  FxChainGainControl(const IRECT& bounds, std::function<void(double)> onCommit, const IText& text)
+  : IControl(bounds)
+  , mOnCommit(std::move(onCommit))
+  , mText(text)
+  {
+    mText.mAlign = EAlign::Center;
+    mText.mVAlign = EVAlign::Middle;
+  }
+
+  /** Update the displayed value without firing the commit callback. */
+  void SetDb(double db)
+  {
+    const double snapped = Snap(std::clamp(db, kMinDb, kMaxDb));
+    if (std::fabs(snapped - mDb) < 1e-9)
+      return;
+    mDb = snapped;
+    SetDirty(false);
+  }
+  double GetDb() const { return mDb; }
+
+  void Draw(IGraphics& g) override
+  {
+    const IBlend* blend = IsDisabled() ? &mBlend : nullptr;
+    g.FillRoundRect(FxBoardColors::kKnob, mRECT, 4.f, blend);
+    g.DrawRoundRect(FxBoardColors::kBorder, mRECT, 4.f, nullptr, 1.f);
+    WDL_String label;
+    label.SetFormatted(32, "FX OUT  %+.1f dB", mDb);
+    g.DrawText(mText, label.Get(), mRECT, blend);
+  }
+
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  {
+    mPressed = mod.L && !IsDisabled() && mRECT.Contains(x, y);
+    mStartY = y;
+    mStartDb = mDb;
+    mDragged = false;
+    SetDirty(false);
+  }
+
+  void OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) override
+  {
+    if (!mPressed)
+      return;
+    if (std::fabs(y - mStartY) > 2.f)
+      mDragged = true;
+    Commit(Snap(std::clamp(mStartDb - static_cast<double>(y - mStartY) * 0.1, kMinDb, kMaxDb)));
+  }
+
+  void OnMouseUp(float x, float y, const IMouseMod& mod) override
+  {
+    if (!mPressed)
+      return;
+    mPressed = false;
+    if (mDragged || !mRECT.Contains(x, y))
+      return;
+    if (IGraphics* pGraphics = GetUI())
+    {
+      WDL_String current;
+      current.SetFormatted(24, "%+.1f", mDb);
+      const IText entryText = mText.WithTEColors(FxBoardColors::kKnob, FxBoardColors::kText);
+      pGraphics->CreateTextEntry(*this, entryText, mRECT, current.Get());
+    }
+  }
+
+  void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override
+  {
+    if (!mRECT.Contains(x, y) || IsDisabled())
+      return;
+    Commit(Snap(std::clamp(mDb + static_cast<double>(d) * 0.5, kMinDb, kMaxDb)));
+  }
+
+  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
+  {
+    if (!mRECT.Contains(x, y) || IsDisabled())
+      return;
+    Commit(0.0);
+  }
+
+  void OnMouseOut() override
+  {
+    IControl::OnMouseOut();
+    mPressed = false;
+  }
+
+  void OnTextEntryCompletion(const char* str, int /*valIdx*/) override
+  {
+    const double parsed = std::atof(str != nullptr ? str : "");
+    Commit(Snap(std::clamp(parsed, kMinDb, kMaxDb)));
+  }
+
+private:
+  static double Snap(double value) { return std::round(value * 10.0) / 10.0; }
+
+  void Commit(double db)
+  {
+    if (std::fabs(db - mDb) < 1e-9)
+      return;
+    mDb = db;
+    if (mOnCommit)
+      mOnCommit(mDb);
+    SetDirty(false);
+  }
+
+  std::function<void(double)> mOnCommit;
+  IText mText;
+  double mDb = 0.0;
+  double mStartDb = 0.0;
+  float mStartY = 0.f;
+  bool mPressed = false;
+  bool mDragged = false;
 };

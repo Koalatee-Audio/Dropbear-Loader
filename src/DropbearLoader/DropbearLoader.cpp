@@ -1821,17 +1821,38 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     }
 
     // One shared FX pedal-board popup. Each PRE/POST cog rebinds its callbacks
-    // to the chain group it edits (see OpenFxChainPopup).
+    // to the chain group it edits (see OpenFxChainPopup). The header's top-right
+    // strip holds the FX OUT dB readout, its magic auto-level button and the
+    // close button.
     {
       const IRECT panel(bounds.MW() - 400.f, bounds.MH() - 225.f, bounds.MW() + 400.f, bounds.MH() + 225.f);
       auto* pPopup = new SettingsPopupControl(bounds, panel, "FX PEDAL BOARD",
         [this, panel](IContainerBase* pContainer, const IRECT&) {
           AddPopupCloseButton(pContainer, panel);
+
+          const IRECT gainRect(panel.R - 196.f, panel.T + 8.f, panel.R - 64.f, panel.T + 34.f);
+          mFxChainGainControl = new FxChainGainControl(
+            gainRect,
+            [this](double db) { SetFxChainOutputGain(mFxChainScope, mFxChainBand, db); },
+            IText(UiFont::kSmallValue, EAlign::Center, FxBoardColors::kText));
+          mFxChainGainControl->SetTooltip("FX chain output volume: drag, wheel, click to type, double-click resets to 0 dB");
+          pContainer->AddChildControl(mFxChainGainControl);
+
+          const IRECT magicRect(panel.R - 58.f, panel.T + 12.f, panel.R - 42.f, panel.T + 28.f);
+          auto* pMagic = new ActionButtonControl(
+            magicRect,
+            [this](IControl*) { RequestAutoLevel(kAutoSlotChainOut); },
+            ICON_RI_MAGIC_FILL, kButtonOffColor, kAutoLevelIconText, false);
+          pMagic->SetTooltip("Auto level this FX chain (sweep through the pedals)");
+          pContainer->AddChildControl(pMagic);
+          mAutoLevelButtons[kAutoSlotChainOut] = pMagic;
+
           const IRECT board(panel.L + 12.f, panel.T + 46.f, panel.R - 12.f, panel.B - 12.f);
           mFxBoard = new FxPedalBoardControl(board, MakeFxBoardCallbacks(FxChainScope::BlockPost, 0),
                                              IText(UiFont::kFlag, EAlign::Center, kFlagText.mFGColor));
           pContainer->AddChildControl(mFxBoard);
         });
+      pPopup->SetTitleRightInset(200.f);
       pGraphics->AttachControl(pPopup);
       pPopup->Hide(true);
       mFxChainPopup = pPopup;
@@ -5091,6 +5112,7 @@ void DropbearLoader::ApplyFxChainEdit(FxChainScope scope, int band, const Effect
   pending.scope = scope;
   pending.band = std::clamp(band, 0, kNumBands - 1);
   pending.enabled = edited.enabled;
+  pending.outputGainDb = edited.outputGainDb;
   pending.nodes = edited.nodes;
   pending.structural = structural;
 
@@ -5120,6 +5142,24 @@ void DropbearLoader::ApplyFxChainEdit(FxChainScope scope, int band, const Effect
   if (mFxBoard) mFxBoard->SetDirty(false);
 }
 
+void DropbearLoader::SetFxChainOutputGain(FxChainScope scope, int band, double db)
+{
+  // Prefer the board's UI-owned description when the popup shows this chain,
+  // so we never read a vector the audio thread may be assigning. A result that
+  // arrives after the popup was retargeted uses the live chain for that scope.
+  const bool matchesPopup = mFxBoard && scope == mFxChainScope && band == mFxChainBand;
+  const EffectChain* src = matchesPopup ? &mFxBoard->View() : FxChainFor(scope, band);
+  EffectChain edited;
+  edited.enabled = src->enabled;
+  edited.nodes = src->nodes;
+  edited.outputGainDb = std::clamp(std::round(db * 10.0) / 10.0, -24.0, 24.0);
+  ApplyFxChainEdit(scope, band, edited, false);
+  if (matchesPopup)
+    mFxBoard->SetOutputGain(edited.outputGainDb);
+  if (mFxChainGainControl)
+    mFxChainGainControl->SetDb(edited.outputGainDb);
+}
+
 void DropbearLoader::ApplyPendingFxEdit(double sr)
 {
   FxPendingEdit pending;
@@ -5131,6 +5171,7 @@ void DropbearLoader::ApplyPendingFxEdit(double sr)
 
   const auto applyTo = [&](EffectChain& chain) {
     chain.enabled = pending.enabled;
+    chain.outputGainDb = std::clamp(pending.outputGainDb, -24.0, 24.0);
     chain.nodes = pending.nodes;
     if (pending.structural)
     {
@@ -5255,12 +5296,18 @@ void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
     case FxChainScope::BlockPost: title = "BLOCK POST FX  |  PEDAL BOARD"; break;
   }
   mFxChainPopup->SetTitle(title);
+  mFxChainScope = scope;
+  mFxChainBand = std::clamp(band, 0, kNumBands - 1);
+  const EffectChain* chain = FxChainFor(scope, band);
   mFxBoard->SetContext(
     "Drag knobs vertically - wheel adjusts - double-click resets. Footswitch bypasses, X removes, < > reorders.",
-    *FxChainFor(scope, band),
+    *chain,
     MakeFxBoardCallbacks(scope, band));
+  if (mFxChainGainControl)
+    mFxChainGainControl->SetDb(chain->outputGainDb);
   mFxChainPopup->Hide(false);
   mFxBoard->SetDirty(false);
+  UpdateAutoLevelButtonStates();
 }
 
 void DropbearLoader::OpenBlockPreFxPopup(int band)
@@ -6552,6 +6599,14 @@ DropbearLoader::AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
   snapshot.reverbLowPassHz = GetParam(kReverbIRLowPassHz)->Value();
   snapshot.reverbGain = mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire);
 
+  snapshot.fxChainScope = mFxChainScope;
+  snapshot.fxChainBand = mFxChainBand;
+  if (mFxBoard)
+  {
+    snapshot.fxChainEnabled = mFxBoard->View().enabled;
+    snapshot.fxChainNodes = mFxBoard->View().nodes;
+  }
+
   {
     std::lock_guard<std::mutex> lock(mPathMutex);
 
@@ -6596,6 +6651,15 @@ void DropbearLoader::RequestAutoLevel(int slot)
   else if (slot == kAutoSlotReverbOut)
   {
     job.autoTarget = AutoLevelTarget::ReverbOut;
+  }
+  else if (slot == kAutoSlotChainOut)
+  {
+    job.autoTarget = AutoLevelTarget::ChainOut;
+    // Freeze the chain the popup is editing, so a reopened popup elsewhere
+    // cannot redirect the result.
+    mAutoLevelChainScope = mFxChainScope;
+    mAutoLevelChainBand = mFxChainBand;
+    job.autoBand = mFxChainBand;
   }
   else
   {
@@ -6642,6 +6706,9 @@ void DropbearLoader::RunAutoLevelMatch(const MatchJob& job)
       break;
     case AutoLevelTarget::MasterOut:
       ok = MeasureAutoLevelMaster(*job.autoSnapshot, isCancelled, resultDb, error);
+      break;
+    case AutoLevelTarget::ChainOut:
+      ok = MeasureAutoLevelChain(*job.autoSnapshot, isCancelled, resultDb, error);
       break;
   }
 
@@ -6754,6 +6821,52 @@ bool DropbearLoader::MeasureAutoLevelBand(const AutoLevelSnapshot& snapshot, int
   // section's default volume (OUT LEVEL 0 dB with Drive 0 dB, flat EQ and the
   // comp off), so unchanged settings snap it back to 0.0 dB.
   levelDbOut = std::clamp(SnapToDialGrid(relativeDb), -24.0, 24.0);
+  return true;
+}
+
+bool DropbearLoader::MeasureAutoLevelChain(const AutoLevelSnapshot& snapshot,
+                                           const std::function<bool()>& isCancelled,
+                                           double& gainDbOut, std::string& error)
+{
+  const double sampleRate = snapshot.sampleRate > 0.0 ? snapshot.sampleRate : 48000.0;
+
+  // Private copy of the pedal chain from the UI-owned description. The output
+  // gain under test is excluded, so the measured correction is absolute. IR
+  // reverb nodes have no decoded WAV here and stay transparent offline.
+  EffectChain chain;
+  chain.enabled = snapshot.fxChainEnabled;
+  chain.nodes = snapshot.fxChainNodes;
+  chain.outputGainDb = 0.0;
+  chain.Reset(sampleRate, kMatchBlockSize);
+  chain.SetTempo(CurrentBpm()); // tempo delays need the live BPM for their time
+
+  // Reference pass = chain bypassed (dry sweep); current pass = chain running.
+  const auto resetChain = [&](bool reference) {
+    chain.enabled = reference ? false : snapshot.fxChainEnabled;
+    chain.Flush();
+  };
+
+  const auto processChain = [&](iplug::sample* buffer, int frames, bool /*reference*/) {
+    chain.Process(buffer, frames);
+  };
+
+  double relativeDb = 0.0;
+  const AutoLevel::RenderStatus status =
+    AutoLevel::MeasureSweepRelativeDb(sampleRate, kMatchBlockSize, kAutoLevelMaxCorrectionDb,
+                                      resetChain, processChain, isCancelled, relativeDb);
+
+  if (status == AutoLevel::RenderStatus::Interrupted)
+    return false;
+
+  if (status == AutoLevel::RenderStatus::Invalid)
+  {
+    error = "This FX chain's level could not be measured";
+    return false;
+  }
+
+  // The dial lands on the value that restores the dry (bypassed-chain) level:
+  // unchanged settings snap back to 0.0 dB, louder chains land negative.
+  gainDbOut = std::clamp(SnapToDialGrid(relativeDb), -24.0, 24.0);
   return true;
 }
 
@@ -7599,8 +7712,16 @@ void DropbearLoader::FlushAutoLevelResults()
     if (!mAutoLevelResultReady[slot].exchange(false, std::memory_order_acq_rel))
       continue;
 
-    const int paramIdx = AutoLevelParamForSlot(slot);
     const double valueDb = mAutoLevelResultDb[slot].load(std::memory_order_acquire);
+
+    // The FX-chain slot has no parameter: its gain lives on the chain itself.
+    if (slot == kAutoSlotChainOut)
+    {
+      SetFxChainOutputGain(mAutoLevelChainScope, mAutoLevelChainBand, valueDb);
+      continue;
+    }
+
+    const int paramIdx = AutoLevelParamForSlot(slot);
 
     // SetParameterValue skips no-op writes; only real moves mark the preset.
     if (std::fabs(GetParam(paramIdx)->Value() - valueDb) >= 1e-9)
@@ -7652,6 +7773,10 @@ void DropbearLoader::UpdateAutoLevelButtonStates()
     {
       available = hasReverb && !mIRMatchPending[kReverbIRSlot].load();
     }
+    else if (slot == kAutoSlotChainOut)
+    {
+      available = mFxChainPopup != nullptr && mFxBoard != nullptr && !mFxChainPopup->IsHidden();
+    }
     else
     {
       // The whole-chain render folds in every published gain, so it waits for
@@ -7681,6 +7806,8 @@ int DropbearLoader::AutoLevelParamForSlot(int slot) const
   if (slot == kAutoSlotReverbOut)
     return kReverbLevelDb;
 
+  // kAutoSlotChainOut is handled directly in FlushAutoLevelResults(); the
+  // remaining slot is the master OUTPUT.
   return kOutputGain;
 }
 
@@ -7721,6 +7848,7 @@ bool DropbearLoader::WriteState(IByteChunk& chunk) const
   StateFormat::ChainSet chains;
   const auto copyDescription = [](EffectChain& dst, const EffectChain& src) {
     dst.enabled = src.enabled;
+    dst.outputGainDb = src.outputGainDb;
     dst.nodes = src.nodes;
   };
   for (int path = 0; path < 3; path++)
@@ -7760,6 +7888,7 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   const double sr = mSampleRate.load(std::memory_order_acquire);
   const auto applyDescription = [&](EffectChain& dst, const EffectChain& src) {
     dst.enabled = src.enabled;
+    dst.outputGainDb = src.outputGainDb;
     dst.nodes = src.nodes;
     dst.SyncNodesToRuntime(sr);
   };

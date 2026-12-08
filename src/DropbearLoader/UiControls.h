@@ -18,28 +18,7 @@
 #include "IconsFontRemix.h"
 #include "PresetList.h"
 #include "PresetManager.h"
-
-// Shared typography scale. Keeping one set of sizes makes the editor and every
-// pop-up read at the same weight instead of each control guessing a font size.
-// The default UI font is IBM Plex Sans Medium (see LoadFont in
-// DropbearLoader.cpp): open counters, clear letterforms and a medium stem
-// weight keep these sizes readable at a normal viewing distance.
-namespace UiFont
-{
-constexpr float kMicro = 11.f;      // meter ticks and channel letters
-constexpr float kCaption = 12.f;    // status/caption lines under file rows
-constexpr float kFlag = 14.f;       // button and segment labels
-constexpr float kValue = 15.f;      // knob value readouts
-constexpr float kLabel = 16.f;      // knob labels, preset name
-constexpr float kButton = 13.f;     // file-row buttons
-constexpr float kPopupTitle = 19.f;
-constexpr float kHeader = 23.f;
-constexpr float kBrand = 17.f;
-constexpr float kIcon = 16.f;
-constexpr float kArrow = 27.f;
-constexpr float kSmallLabel = 13.f;
-constexpr float kSmallValue = 13.f;
-} // namespace UiFont
+#include "UiFont.h"
 
 // Primary accent: the same blue as the centre NAM block header. Shared by the
 // gate button and every other action or mode button that used purple.
@@ -1551,6 +1530,13 @@ public:
     SetDirty(false);
   }
 
+  /** Reserve more of the header's right side for extra controls (FX OUT + magic). */
+  void SetTitleRightInset(float inset)
+  {
+    mTitleRightInset = inset;
+    SetDirty(false);
+  }
+
   void Draw(IGraphics& g) override
   {
     g.FillRect(IColor(150, 8, 10, 14), mRECT);
@@ -1559,7 +1545,7 @@ public:
 
     const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f,
-                                          mPanelBounds.R - 44.f, mPanelBounds.T + 38.f));
+                                          mPanelBounds.R - mTitleRightInset, mPanelBounds.T + 38.f));
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -1587,6 +1573,7 @@ public:
 private:
   IRECT mPanelBounds;
   WDL_String mTitle;
+  float mTitleRightInset = 44.f;
   bool mPressOutside = false;
 };
 

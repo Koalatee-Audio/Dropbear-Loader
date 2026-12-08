@@ -597,6 +597,25 @@ void TestEffectChainEnabledGate()
     CHECK_CLOSE(buf[i], 0.4, 1e-9);
 }
 
+void TestEffectChainOutputGain()
+{
+  EffectChain chain;
+  chain.enabled = true;
+  chain.outputGainDb = 6.0; // ~2x linear
+  chain.Reset(48000.0, 512);
+
+  constexpr int kFrames = 48000;
+  std::vector<iplug::sample> buf(kFrames, static_cast<iplug::sample>(0.25));
+  chain.Process(buf.data(), kFrames);
+  // The gain ramps over ~10 ms, so the end of a 1 s buffer is settled.
+  CHECK_CLOSE(buf[kFrames - 1], 0.5, 0.005);
+
+  chain.outputGainDb = 0.0;
+  std::fill(buf.begin(), buf.end(), static_cast<iplug::sample>(0.25));
+  chain.Process(buf.data(), kFrames);
+  CHECK_CLOSE(buf[kFrames - 1], 0.25, 0.005);
+}
+
 void TestMultiEffectChainStateRoundTrip()
 {
   std::array<double, StateFormat::kNumParams> params{};
@@ -628,6 +647,7 @@ void TestMultiEffectChainStateRoundTrip()
   chains.globalPre[0].nodes.push_back(MakeEffectNode(c1, true));
 
   iplug::IByteChunk chunk;
+  chains.blockPost[1][2].outputGainDb = -3.5;
   CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
 
   std::array<double, StateFormat::kNumParams> readParams{};
@@ -641,6 +661,7 @@ void TestMultiEffectChainStateRoundTrip()
 
   const auto& nodes = read.blockPost[1][2].nodes;
   CHECK(read.blockPost[1][2].enabled);
+  CHECK_CLOSE(read.blockPost[1][2].outputGainDb, -3.5, 1e-12);
   CHECK(nodes.size() == 3);
   CHECK(std::holds_alternative<ConvolutionReverbParams>(nodes[0].params));
   CHECK_CLOSE(std::get<ConvolutionReverbParams>(nodes[0].params).preDelayMs, 17.0, 1e-12);
@@ -656,7 +677,7 @@ void TestMultiEffectChainStateRoundTrip()
 void TestStateRejectsLegacyVersions()
 {
   // There is no migration: any chunk whose version is not the current one must
-  // be rejected. v1 predates the state-format bump; v3/v4 never existed.
+  // be rejected. v1/v2 predate the per-chain output gain; v4 never existed.
   std::array<double, StateFormat::kNumParams> params{};
   const std::array<std::string, StateFormat::kNumModelPaths> models = {"a", "b", "c"};
   const std::array<std::string, StateFormat::kNumIRPaths> irs = {"d", "e", "f"};
@@ -665,7 +686,7 @@ void TestStateRejectsLegacyVersions()
   iplug::IByteChunk chunk;
   CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
 
-  for (int legacyVersion : {1, 3, 4})
+  for (int legacyVersion : {1, 2, 4})
   {
     std::memcpy(chunk.GetData() + sizeof(int), &legacyVersion, sizeof(int));
     std::array<double, StateFormat::kNumParams> readParams{};
@@ -1796,8 +1817,8 @@ void TestStateRoundTrip()
 {
   // use StateFormat::kNumParams
   CHECK(StateFormat::kStateMagic == 0x44424C52);
-  CHECK(StateFormat::kStateVersion == 2);
-  CHECK(StateFormat::kMinMigratableVersion == 2);
+  CHECK(StateFormat::kStateVersion == 3);
+  CHECK(StateFormat::kMinMigratableVersion == 3);
 
   std::array<double, StateFormat::kNumParams> written{};
   for (int i = 0; i < StateFormat::kNumParams; i++)
@@ -1821,8 +1842,9 @@ void TestStateRoundTrip()
   for (const auto& path : irPaths)
     expectedSize += static_cast<int>(sizeof(int)) + static_cast<int>(path.size());
 
-  // v4 also writes 8 effect chains (each: bool enabled + int count = 8 bytes when empty)
-  expectedSize += 8 * (static_cast<int>(sizeof(int)) + static_cast<int>(sizeof(int)));
+  // Each of the 24 chains writes enabled (int), output gain (double) and the
+  // node count (int): 16 bytes when empty.
+  expectedSize += 24 * (2 * static_cast<int>(sizeof(int)) + static_cast<int>(sizeof(double)));
 
   CHECK(chunk.Size() >= expectedSize);
 
@@ -2029,8 +2051,8 @@ void TestPresetListScrollMapping()
 
 void TestStateRejectsWrongMagicAndVersion()
 {
-  CHECK(StateFormat::kStateVersion == 2);
-  CHECK(StateFormat::kMinMigratableVersion == 2);
+  CHECK(StateFormat::kStateVersion == 3);
+  CHECK(StateFormat::kMinMigratableVersion == 3);
 
   std::array<double, StateFormat::kNumParams> values{};
   values.fill(123.0);
@@ -2223,6 +2245,7 @@ int main()
   TestConvolutionReverbEffectDsp();
   TestEffectChainSyncParamsKeepsDspState();
   TestEffectChainEnabledGate();
+  TestEffectChainOutputGain();
   TestToneEqZeroDbIsTransparent();
   TestSplitterSummation();
   TestSplitterAlignmentPostFilter();
