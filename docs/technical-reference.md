@@ -741,8 +741,4 @@ optionally delete `%LOCALAPPDATA%\Dropbear Loader` (presets and settings).
 The repository URL is
 <https://github.com/Koalatee-Audio/Dropbear-Loader>. The project is released
 under the [MIT License](../LICENSE); third-party notices are in
-[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). The logo and app icon
-files (`assets/logo/`, `src/DropbearLoader/resources/*.ico`, and
-`src/DropbearLoader/resources/dropbear-logo*.png`) are brand assets excluded
-from the MIT License; see
-[`assets/logo/LICENSE.txt`](../assets/logo/LICENSE.txt).
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).

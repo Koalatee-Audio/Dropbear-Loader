@@ -5,6 +5,12 @@ Dropbear Loader is a Windows VST3/standalone guitar and bass processor built on
 captures and impulse responses (`.wav`) and runs them either as parallel full-range
 amps or as a multi-band crossover chain.
 
+## An AI-native experiment
+
+Dropbear Loader is an experiment in AI-native programming. AI models write all
+of the code, and the artwork and other original assets are AI-generated as
+well. People direct the work, review the output and test the result.
+
 ## Quick start
 
 1. Open the standalone app or load the VST3 in your host.
@@ -271,12 +277,6 @@ installer and attaches it to the GitHub release.
 Dropbear Loader is released under the [MIT License](LICENSE). Third-party
 dependencies and bundled fonts remain under their own licenses; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `LICENSES/`.
-
-The Dropbear logo and app icon files (`assets/logo/`,
-`src/DropbearLoader/resources/*.ico`, and
-`src/DropbearLoader/resources/dropbear-logo*.png`) are brand assets and are not
-covered by the MIT License; see
-[assets/logo/LICENSE.txt](assets/logo/LICENSE.txt).
 
 Built on [iPlug2](https://github.com/iPlug2/iPlug2) and
 [Neural Amp Modeler Core](https://github.com/sdatkinson/NeuralAmpModelerCore).
