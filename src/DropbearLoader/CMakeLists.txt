@@ -55,14 +55,22 @@ endif()
 iplug_add_plugin(DropbearLoader
   SOURCES
     DropbearLoader.cpp
+    DropbearLoaderFx.cpp
+    DropbearLoaderMatch.cpp
+    DropbearLoaderState.cpp
     DropbearLoader.h
     AutoLevel.h
     BandCompressor.h
     BandSplitter.h
     config.h
+    ConvolutionIRLoader.h
     DspUtils.h
     EffectChain.h
+    BpmControl.h
+    FxChainGainControl.h
     FxPedalBoardControl.h
+    FxPedalModel.h
+    MatchConstants.h
     IconsFontaudio.h
     IconsFontRemix.h
     ModelSweep.h
@@ -75,8 +83,15 @@ iplug_add_plugin(DropbearLoader
     ReverbStage.h
     StateFormat.h
     ToneEq.h
+    UiButtons.h
     UiControls.h
+    UiEffectPickerPopup.h
     UiFont.h
+    UiMeterControl.h
+    UiPresetControls.h
+    UiPresetPopups.h
+    UiSettingsPopup.h
+    UiStyle.h
     effects/IEffect.h
     effects/CompressorEffect.h
     effects/ConvolutionReverbEffect.h

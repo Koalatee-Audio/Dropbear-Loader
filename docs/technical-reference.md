@@ -599,12 +599,29 @@ CMakeLists.txt                 Root CMake project (3.21+)
 CMakePresets.json              Windows x64 presets for VS 2022 and VS 2026
 src/DropbearLoader/
   config.h                     Plugin metadata and UI constants
-  DropbearLoader.h/.cpp          Plugin, parameters, UI, state
+  DropbearLoader.h             Plugin declaration, parameters, members
+  DropbearLoader.cpp           Plugin core: constructor/editor layout, audio path, param handling
+  DropbearLoaderState.cpp     State (de)serialization (host chunks + presets)
+  DropbearLoaderFx.cpp        FX-chain storage glue and staged edits
+  DropbearLoaderMatch.cpp     Offline matching and per-section auto level
+  DropbearLoaderInternal.h     Param-index tables + small helpers shared by the split TUs
+  MatchConstants.h             Offline match block size / gain limits shared across TUs
+  ConvolutionIRLoader.h        Shared WAV IR decode + resample helper
   StateFormat.h                DBLR v3 state layout (no migration) and validation helpers
   EffectChain.h                Effect nodes, chain container and effect factory
-  FxPedalBoardControl.h        FX pedal-board popup + footer BPM control
+  FxPedalModel.h               FX pedal metadata, knob specs and param helpers
+  FxPedalBoardControl.h        FX pedal-board control (draw/edit a chain as pedals)
+  FxChainGainControl.h         Per-chain FX OUT readout for the pedal-board header
+  BpmControl.h                 Footer tempo control
   PresetManager.h              Shared named-preset folder/file storage
-  UiControls.h                 Meters, flag buttons, preset header and manager popups
+  UiControls.h                 Umbrella for the UI headers below
+  UiStyle.h                    Shared UI palette, text styles and drawing helpers
+  UiMeterControl.h             Gain meter control
+  UiButtons.h                  Flag/mode/split/action button family
+  UiSettingsPopup.h            Modal settings popup container
+  UiPresetControls.h           Preset icon button, nav split, text entry
+  UiPresetPopups.h             Preset browser and preset file popups
+  UiEffectPickerPopup.h        Add-effect picker popup
   UiFont.h                     Shared typography scale (used by editor and pedals)
   DspUtils.h                   Shared coefficients, smoothing, SVF and sweep helpers
   ReverbStage.h                Final reverb high-pass/low-pass tone pair
