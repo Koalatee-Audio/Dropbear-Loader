@@ -99,6 +99,28 @@ iplug_add_plugin(DropbearLoader
     effects/ConvolutionReverbEffect.h
     effects/DigitalDelayEffect.h
     effects/BasicReverbEffect.h
+    effects/DriveDsp.h
+    effects/OverdriveEffect.h
+    effects/DistortionEffect.h
+    effects/FuzzEffect.h
+    effects/BassOverdriveEffect.h
+    effects/SaturationEffect.h
+    effects/BassSaturationEffect.h
+    effects/ChorusEffect.h
+    effects/PhaserEffect.h
+    effects/TremoloEffect.h
+    effects/EnvelopeFilterEffect.h
+    effects/AnalogDelayEffect.h
+    effects/TapeDelayEffect.h
+    effects/SlapbackEffect.h
+    effects/OctaverEffect.h
+    effects/BassChorusEffect.h
+    effects/BassPreampEffect.h
+    effects/OptoCompressorEffect.h
+    effects/FetCompressorEffect.h
+    effects/ShimmerReverbEffect.h
+    effects/GraphicEqEffect.h
+    effects/ParametricEqEffect.h
     resources/resource.h
   RESOURCES
     resources/fonts/ibm-plex-sans-medium.ttf

@@ -81,6 +81,7 @@ public:
     mCapacity = std::max(4, capacity);
     mBuffers.clear();
     mWritePos.clear();
+    mFeedbackLp.clear();
   }
 
   void EnsureBuffers(int numBuffers)
@@ -90,6 +91,7 @@ public:
     const int old = static_cast<int>(mBuffers.size());
     mBuffers.resize(static_cast<size_t>(numBuffers));
     mWritePos.resize(static_cast<size_t>(numBuffers), 0);
+    mFeedbackLp.resize(static_cast<size_t>(numBuffers), 0.0);
     for (int b = old; b < numBuffers; b++)
     {
       mBuffers[static_cast<size_t>(b)].assign(static_cast<size_t>(mCapacity), iplug::sample(0));
@@ -102,6 +104,7 @@ public:
     for (auto& buf : mBuffers)
       std::fill(buf.begin(), buf.end(), iplug::sample(0));
     std::fill(mWritePos.begin(), mWritePos.end(), 0);
+    std::fill(mFeedbackLp.begin(), mFeedbackLp.end(), 0.0);
   }
 
   // Process: for each buffer, read delayed sample, write (input + feedback*delayed), output = input*(1-level) + delayed*level
@@ -145,11 +148,57 @@ public:
     }
   }
 
+  // Variant with a one-pole low-pass in the feedback path (analog/tape
+  // voicing): each repeat gets darker instead of ringing forever.
+  void ProcessToned(iplug::sample** buffers, int numBuffers, int nFrames, double delayMs,
+                    double feedback, double level, double toneHz)
+  {
+    if (buffers == nullptr || numBuffers <= 0 || nFrames <= 0) return;
+    EnsureBuffers(numBuffers);
+    if (mCapacity < 2) return;
+
+    delayMs = std::clamp(delayMs, 0.0, static_cast<double>(DelayDsp::kMaxDelayMs));
+    feedback = std::clamp(feedback, 0.0, 0.98);
+    level = std::clamp(level, 0.0, 1.0);
+    const double lpCoeff = 1.0 - std::exp(-2.0 * 3.141592653589793 *
+                                         std::clamp(toneHz, 40.0, mSampleRate * 0.45) / mSampleRate);
+
+    const double delaySamples = delayMs * 0.001 * mSampleRate;
+    const double dly = std::clamp(delaySamples, 1.0, static_cast<double>(mCapacity - 2));
+    const int whole = static_cast<int>(std::floor(dly));
+    const double frac = dly - static_cast<double>(whole);
+
+    for (int b = 0; b < numBuffers; b++)
+    {
+      iplug::sample* buf = buffers[b];
+      if (!buf) continue;
+      auto& ring = mBuffers[static_cast<size_t>(b)];
+      int& w = mWritePos[static_cast<size_t>(b)];
+      double& lp = mFeedbackLp[static_cast<size_t>(b)];
+      for (int i = 0; i < nFrames; i++)
+      {
+        int read0 = w - whole;
+        while (read0 < 0) read0 += mCapacity;
+        int read1 = read0 - 1;
+        if (read1 < 0) read1 += mCapacity;
+        const double delayed = static_cast<double>(ring[static_cast<size_t>(read0)]) * (1.0 - frac) +
+                               static_cast<double>(ring[static_cast<size_t>(read1)]) * frac;
+        const double input = static_cast<double>(buf[i]);
+        lp += (delayed - lp) * lpCoeff;
+        ring[static_cast<size_t>(w)] = static_cast<iplug::sample>(input + feedback * lp);
+        w++;
+        if (w >= mCapacity) w = 0;
+        buf[i] = static_cast<iplug::sample>(input * (1.0 - level) + delayed * level);
+      }
+    }
+  }
+
 private:
   double mSampleRate = 48000.0;
   int mCapacity = 0;
   std::vector<std::vector<iplug::sample>> mBuffers;
   std::vector<int> mWritePos;
+  std::vector<double> mFeedbackLp;
 };
 
 /** Digital Delay: MIX, FEEDBACK, TIME (ms). */

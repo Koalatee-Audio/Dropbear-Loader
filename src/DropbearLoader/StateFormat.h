@@ -167,6 +167,152 @@ inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
       if (!WriteInt(chunk, static_cast<int>(brp->mode))) return false;
       if (!WriteDouble(chunk, brp->reverb)) return false;
     }
+    else if (const auto* odp = std::get_if<OverdriveParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, odp->drive)) return false;
+      if (!WriteDouble(chunk, odp->tone)) return false;
+      if (!WriteDouble(chunk, odp->level)) return false;
+      if (!WriteDouble(chunk, odp->blend)) return false;
+    }
+    else if (const auto* dsp = std::get_if<DistortionParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, dsp->dist)) return false;
+      if (!WriteDouble(chunk, dsp->filter)) return false;
+      if (!WriteDouble(chunk, dsp->level)) return false;
+    }
+    else if (const auto* fzp = std::get_if<FuzzParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, fzp->fuzz)) return false;
+      if (!WriteDouble(chunk, fzp->tone)) return false;
+      if (!WriteDouble(chunk, fzp->level)) return false;
+      if (!WriteDouble(chunk, fzp->gate)) return false;
+    }
+    else if (const auto* bop = std::get_if<BassOverdriveParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, bop->drive)) return false;
+      if (!WriteDouble(chunk, bop->tone)) return false;
+      if (!WriteDouble(chunk, bop->blend)) return false;
+      if (!WriteDouble(chunk, bop->level)) return false;
+    }
+    else if (const auto* satp = std::get_if<SaturationParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, satp->drive)) return false;
+      if (!WriteDouble(chunk, satp->tone)) return false;
+      if (!WriteDouble(chunk, satp->mix)) return false;
+      if (!WriteDouble(chunk, satp->level)) return false;
+      if (!WriteInt(chunk, static_cast<int>(satp->model))) return false;
+    }
+    else if (const auto* bsp = std::get_if<BassSaturationParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, bsp->drive)) return false;
+      if (!WriteDouble(chunk, bsp->tone)) return false;
+      if (!WriteDouble(chunk, bsp->blend)) return false;
+      if (!WriteDouble(chunk, bsp->level)) return false;
+    }
+    else if (const auto* chp = std::get_if<ChorusParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, chp->rate)) return false;
+      if (!WriteDouble(chunk, chp->depth)) return false;
+      if (!WriteDouble(chunk, chp->mix)) return false;
+      if (!WriteDouble(chunk, chp->tone)) return false;
+    }
+    else if (const auto* php = std::get_if<PhaserParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, php->rate)) return false;
+      if (!WriteDouble(chunk, php->depth)) return false;
+      if (!WriteDouble(chunk, php->feedback)) return false;
+      if (!WriteDouble(chunk, php->mix)) return false;
+      if (!WriteInt(chunk, static_cast<int>(std::lround(php->stages)))) return false;
+    }
+    else if (const auto* trp = std::get_if<TremoloParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, trp->rate)) return false;
+      if (!WriteDouble(chunk, trp->depth)) return false;
+      if (!WriteInt(chunk, static_cast<int>(std::lround(trp->shape)))) return false;
+      if (!WriteInt(chunk, static_cast<int>(std::lround(trp->stereo)))) return false;
+    }
+    else if (const auto* efp = std::get_if<EnvelopeFilterParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, efp->sens)) return false;
+      if (!WriteDouble(chunk, efp->q)) return false;
+      if (!WriteDouble(chunk, efp->range)) return false;
+      if (!WriteInt(chunk, static_cast<int>(std::lround(efp->direction)))) return false;
+    }
+    else if (const auto* adp = std::get_if<AnalogDelayParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, adp->timeMs)) return false;
+      if (!WriteDouble(chunk, adp->feedback)) return false;
+      if (!WriteDouble(chunk, adp->mix)) return false;
+      if (!WriteDouble(chunk, adp->tone)) return false;
+    }
+    else if (const auto* tdp = std::get_if<TapeDelayParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, tdp->timeMs)) return false;
+      if (!WriteDouble(chunk, tdp->feedback)) return false;
+      if (!WriteDouble(chunk, tdp->mix)) return false;
+      if (!WriteDouble(chunk, tdp->wow)) return false;
+    }
+    else if (const auto* slp = std::get_if<SlapbackParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, slp->timeMs)) return false;
+      if (!WriteDouble(chunk, slp->mix)) return false;
+      if (!WriteDouble(chunk, slp->tone)) return false;
+    }
+    else if (const auto* ocp = std::get_if<OctaverParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, ocp->octDown)) return false;
+      if (!WriteDouble(chunk, ocp->octUp)) return false;
+      if (!WriteDouble(chunk, ocp->mix)) return false;
+      if (!WriteDouble(chunk, ocp->tone)) return false;
+    }
+    else if (const auto* bcp = std::get_if<BassChorusParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, bcp->rate)) return false;
+      if (!WriteDouble(chunk, bcp->depth)) return false;
+      if (!WriteDouble(chunk, bcp->mix)) return false;
+      if (!WriteDouble(chunk, bcp->cross)) return false;
+    }
+    else if (const auto* bpp = std::get_if<BassPreampParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, bpp->gain)) return false;
+      if (!WriteDouble(chunk, bpp->bass)) return false;
+      if (!WriteDouble(chunk, bpp->mid)) return false;
+      if (!WriteDouble(chunk, bpp->treble)) return false;
+      if (!WriteDouble(chunk, bpp->level)) return false;
+    }
+    else if (const auto* ocp = std::get_if<OptoCompressorParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, ocp->amount)) return false;
+      if (!WriteDouble(chunk, ocp->releaseMs)) return false;
+      if (!WriteDouble(chunk, ocp->mix)) return false;
+    }
+    else if (const auto* fcp = std::get_if<FetCompressorParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, fcp->inputDb)) return false;
+      if (!WriteDouble(chunk, fcp->attackMs)) return false;
+      if (!WriteDouble(chunk, fcp->releaseMs)) return false;
+      if (!WriteInt(chunk, static_cast<int>(std::lround(fcp->ratio)))) return false;
+      if (!WriteDouble(chunk, fcp->mix)) return false;
+    }
+    else if (const auto* shp = std::get_if<ShimmerReverbParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, shp->reverb)) return false;
+      if (!WriteDouble(chunk, shp->shimmer)) return false;
+      if (!WriteDouble(chunk, shp->tone)) return false;
+    }
+    else if (const auto* gqp = std::get_if<GraphicEqParams>(&node.params))
+    {
+      for (const double band : gqp->bands)
+        if (!WriteDouble(chunk, band)) return false;
+      if (!WriteDouble(chunk, gqp->level)) return false;
+    }
+    else if (const auto* pqp = std::get_if<ParametricEqParams>(&node.params))
+    {
+      if (!WriteDouble(chunk, pqp->low)) return false;
+      if (!WriteDouble(chunk, pqp->mid)) return false;
+      if (!WriteDouble(chunk, pqp->high)) return false;
+      if (!WriteInt(chunk, static_cast<int>(std::lround(pqp->q)))) return false;
+    }
     else
     {
       return false;
@@ -232,11 +378,213 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       BasicReverbParams brp;
       int mode = 0;
       if (!ReadInt(chunk, pos, mode)) return false;
-      mode = std::clamp(mode, 0, 2);
+      mode = std::clamp(mode, 0, 4);
       brp.mode = static_cast<BasicReverbMode>(mode);
       if (!ReadDouble(chunk, pos, brp.reverb)) return false;
       brp.reverb = std::clamp(brp.reverb, 0.0, 1.0);
       chain.nodes.push_back(MakeEffectNode(brp, en));
+    }
+    else if (t == static_cast<int>(EffectType::Overdrive))
+    {
+      OverdriveParams p;
+      if (!ReadDouble(chunk, pos, p.drive)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      if (!ReadDouble(chunk, pos, p.level)) return false;
+      if (!ReadDouble(chunk, pos, p.blend)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::Distortion))
+    {
+      DistortionParams p;
+      if (!ReadDouble(chunk, pos, p.dist)) return false;
+      if (!ReadDouble(chunk, pos, p.filter)) return false;
+      if (!ReadDouble(chunk, pos, p.level)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::Fuzz))
+    {
+      FuzzParams p;
+      if (!ReadDouble(chunk, pos, p.fuzz)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      if (!ReadDouble(chunk, pos, p.level)) return false;
+      if (!ReadDouble(chunk, pos, p.gate)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::BassOverdrive))
+    {
+      BassOverdriveParams p;
+      if (!ReadDouble(chunk, pos, p.drive)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      if (!ReadDouble(chunk, pos, p.blend)) return false;
+      if (!ReadDouble(chunk, pos, p.level)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::Saturation))
+    {
+      SaturationParams p;
+      if (!ReadDouble(chunk, pos, p.drive)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      if (!ReadDouble(chunk, pos, p.level)) return false;
+      int model = 0;
+      if (!ReadInt(chunk, pos, model)) return false;
+      p.model = static_cast<SaturationModel>(std::clamp(model, 0, 3));
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::BassSaturation))
+    {
+      BassSaturationParams p;
+      if (!ReadDouble(chunk, pos, p.drive)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      if (!ReadDouble(chunk, pos, p.blend)) return false;
+      if (!ReadDouble(chunk, pos, p.level)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::Chorus))
+    {
+      ChorusParams p;
+      if (!ReadDouble(chunk, pos, p.rate)) return false;
+      if (!ReadDouble(chunk, pos, p.depth)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::Phaser))
+    {
+      PhaserParams p;
+      if (!ReadDouble(chunk, pos, p.rate)) return false;
+      if (!ReadDouble(chunk, pos, p.depth)) return false;
+      if (!ReadDouble(chunk, pos, p.feedback)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      int stages = 1;
+      if (!ReadInt(chunk, pos, stages)) return false;
+      p.stages = static_cast<double>(std::clamp(stages, 0, 3));
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::Tremolo))
+    {
+      TremoloParams p;
+      if (!ReadDouble(chunk, pos, p.rate)) return false;
+      if (!ReadDouble(chunk, pos, p.depth)) return false;
+      int shape = 0;
+      int stereo = 0;
+      if (!ReadInt(chunk, pos, shape)) return false;
+      if (!ReadInt(chunk, pos, stereo)) return false;
+      p.shape = static_cast<double>(std::clamp(shape, 0, 2));
+      p.stereo = static_cast<double>(std::clamp(stereo, 0, 1));
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::EnvelopeFilter))
+    {
+      EnvelopeFilterParams p;
+      if (!ReadDouble(chunk, pos, p.sens)) return false;
+      if (!ReadDouble(chunk, pos, p.q)) return false;
+      if (!ReadDouble(chunk, pos, p.range)) return false;
+      int direction = 0;
+      if (!ReadInt(chunk, pos, direction)) return false;
+      p.direction = static_cast<double>(std::clamp(direction, 0, 1));
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::AnalogDelay))
+    {
+      AnalogDelayParams p;
+      if (!ReadDouble(chunk, pos, p.timeMs)) return false;
+      if (!ReadDouble(chunk, pos, p.feedback)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::TapeDelay))
+    {
+      TapeDelayParams p;
+      if (!ReadDouble(chunk, pos, p.timeMs)) return false;
+      if (!ReadDouble(chunk, pos, p.feedback)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      if (!ReadDouble(chunk, pos, p.wow)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::Slapback))
+    {
+      SlapbackParams p;
+      if (!ReadDouble(chunk, pos, p.timeMs)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::Octaver))
+    {
+      OctaverParams p;
+      if (!ReadDouble(chunk, pos, p.octDown)) return false;
+      if (!ReadDouble(chunk, pos, p.octUp)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::BassChorus))
+    {
+      BassChorusParams p;
+      if (!ReadDouble(chunk, pos, p.rate)) return false;
+      if (!ReadDouble(chunk, pos, p.depth)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      if (!ReadDouble(chunk, pos, p.cross)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::BassPreamp))
+    {
+      BassPreampParams p;
+      if (!ReadDouble(chunk, pos, p.gain)) return false;
+      if (!ReadDouble(chunk, pos, p.bass)) return false;
+      if (!ReadDouble(chunk, pos, p.mid)) return false;
+      if (!ReadDouble(chunk, pos, p.treble)) return false;
+      if (!ReadDouble(chunk, pos, p.level)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::OptoCompressor))
+    {
+      OptoCompressorParams p;
+      if (!ReadDouble(chunk, pos, p.amount)) return false;
+      if (!ReadDouble(chunk, pos, p.releaseMs)) return false;
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::FetCompressor))
+    {
+      FetCompressorParams p;
+      if (!ReadDouble(chunk, pos, p.inputDb)) return false;
+      if (!ReadDouble(chunk, pos, p.attackMs)) return false;
+      if (!ReadDouble(chunk, pos, p.releaseMs)) return false;
+      int ratio = 0;
+      if (!ReadInt(chunk, pos, ratio)) return false;
+      p.ratio = static_cast<double>(std::clamp(ratio, 0, 3));
+      if (!ReadDouble(chunk, pos, p.mix)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::ShimmerReverb))
+    {
+      ShimmerReverbParams p;
+      if (!ReadDouble(chunk, pos, p.reverb)) return false;
+      if (!ReadDouble(chunk, pos, p.shimmer)) return false;
+      if (!ReadDouble(chunk, pos, p.tone)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::GraphicEq))
+    {
+      GraphicEqParams p;
+      for (double& band : p.bands)
+        if (!ReadDouble(chunk, pos, band)) return false;
+      if (!ReadDouble(chunk, pos, p.level)) return false;
+      chain.nodes.push_back(MakeEffectNode(p, en));
+    }
+    else if (t == static_cast<int>(EffectType::ParametricEq))
+    {
+      ParametricEqParams p;
+      if (!ReadDouble(chunk, pos, p.low)) return false;
+      if (!ReadDouble(chunk, pos, p.mid)) return false;
+      if (!ReadDouble(chunk, pos, p.high)) return false;
+      int q = 0;
+      if (!ReadInt(chunk, pos, q)) return false;
+      p.q = static_cast<double>(std::clamp(q, 0, 3));
+      chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else
     {

@@ -70,6 +70,30 @@ inline double DbToAmp(double db)
   return std::pow(10.0, db / 20.0);
 }
 
+/** One-pole low-pass state with a matching high-pass tap. */
+struct OnePole
+{
+  double z = 0.0;
+
+  void Reset() { z = 0.0; }
+
+  double LowPass(double x, double coeff)
+  {
+    z += (x - z) * coeff;
+    return z;
+  }
+
+  double HighPass(double x, double coeff) { return x - LowPass(x, coeff); }
+};
+
+/** One-pole coefficient for a cutoff in Hz. */
+inline double LowPassCoeff(double hz, double sampleRate)
+{
+  const double rate = sampleRate > 0.0 ? sampleRate : 48000.0;
+  const double f = std::clamp(hz, 1.0, rate * 0.45);
+  return 1.0 - std::exp(-2.0 * 3.141592653589793 * f / rate);
+}
+
 inline double DbToAmpClamped(double db, double minDb, double maxDb)
 {
   return DbToAmp(std::clamp(db, minDb, maxDb));
@@ -266,6 +290,102 @@ public:
                   mBuffer[static_cast<size_t>(read1)] * fraction;
       mWrite = (mWrite + 1) % capacity;
     }
+  }
+
+private:
+  std::vector<iplug::sample> mBuffer;
+  int mWrite = 0;
+};
+
+/** Low-frequency oscillator shared by the modulation effects. */
+class Lfo
+{
+public:
+  enum class Shape
+  {
+    Sine,
+    Triangle,
+    Square
+  };
+
+  void Reset(double sampleRate, double rateHz = 1.0, double phase = 0.0)
+  {
+    mSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+    mPhase = phase - std::floor(phase);
+    SetRate(rateHz);
+  }
+
+  void SetRate(double rateHz)
+  {
+    mIncrement = std::clamp(rateHz, 0.01, 40.0) / mSampleRate;
+  }
+
+  /** Returns the -1..1 shape value at \p phase (0..1), without advancing. */
+  static double Value(Shape shape, double phase)
+  {
+    const double p = phase - std::floor(phase);
+    switch (shape)
+    {
+      case Shape::Sine: return std::sin(2.0 * 3.141592653589793 * p);
+      case Shape::Triangle: return 1.0 - 4.0 * std::abs(p - 0.5);
+      case Shape::Square: return p < 0.5 ? 1.0 : -1.0;
+    }
+    return 0.0;
+  }
+
+  /** Returns the current -1..1 value and advances one sample. */
+  double Next(Shape shape)
+  {
+    const double value = Value(shape, mPhase);
+    mPhase += mIncrement;
+    if (mPhase >= 1.0)
+      mPhase -= std::floor(mPhase);
+    return value;
+  }
+
+private:
+  double mPhase = 0.0;
+  double mIncrement = 0.0;
+  double mSampleRate = 48000.0;
+};
+
+/**
+ * Fractional ring buffer for modulated delays (chorus). Sized once in Reset()
+ * so processing never allocates.
+ */
+class ModDelayLine
+{
+public:
+  void Reset(double sampleRate, double maxDelayMs)
+  {
+    const double rate = sampleRate > 0.0 ? sampleRate : 48000.0;
+    const int capacity = static_cast<int>(std::ceil(maxDelayMs * 0.001 * rate)) + 4;
+    mBuffer.assign(static_cast<size_t>(std::max(4, capacity)), iplug::sample(0));
+    mWrite = 0;
+  }
+
+  void Flush() { std::fill(mBuffer.begin(), mBuffer.end(), iplug::sample(0)); mWrite = 0; }
+
+  /** Writes \p input and returns the delayed sample (delay in samples). */
+  double Process(double input, double delaySamples)
+  {
+    const int capacity = static_cast<int>(mBuffer.size());
+    if (capacity < 4)
+      return input;
+
+    mBuffer[static_cast<size_t>(mWrite)] = static_cast<iplug::sample>(input);
+    const double delay = std::clamp(delaySamples, 1.0, static_cast<double>(capacity - 3));
+    const int whole = static_cast<int>(std::floor(delay));
+    const double frac = delay - static_cast<double>(whole);
+
+    int read0 = mWrite - whole;
+    while (read0 < 0) read0 += capacity;
+    int read1 = read0 - 1;
+    if (read1 < 0) read1 += capacity;
+
+    mWrite = (mWrite + 1) % capacity;
+    return static_cast<double>(mBuffer[static_cast<size_t>(read0)]) * (1.0 - frac) +
+           static_cast<double>(mBuffer[static_cast<size_t>(read1)]) * frac;
   }
 
 private:

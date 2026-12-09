@@ -13,6 +13,8 @@ enum class BasicReverbMode : int
   Spring = 0,
   Hall = 1,
   Plate = 2,
+  Room = 3,
+  Chamber = 4,
 };
 
 inline const char* BasicReverbModeLabel(BasicReverbMode m)
@@ -22,6 +24,8 @@ inline const char* BasicReverbModeLabel(BasicReverbMode m)
     case BasicReverbMode::Spring: return "SPRING";
     case BasicReverbMode::Hall: return "HALL";
     case BasicReverbMode::Plate: return "PLATE";
+    case BasicReverbMode::Room: return "ROOM";
+    case BasicReverbMode::Chamber: return "CHAMBER";
   }
   return "HALL";
 }
@@ -146,6 +150,26 @@ private:
       apSizes[1] = static_cast<int>(sr * 0.0015);
       mDamping = 0.5;
     }
+    else if (mParams.mode == BasicReverbMode::Room)
+    {
+      combSizes[0] = static_cast<int>(sr * 0.0173);
+      combSizes[1] = static_cast<int>(sr * 0.0197);
+      combSizes[2] = static_cast<int>(sr * 0.0231);
+      combSizes[3] = static_cast<int>(sr * 0.0257);
+      apSizes[0] = static_cast<int>(sr * 0.0031);
+      apSizes[1] = static_cast<int>(sr * 0.0011);
+      mDamping = 0.8;
+    }
+    else if (mParams.mode == BasicReverbMode::Chamber)
+    {
+      combSizes[0] = static_cast<int>(sr * 0.0331);
+      combSizes[1] = static_cast<int>(sr * 0.0401);
+      combSizes[2] = static_cast<int>(sr * 0.0457);
+      combSizes[3] = static_cast<int>(sr * 0.0503);
+      apSizes[0] = static_cast<int>(sr * 0.0043);
+      apSizes[1] = static_cast<int>(sr * 0.0017);
+      mDamping = 0.6;
+    }
     else // Hall
     {
       combSizes[0] = static_cast<int>(sr * 0.0462);
@@ -182,6 +206,16 @@ private:
     else if (mParams.mode == BasicReverbMode::Plate)
     {
       mFeedback = {0.78, 0.80, 0.81, 0.82};
+      mDamping = 0.55;
+    }
+    else if (mParams.mode == BasicReverbMode::Room)
+    {
+      mFeedback = {0.66, 0.68, 0.70, 0.71};
+      mDamping = 0.80;
+    }
+    else if (mParams.mode == BasicReverbMode::Chamber)
+    {
+      mFeedback = {0.76, 0.78, 0.79, 0.80};
       mDamping = 0.55;
     }
     else

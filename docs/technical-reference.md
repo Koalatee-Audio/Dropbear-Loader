@@ -481,12 +481,33 @@ effects inside each chain* is free.
   instances. `SyncNodesToRuntime()` rebuilds instances after structural changes
   (clearing DSP state), while `SyncParamsToRuntime()` only refreshes parameter
   values so detector/tail state survives per-block updates.
-- All chains start disabled. Available effect types (in `AvailableEffects()`):
-  **Compressor** (Dynamics), **Digital Delay** (Delay), **Tempo Digital Delay**
-  (Delay), **Reverb** (basic, Reverb: Spring/Hall/Plate **MODE** and **REVERB**
-  amount added to the dry signal), **IR Reverb** (Convolution Reverb, Reverb).
-  **Compressor** wraps `BandCompressor`.
-  **Digital Delay** is a simple stereo/multi-buffer delay with **MIX** (dry/wet), **FEEDBACK** and **TIME** (1–3000 ms). **Tempo Digital Delay** uses the app/host BPM: **MIX** (dry/wet), **FEEDBACK** and **SUBDIVISION** (`1/4, 1/8, 1/8D, 1/8T, 1/16`), with delay time computed from `SetTempo(bpm)` pushed each audio block. Delays use a reusable core (`SimpleDelayLine` / `DigitalDelayEffect.h`).
+- All chains start disabled. Available effect types (in `AvailableEffects()`),
+  grouped by the pedal-board categories:
+  - **Dynamics**: **Compressor** (wraps `BandCompressor`), **Opto Compressor**
+    (slow fixed 3:1 leveling with AMOUNT/RELEASE/MIX) and **FET Compressor**
+    (INPUT-driven fast peak compression with ATTACK/RELEASE/RATIO/MIX).
+  - **Drive**: **Overdrive**, **Distortion**, **Fuzz** (asymmetric clip with a
+    sputter **GATE**), **Bass Overdrive**, **Saturation** (TAPE / TUBE / DIODE /
+    CONSOLE model selector) and **Bass Saturation**. They share
+    `effects/DriveDsp.h`: input gain, shaper, tone low-pass, DC blocker,
+    dry/wet mix and output level. Deliberately no oversampling.
+  - **Modulation**: **Chorus**, **Phaser** (4/6/8/12 stages), **Tremolo**
+    (SINE / TRI / SQUARE shape, MONO / PAN stereo), **Envelope Filter**
+    (UP / DOWN), **Bass Chorus** (chorus on the high band only) and **Octaver**
+    (granular octave-down voice plus a rectified octave-up voice).
+  - **Delay**: **Digital Delay**, **Tempo Digital Delay**, **Analog Delay**
+    (darkened repeats), **Tape Delay** (wow plus band-limited repeats) and
+    **Slapback**. They share the `SimpleDelayLine` core in
+    `DigitalDelayEffect.h`; the variants add a tone filter in the feedback path.
+  - **Reverb**: **Reverb** (basic; **MODE** Spring / Hall / Plate / Room /
+    Chamber plus a **REVERB** amount added to the dry signal), **IR Reverb**
+    (convolution) and **Shimmer** (octave-up stage in the comb feedback, so the
+    tail climbs in pitch).
+  - **EQ**: **Bass Preamp** (low shelf, mid bell, high shelf, soft clip and
+    output trim), **Graphic EQ** (100 Hz / 300 Hz / 1 kHz / 3 kHz / 8 kHz plus
+    **LEVEL**) and **Parametric EQ** (low shelf, mid bell with selectable Q,
+    high shelf).
+  **Digital Delay** is a simple stereo/multi-buffer delay with **MIX** (dry/wet), **FEEDBACK** and **TIME** (1–3000 ms). **Tempo Digital Delay** uses the app/host BPM: **MIX** (dry/wet), **FEEDBACK** and **SUBDIVISION** (`1/4, 1/8, 1/8D, 1/8T, 1/16`), with delay time computed from `SetTempo(bpm)` pushed each audio block.
   **IR Reverb** performs genuine streaming FIR convolution from a WAV
   impulse response held in the node's `irPath`; the always-on-screen final Reverb
   IR stage remains a separate post-amp room simulation. An IR Reverb node
@@ -501,9 +522,16 @@ effects inside each chain* is free.
 - Chain state is serialized in v3: per chain `enabled`, output gain (dB), node
   count, then type id + per-effect params (IR Reverb also stores its IR path;
   delay params store ms/levels/subdivision; Basic Reverb stores mode + reverb).
-  Effect type ids are stable: `Compressor = 1`, `ConvolutionReverb = 2`,
-  `DigitalDelay = 3`, `TempoDigitalDelay = 4`, `BasicReverb = 5`. There is no
-  migration: v2 and older chunks are rejected and presets must be re-saved.
+  Effect type ids are stable and append-only: `Compressor = 1`,
+  `ConvolutionReverb = 2`, `DigitalDelay = 3`, `TempoDigitalDelay = 4`,
+  `BasicReverb = 5`, then the packs: `Overdrive = 6`, `Distortion = 7`,
+  `Fuzz = 8`, `BassOverdrive = 9`, `Saturation = 10`, `BassSaturation = 11`,
+  `Chorus = 12`, `Phaser = 13`, `Tremolo = 14`, `EnvelopeFilter = 15`,
+  `AnalogDelay = 16`, `TapeDelay = 17`, `Slapback = 18`, `Octaver = 19`,
+  `BassChorus = 20`, `BassPreamp = 21`, `OptoCompressor = 22`,
+  `FetCompressor = 23`, `ShimmerReverb = 24`, `GraphicEq = 25`,
+  `ParametricEq = 26` (see `effects/IEffect.h`). There is no
+  migration: older chunks are rejected and presets must be re-saved.
 - UI: per-block **PRE FX** / **POST FX** and the section-strip **PRE FX** /
   **POST FX** (global chains) split buttons toggle a chain on/off (primary colour
   when active) and their cog
@@ -524,7 +552,9 @@ effects inside each chain* is free.
   on the right, sorted by display name. Categories and display names live on the
   effect classes; the picker is built from `AvailableEffects()`. The front slot
   inserts at the chain start, the end slot appends. Knobs respond to vertical
-  drag, wheel and double-click (reset); the IR Reverb (Convolution Reverb) pedal has a LOAD IR strip. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
+  drag, wheel and double-click (reset); the IR Reverb (Convolution Reverb) pedal has a LOAD IR strip. Knob specs that
+  carry a choices table (MODEL, STAGES, SHAPE, STEREO, RATIO, DIRECTION, Q) draw as slim split selectors instead of
+  dials. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
 - Pedal enclosures resolve a per-pedal `FxPedalTheme` (`FxPedalModel.h`): each
   pedal draws its body, accent, text, knobs and LED from its own theme, so
   light and dark pedals can coexist on one board. Every pedal shipped today
@@ -653,7 +683,16 @@ src/DropbearLoader/
     CompressorEffect.h         Compressor params + effect (wraps BandCompressor)
     ConvolutionReverbEffect.h  IR Reverb params + streaming FIR effect
     DigitalDelayEffect.h       Shared delay line + digital/tempo delay effects
-    BasicReverbEffect.h        Spring/Hall/Plate reverb (amount added to dry)
+    BasicReverbEffect.h        Spring/Hall/Plate/Room/Chamber reverb (amount added to dry)
+    DriveDsp.h                 Shared drive stage (gain, shaper, tone, mix, level)
+    SaturationEffect.h         Drive pack: overdrive, distortion, fuzz, bass drive,
+                               saturation (4 models), bass saturation
+    ChorusEffect.h             Modulation pack: chorus, phaser, tremolo,
+                               envelope filter, bass chorus, octaver
+    AnalogDelayEffect.h        Delay variants: analog, tape, slapback
+    BassPreampEffect.h         Bass/EQ pack: bass preamp, graphic EQ, parametric EQ
+    OptoCompressorEffect.h     Compressor variants: opto and FET
+    ShimmerReverbEffect.h      Shimmer reverb (octave-up feedback tail)
   IconsFontaudio.h             Generated fontaudio icon classes
   IconsFontRemix.h             Generated Remix Icon classes
   resources/                   Windows resources, fonts + logo PNGs

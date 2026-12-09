@@ -13,6 +13,27 @@
 #include "effects/ConvolutionReverbEffect.h"
 #include "effects/DigitalDelayEffect.h"
 #include "effects/BasicReverbEffect.h"
+#include "effects/OverdriveEffect.h"
+#include "effects/DistortionEffect.h"
+#include "effects/FuzzEffect.h"
+#include "effects/BassOverdriveEffect.h"
+#include "effects/SaturationEffect.h"
+#include "effects/BassSaturationEffect.h"
+#include "effects/ChorusEffect.h"
+#include "effects/PhaserEffect.h"
+#include "effects/TremoloEffect.h"
+#include "effects/EnvelopeFilterEffect.h"
+#include "effects/AnalogDelayEffect.h"
+#include "effects/TapeDelayEffect.h"
+#include "effects/SlapbackEffect.h"
+#include "effects/OctaverEffect.h"
+#include "effects/BassChorusEffect.h"
+#include "effects/BassPreampEffect.h"
+#include "effects/OptoCompressorEffect.h"
+#include "effects/FetCompressorEffect.h"
+#include "effects/ShimmerReverbEffect.h"
+#include "effects/GraphicEqEffect.h"
+#include "effects/ParametricEqEffect.h"
 
 /**
  * The parameters of a single effect node. Adding a third effect type means
@@ -20,7 +41,7 @@
  * case in EffectTypeOf(), CreateEffect()/ApplyEffectParams() and the
  * StateFormat read/write.
  */
-using EffectParams = std::variant<CompressorParams, ConvolutionReverbParams, DigitalDelayParams, TempoDigitalDelayParams, BasicReverbParams>;
+using EffectParams = std::variant<CompressorParams, ConvolutionReverbParams, DigitalDelayParams, TempoDigitalDelayParams, BasicReverbParams, OverdriveParams, DistortionParams, FuzzParams, BassOverdriveParams, SaturationParams, BassSaturationParams, ChorusParams, PhaserParams, TremoloParams, EnvelopeFilterParams, AnalogDelayParams, TapeDelayParams, SlapbackParams, OctaverParams, BassChorusParams, BassPreampParams, OptoCompressorParams, FetCompressorParams, ShimmerReverbParams, GraphicEqParams, ParametricEqParams>;
 
 /**
  * Pure description of one slot in a chain. It carries no DSP state, so it can be
@@ -47,6 +68,27 @@ inline EffectType EffectTypeOf(const EffectParams& params)
   if (std::holds_alternative<ConvolutionReverbParams>(params)) return EffectType::ConvolutionReverb;
   if (std::holds_alternative<DigitalDelayParams>(params)) return EffectType::DigitalDelay;
   if (std::holds_alternative<TempoDigitalDelayParams>(params)) return EffectType::TempoDigitalDelay;
+  if (std::holds_alternative<OverdriveParams>(params)) return EffectType::Overdrive;
+  if (std::holds_alternative<DistortionParams>(params)) return EffectType::Distortion;
+  if (std::holds_alternative<FuzzParams>(params)) return EffectType::Fuzz;
+  if (std::holds_alternative<BassOverdriveParams>(params)) return EffectType::BassOverdrive;
+  if (std::holds_alternative<SaturationParams>(params)) return EffectType::Saturation;
+  if (std::holds_alternative<BassSaturationParams>(params)) return EffectType::BassSaturation;
+  if (std::holds_alternative<ChorusParams>(params)) return EffectType::Chorus;
+  if (std::holds_alternative<PhaserParams>(params)) return EffectType::Phaser;
+  if (std::holds_alternative<TremoloParams>(params)) return EffectType::Tremolo;
+  if (std::holds_alternative<EnvelopeFilterParams>(params)) return EffectType::EnvelopeFilter;
+  if (std::holds_alternative<AnalogDelayParams>(params)) return EffectType::AnalogDelay;
+  if (std::holds_alternative<TapeDelayParams>(params)) return EffectType::TapeDelay;
+  if (std::holds_alternative<SlapbackParams>(params)) return EffectType::Slapback;
+  if (std::holds_alternative<OctaverParams>(params)) return EffectType::Octaver;
+  if (std::holds_alternative<BassChorusParams>(params)) return EffectType::BassChorus;
+  if (std::holds_alternative<BassPreampParams>(params)) return EffectType::BassPreamp;
+  if (std::holds_alternative<OptoCompressorParams>(params)) return EffectType::OptoCompressor;
+  if (std::holds_alternative<FetCompressorParams>(params)) return EffectType::FetCompressor;
+  if (std::holds_alternative<ShimmerReverbParams>(params)) return EffectType::ShimmerReverb;
+  if (std::holds_alternative<GraphicEqParams>(params)) return EffectType::GraphicEq;
+  if (std::holds_alternative<ParametricEqParams>(params)) return EffectType::ParametricEq;
   return EffectType::BasicReverb;
 }
 
@@ -64,6 +106,48 @@ inline std::unique_ptr<IEffect> CreateEffect(const EffectParams& params)
         return std::make_unique<DigitalDelayEffect>(p);
       else if constexpr (std::is_same_v<P, TempoDigitalDelayParams>)
         return std::make_unique<TempoDigitalDelayEffect>(p);
+      else if constexpr (std::is_same_v<P, OverdriveParams>)
+        return std::make_unique<OverdriveEffect>(p);
+      else if constexpr (std::is_same_v<P, DistortionParams>)
+        return std::make_unique<DistortionEffect>(p);
+      else if constexpr (std::is_same_v<P, FuzzParams>)
+        return std::make_unique<FuzzEffect>(p);
+      else if constexpr (std::is_same_v<P, BassOverdriveParams>)
+        return std::make_unique<BassOverdriveEffect>(p);
+      else if constexpr (std::is_same_v<P, SaturationParams>)
+        return std::make_unique<SaturationEffect>(p);
+      else if constexpr (std::is_same_v<P, BassSaturationParams>)
+        return std::make_unique<BassSaturationEffect>(p);
+      else if constexpr (std::is_same_v<P, ChorusParams>)
+        return std::make_unique<ChorusEffect>(p);
+      else if constexpr (std::is_same_v<P, PhaserParams>)
+        return std::make_unique<PhaserEffect>(p);
+      else if constexpr (std::is_same_v<P, TremoloParams>)
+        return std::make_unique<TremoloEffect>(p);
+      else if constexpr (std::is_same_v<P, EnvelopeFilterParams>)
+        return std::make_unique<EnvelopeFilterEffect>(p);
+      else if constexpr (std::is_same_v<P, AnalogDelayParams>)
+        return std::make_unique<AnalogDelayEffect>(p);
+      else if constexpr (std::is_same_v<P, TapeDelayParams>)
+        return std::make_unique<TapeDelayEffect>(p);
+      else if constexpr (std::is_same_v<P, SlapbackParams>)
+        return std::make_unique<SlapbackEffect>(p);
+      else if constexpr (std::is_same_v<P, OctaverParams>)
+        return std::make_unique<OctaverEffect>(p);
+      else if constexpr (std::is_same_v<P, BassChorusParams>)
+        return std::make_unique<BassChorusEffect>(p);
+      else if constexpr (std::is_same_v<P, BassPreampParams>)
+        return std::make_unique<BassPreampEffect>(p);
+      else if constexpr (std::is_same_v<P, OptoCompressorParams>)
+        return std::make_unique<OptoCompressorEffect>(p);
+      else if constexpr (std::is_same_v<P, FetCompressorParams>)
+        return std::make_unique<FetCompressorEffect>(p);
+      else if constexpr (std::is_same_v<P, ShimmerReverbParams>)
+        return std::make_unique<ShimmerReverbEffect>(p);
+      else if constexpr (std::is_same_v<P, GraphicEqParams>)
+        return std::make_unique<GraphicEqEffect>(p);
+      else if constexpr (std::is_same_v<P, ParametricEqParams>)
+        return std::make_unique<ParametricEqEffect>(p);
       else
         return std::make_unique<BasicReverbEffect>(p);
     },
@@ -92,6 +176,90 @@ inline void ApplyEffectParams(IEffect& effect, const EffectParams& params)
       else if constexpr (std::is_same_v<P, TempoDigitalDelayParams>)
       {
         if (auto* td = dynamic_cast<TempoDigitalDelayEffect*>(&effect)) td->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, OverdriveParams>)
+      {
+        if (auto* fx = dynamic_cast<OverdriveEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, DistortionParams>)
+      {
+        if (auto* fx = dynamic_cast<DistortionEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, FuzzParams>)
+      {
+        if (auto* fx = dynamic_cast<FuzzEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, BassOverdriveParams>)
+      {
+        if (auto* fx = dynamic_cast<BassOverdriveEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, SaturationParams>)
+      {
+        if (auto* fx = dynamic_cast<SaturationEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, BassSaturationParams>)
+      {
+        if (auto* fx = dynamic_cast<BassSaturationEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, ChorusParams>)
+      {
+        if (auto* fx = dynamic_cast<ChorusEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, PhaserParams>)
+      {
+        if (auto* fx = dynamic_cast<PhaserEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, TremoloParams>)
+      {
+        if (auto* fx = dynamic_cast<TremoloEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, EnvelopeFilterParams>)
+      {
+        if (auto* fx = dynamic_cast<EnvelopeFilterEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, AnalogDelayParams>)
+      {
+        if (auto* fx = dynamic_cast<AnalogDelayEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, TapeDelayParams>)
+      {
+        if (auto* fx = dynamic_cast<TapeDelayEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, SlapbackParams>)
+      {
+        if (auto* fx = dynamic_cast<SlapbackEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, OctaverParams>)
+      {
+        if (auto* fx = dynamic_cast<OctaverEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, BassChorusParams>)
+      {
+        if (auto* fx = dynamic_cast<BassChorusEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, BassPreampParams>)
+      {
+        if (auto* fx = dynamic_cast<BassPreampEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, OptoCompressorParams>)
+      {
+        if (auto* fx = dynamic_cast<OptoCompressorEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, FetCompressorParams>)
+      {
+        if (auto* fx = dynamic_cast<FetCompressorEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, ShimmerReverbParams>)
+      {
+        if (auto* fx = dynamic_cast<ShimmerReverbEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, GraphicEqParams>)
+      {
+        if (auto* fx = dynamic_cast<GraphicEqEffect*>(&effect)) fx->SetParams(p);
+      }
+      else if constexpr (std::is_same_v<P, ParametricEqParams>)
+      {
+        if (auto* fx = dynamic_cast<ParametricEqEffect*>(&effect)) fx->SetParams(p);
       }
       else
       {

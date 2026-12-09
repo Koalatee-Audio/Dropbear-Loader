@@ -267,7 +267,7 @@ public:
     const FxKnobSpec& spec = specs[static_cast<size_t>(mDragKnob)];
     double cur = ReadKnob(chain->nodes[static_cast<size_t>(mDragPedal)], mDragKnob);
     double nv = cur;
-    if (std::strcmp(spec.unit, "sub") == 0)
+    if (std::strcmp(spec.unit, "sub") == 0 || std::strcmp(spec.unit, "choice") == 0)
     {
       const int steps = static_cast<int>(std::lround((-dY) / 24.0));
       if (steps != 0)
@@ -316,7 +316,7 @@ public:
     const FxKnobSpec& spec = specs[static_cast<size_t>(hit.index)];
     double curv = ReadKnob(chain->nodes[static_cast<size_t>(hit.pedal)], hit.index);
     double nv = curv;
-    if (std::strcmp(spec.unit, "sub") == 0)
+    if (std::strcmp(spec.unit, "sub") == 0 || std::strcmp(spec.unit, "choice") == 0)
     {
       const int step = (d > 0 ? 1 : -1);
       nv = static_cast<double>(std::clamp(static_cast<int>(std::lround(curv)) + step, static_cast<int>(spec.minValue), static_cast<int>(spec.maxValue)));
@@ -674,7 +674,8 @@ private:
                          pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH + kKnobCellH);
           if (kc.Contains(lx, ly))
           {
-            if (std::strcmp(specs[static_cast<size_t>(k)].unit, "revmode") == 0 || std::strcmp(specs[static_cast<size_t>(k)].unit, "sub") == 0)
+            if (std::strcmp(specs[static_cast<size_t>(k)].unit, "revmode") == 0 || std::strcmp(specs[static_cast<size_t>(k)].unit, "sub") == 0 ||
+                std::strcmp(specs[static_cast<size_t>(k)].unit, "choice") == 0)
             {
               const IRECT strip(kc.L + 2.f, kc.T + 4.f, kc.R - 2.f, kc.T + 4.f + kSplitH);
               if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
@@ -754,7 +755,8 @@ private:
       for (int k = 0; k < static_cast<int>(specs.size()); k++)
       {
         const FxKnobSpec& spec = specs[static_cast<size_t>(k)];
-        if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
+        if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0 ||
+            std::strcmp(spec.unit, "choice") == 0)
         {
           const IRECT cell = KnobRect(pedal, k);
           DrawSplit(g, IRECT(cell.L + 2.f, cell.T + 4.f, cell.R - 2.f, cell.T + 4.f + kSplitH), node, k, spec, theme);
@@ -996,7 +998,8 @@ private:
 
     IRECT valRect;
     const FxKnobSpec& spec = specs[static_cast<size_t>(knob)];
-    if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
+    if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0 ||
+        std::strcmp(spec.unit, "choice") == 0)
     {
       return; // no text entry for split controls
     }
@@ -1019,7 +1022,7 @@ private:
     }
     else if (std::strcmp(spec.unit, "revmode") == 0)
     {
-      const int mi = std::clamp(static_cast<int>(std::lround(v)), 0, 2);
+      const int mi = std::clamp(static_cast<int>(std::lround(v)), 0, 4);
       current.Set(BasicReverbModeLabel(static_cast<BasicReverbMode>(mi)));
     }
     else if (std::strcmp(spec.unit, ":1") == 0)

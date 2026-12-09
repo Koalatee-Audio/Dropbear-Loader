@@ -536,6 +536,332 @@ void TestConvolutionReverbEffectDsp()
     CHECK_CLOSE(again[i], 0.7, 1e-9);
 }
 
+void TestDrivePack()
+{
+  // Every drive pedal builds through the factory with its own type.
+  const std::array<EffectParams, 6> params = {
+    EffectParams{OverdriveParams{}}, EffectParams{DistortionParams{}}, EffectParams{FuzzParams{}},
+    EffectParams{BassOverdriveParams{}}, EffectParams{SaturationParams{}}, EffectParams{BassSaturationParams{}}};
+  const std::array<EffectType, 6> types = {
+    EffectType::Overdrive, EffectType::Distortion, EffectType::Fuzz,
+    EffectType::BassOverdrive, EffectType::Saturation, EffectType::BassSaturation};
+
+  for (size_t i = 0; i < params.size(); i++)
+  {
+    CHECK(EffectTypeOf(params[i]) == types[i]);
+    auto fx = CreateEffect(params[i]);
+    CHECK(fx != nullptr && fx->Type() == types[i]);
+    if (!fx)
+      continue;
+    fx->Reset(48000.0, 64);
+
+    // Silence in, silence out, and never NaN.
+    std::vector<iplug::sample> silence(64, 0.0);
+    iplug::sample* one[1] = {silence.data()};
+    fx->Process(one, 1, 64);
+    for (const auto s : silence)
+      CHECK(std::isfinite(s) && s == 0.0);
+  }
+
+  // A zero blend/mix is exactly transparent (level at unity).
+  {
+    OverdriveParams p;
+    p.blend = 0.0;
+    p.level = 50.0;
+    OverdriveEffect fx(p);
+    fx.Reset(48000.0, 64);
+
+    std::vector<iplug::sample> buf(64);
+    for (int i = 0; i < 64; i++)
+      buf[static_cast<size_t>(i)] = static_cast<iplug::sample>(0.25 * std::sin(0.1 * static_cast<double>(i)));
+    const std::vector<iplug::sample> input = buf;
+    iplug::sample* one[1] = {buf.data()};
+    fx.Process(one, 1, 64);
+    for (int i = 0; i < 64; i++)
+      CHECK_CLOSE(buf[static_cast<size_t>(i)], input[static_cast<size_t>(i)], 1e-6);
+  }
+
+  // Drive actually clips: a hot sine stays bounded, finite and non-silent.
+  {
+    FuzzParams p;
+    p.fuzz = 100.0;
+    p.level = 50.0;
+    FuzzEffect fx(p);
+    fx.Reset(48000.0, 512);
+
+    std::vector<iplug::sample> buf(512);
+    for (int i = 0; i < 512; i++)
+      buf[static_cast<size_t>(i)] = static_cast<iplug::sample>(2.0 * std::sin(0.05 * static_cast<double>(i)));
+    iplug::sample* one[1] = {buf.data()};
+    fx.Process(one, 1, 512);
+    bool nonSilent = false;
+    for (const auto s : buf)
+    {
+      CHECK(std::isfinite(s));
+      CHECK(std::abs(s) < 4.0);
+      nonSilent = nonSilent || std::abs(s) > 1e-6;
+    }
+    CHECK(nonSilent);
+  }
+}
+
+void TestDrivePackStateRoundTrip()
+{
+  std::array<double, StateFormat::kNumParams> params{};
+  const std::array<std::string, StateFormat::kNumModelPaths> models = {"m0", "", ""};
+  const std::array<std::string, StateFormat::kNumIRPaths> irs = {"", "", ""};
+
+  StateFormat::ChainSet chains;
+  SaturationParams sat;
+  sat.drive = 61.0;
+  sat.tone = 22.0;
+  sat.mix = 80.0;
+  sat.level = 44.0;
+  sat.model = SaturationModel::Diode;
+  FuzzParams fuzz;
+  fuzz.fuzz = 12.0;
+  fuzz.tone = 88.0;
+  fuzz.level = 33.0;
+  fuzz.gate = 77.0;
+  chains.globalPost[1].nodes.push_back(MakeEffectNode(sat, true));
+  chains.globalPost[1].nodes.push_back(MakeEffectNode(fuzz, false));
+
+  iplug::IByteChunk chunk;
+  CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
+
+  std::array<double, StateFormat::kNumParams> readParams{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet read;
+  CHECK(StateFormat::ReadState(chunk, 0, readParams.data(), readModels, readIRs, read) == chunk.Size());
+
+  CHECK(read.globalPost[1].nodes.size() == 2);
+  if (read.globalPost[1].nodes.size() == 2)
+  {
+    const auto& readSat = std::get<SaturationParams>(read.globalPost[1].nodes[0].params);
+    CHECK_CLOSE(readSat.drive, 61.0, 1e-12);
+    CHECK_CLOSE(readSat.tone, 22.0, 1e-12);
+    CHECK_CLOSE(readSat.mix, 80.0, 1e-12);
+    CHECK_CLOSE(readSat.level, 44.0, 1e-12);
+    CHECK(readSat.model == SaturationModel::Diode);
+
+    const auto& readFuzz = std::get<FuzzParams>(read.globalPost[1].nodes[1].params);
+    CHECK_CLOSE(readFuzz.fuzz, 12.0, 1e-12);
+    CHECK_CLOSE(readFuzz.tone, 88.0, 1e-12);
+    CHECK_CLOSE(readFuzz.level, 33.0, 1e-12);
+    CHECK_CLOSE(readFuzz.gate, 77.0, 1e-12);
+    CHECK(!read.globalPost[1].nodes[1].enabled);
+  }
+}
+
+void TestModulationPack()
+{
+  const std::array<EffectParams, 4> params = {
+    EffectParams{ChorusParams{}}, EffectParams{PhaserParams{}}, EffectParams{TremoloParams{}},
+    EffectParams{EnvelopeFilterParams{}}};
+  const std::array<EffectType, 4> types = {
+    EffectType::Chorus, EffectType::Phaser, EffectType::Tremolo, EffectType::EnvelopeFilter};
+
+  for (size_t i = 0; i < params.size(); i++)
+  {
+    CHECK(EffectTypeOf(params[i]) == types[i]);
+    auto fx = CreateEffect(params[i]);
+    CHECK(fx != nullptr && fx->Type() == types[i]);
+    if (!fx)
+      continue;
+    fx->Reset(48000.0, 64);
+
+    std::vector<iplug::sample> silence(64, 0.0);
+    iplug::sample* one[1] = {silence.data()};
+    fx->Process(one, 1, 64);
+    for (const auto s : silence)
+      CHECK(std::isfinite(s) && s == 0.0);
+  }
+
+  // Tremolo at zero depth is exactly transparent.
+  {
+    TremoloParams p;
+    p.depth = 0.0;
+    TremoloEffect fx(p);
+    fx.Reset(48000.0, 64);
+
+    std::vector<iplug::sample> buf(64);
+    for (int i = 0; i < 64; i++)
+      buf[static_cast<size_t>(i)] = static_cast<iplug::sample>(0.3 * std::sin(0.2 * static_cast<double>(i)));
+    const std::vector<iplug::sample> input = buf;
+    iplug::sample* one[1] = {buf.data()};
+    fx.Process(one, 1, 64);
+    for (int i = 0; i < 64; i++)
+      CHECK_CLOSE(buf[static_cast<size_t>(i)], input[static_cast<size_t>(i)], 1e-6);
+  }
+
+  // A fully modulated signal stays finite and bounded.
+  {
+    PhaserParams p;
+    p.depth = 100.0;
+    p.feedback = 100.0;
+    p.mix = 100.0;
+    PhaserEffect fx(p);
+    fx.Reset(48000.0, 512);
+
+    std::vector<iplug::sample> buf(512);
+    for (int i = 0; i < 512; i++)
+      buf[static_cast<size_t>(i)] = static_cast<iplug::sample>(0.8 * std::sin(0.03 * static_cast<double>(i)));
+    iplug::sample* one[1] = {buf.data()};
+    fx.Process(one, 1, 512);
+    for (const auto s : buf)
+    {
+      CHECK(std::isfinite(s));
+      CHECK(std::abs(s) < 8.0);
+    }
+  }
+}
+
+void TestModulationPackStateRoundTrip()
+{
+  std::array<double, StateFormat::kNumParams> params{};
+  const std::array<std::string, StateFormat::kNumModelPaths> models = {"", "", ""};
+  const std::array<std::string, StateFormat::kNumIRPaths> irs = {"", "", ""};
+
+  StateFormat::ChainSet chains;
+  TremoloParams trem;
+  trem.rate = 3.5;
+  trem.depth = 70.0;
+  trem.shape = 2.0;  // SQUARE
+  trem.stereo = 1.0; // PAN
+  PhaserParams phaser;
+  phaser.rate = 1.5;
+  phaser.depth = 88.0;
+  phaser.feedback = 12.0;
+  phaser.mix = 33.0;
+  phaser.stages = 3.0; // 12 stages
+  chains.blockPost[2][1].nodes.push_back(MakeEffectNode(trem, true));
+  chains.blockPost[2][1].nodes.push_back(MakeEffectNode(phaser, true));
+
+  iplug::IByteChunk chunk;
+  CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
+
+  std::array<double, StateFormat::kNumParams> readParams{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet read;
+  CHECK(StateFormat::ReadState(chunk, 0, readParams.data(), readModels, readIRs, read) == chunk.Size());
+
+  CHECK(read.blockPost[2][1].nodes.size() == 2);
+  if (read.blockPost[2][1].nodes.size() == 2)
+  {
+    const auto& readTrem = std::get<TremoloParams>(read.blockPost[2][1].nodes[0].params);
+    CHECK_CLOSE(readTrem.rate, 3.5, 1e-12);
+    CHECK_CLOSE(readTrem.depth, 70.0, 1e-12);
+    CHECK_CLOSE(readTrem.shape, 2.0, 1e-12);
+    CHECK_CLOSE(readTrem.stereo, 1.0, 1e-12);
+
+    const auto& readPhaser = std::get<PhaserParams>(read.blockPost[2][1].nodes[1].params);
+    CHECK_CLOSE(readPhaser.rate, 1.5, 1e-12);
+    CHECK_CLOSE(readPhaser.depth, 88.0, 1e-12);
+    CHECK_CLOSE(readPhaser.feedback, 12.0, 1e-12);
+    CHECK_CLOSE(readPhaser.mix, 33.0, 1e-12);
+    CHECK_CLOSE(readPhaser.stages, 3.0, 1e-12);
+  }
+}
+
+void TestDelayVariants()
+{
+  const std::array<EffectParams, 3> params = {
+    EffectParams{AnalogDelayParams{}}, EffectParams{TapeDelayParams{}}, EffectParams{SlapbackParams{}}};
+  const std::array<EffectType, 3> types = {
+    EffectType::AnalogDelay, EffectType::TapeDelay, EffectType::Slapback};
+
+  for (size_t i = 0; i < params.size(); i++)
+  {
+    CHECK(EffectTypeOf(params[i]) == types[i]);
+    auto fx = CreateEffect(params[i]);
+    CHECK(fx != nullptr && fx->Type() == types[i]);
+    if (!fx)
+      continue;
+    fx->Reset(48000.0, 64);
+
+    std::vector<iplug::sample> silence(64, 0.0);
+    iplug::sample* one[1] = {silence.data()};
+    fx->Process(one, 1, 64);
+    for (const auto s : silence)
+      CHECK(std::isfinite(s) && s == 0.0);
+  }
+
+  // A fully wet slapback delays an impulse by exactly TIME (60 ms = 2880
+  // samples at 48 kHz) and leaves the rest of the buffer empty.
+  {
+    SlapbackParams p;
+    p.timeMs = 60.0;
+    p.mix = 100.0;
+    p.tone = 100.0;
+    SlapbackEffect fx(p);
+    fx.Reset(48000.0, 3000);
+
+    std::vector<iplug::sample> buf(3000, 0.0);
+    buf[0] = 1.0;
+    iplug::sample* one[1] = {buf.data()};
+    fx.Process(one, 1, 3000);
+
+    CHECK_CLOSE(buf[2880], 1.0, 1e-6);
+    double stray = 0.0;
+    for (int i = 0; i < 3000; i++)
+      if (i != 2880)
+        stray += std::abs(static_cast<double>(buf[static_cast<size_t>(i)]));
+    CHECK(stray < 1e-6);
+  }
+}
+
+/** Every registered effect type must survive a state write/read as itself. */
+template <typename ParamsType>
+void CheckStateRoundTrip(const ParamsType& p)
+{
+  std::array<double, StateFormat::kNumParams> params{};
+  const std::array<std::string, StateFormat::kNumModelPaths> models = {"", "", ""};
+  const std::array<std::string, StateFormat::kNumIRPaths> irs = {"", "", ""};
+
+  StateFormat::ChainSet chains;
+  chains.globalPre[2].nodes.push_back(MakeEffectNode(p, true));
+
+  iplug::IByteChunk chunk;
+  CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
+
+  std::array<double, StateFormat::kNumParams> readParams{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet read;
+  CHECK(StateFormat::ReadState(chunk, 0, readParams.data(), readModels, readIRs, read) == chunk.Size());
+
+  CHECK(read.globalPre[2].nodes.size() == 1);
+  if (read.globalPre[2].nodes.size() == 1)
+    CHECK(std::holds_alternative<ParamsType>(read.globalPre[2].nodes[0].params));
+}
+
+void TestNewEffectStateTypes()
+{
+  CheckStateRoundTrip(OverdriveParams{});
+  CheckStateRoundTrip(DistortionParams{});
+  CheckStateRoundTrip(FuzzParams{});
+  CheckStateRoundTrip(BassOverdriveParams{});
+  CheckStateRoundTrip(SaturationParams{});
+  CheckStateRoundTrip(BassSaturationParams{});
+  CheckStateRoundTrip(ChorusParams{});
+  CheckStateRoundTrip(PhaserParams{});
+  CheckStateRoundTrip(TremoloParams{});
+  CheckStateRoundTrip(EnvelopeFilterParams{});
+  CheckStateRoundTrip(AnalogDelayParams{});
+  CheckStateRoundTrip(TapeDelayParams{});
+  CheckStateRoundTrip(SlapbackParams{});
+  CheckStateRoundTrip(OctaverParams{});
+  CheckStateRoundTrip(BassChorusParams{});
+  CheckStateRoundTrip(BassPreampParams{});
+  CheckStateRoundTrip(OptoCompressorParams{});
+  CheckStateRoundTrip(FetCompressorParams{});
+  CheckStateRoundTrip(ShimmerReverbParams{});
+  CheckStateRoundTrip(GraphicEqParams{});
+  CheckStateRoundTrip(ParametricEqParams{});
+}
+
 void TestEffectChainSyncParamsKeepsDspState()
 {
   ConvolutionReverbParams rp;
@@ -2243,6 +2569,12 @@ int main()
   TestEffectChainCopyIsIndependent();
   TestCompressorEffectDsp();
   TestConvolutionReverbEffectDsp();
+  TestDrivePack();
+  TestDrivePackStateRoundTrip();
+  TestModulationPack();
+  TestModulationPackStateRoundTrip();
+  TestDelayVariants();
+  TestNewEffectStateTypes();
   TestEffectChainSyncParamsKeepsDspState();
   TestEffectChainEnabledGate();
   TestEffectChainOutputGain();
