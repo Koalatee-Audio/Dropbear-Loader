@@ -477,13 +477,23 @@ private:
     std::array<double, kNumParams> params{};
     std::array<std::string, StateFormat::kNumModelPaths> models;
     std::array<std::string, StateFormat::kNumIRPaths> irs;
+    // Serialized EffectChain descriptions, in a fixed order. FX-chain edits
+    // are not parameters, so without them the idle reconciliation would clear
+    // the dirty flag right after a chain edit set it.
+    std::vector<std::string> chains;
     std::string folder;
     std::string name;
 
     bool operator==(const PresetSnapshot& other) const;
   };
 
-  PresetSnapshot CapturePresetSnapshot() const;
+  /**
+   * Current state for dirty comparisons. \p includePendingFxEdit overlays a
+   * staged (not yet applied) FX chain edit, so a check that races the audio
+   * thread does not compare the old chain; baseline captures leave it off so
+   * they match what was actually saved/restored.
+   */
+  PresetSnapshot CapturePresetSnapshot(bool includePendingFxEdit = false);
   void SetPresetBaseline();
   /** Refreshes the cached parameter values used for dirty comparisons. */
   void RefreshPresetParamCache();

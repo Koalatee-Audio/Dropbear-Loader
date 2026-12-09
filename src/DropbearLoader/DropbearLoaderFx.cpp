@@ -145,6 +145,11 @@ void DropbearLoader::ApplyPendingFxEdit(double sr)
       for (int p = 0; p < kNumPaths; p++) applyTo(mBlockPost[b][p]);
       break;
   }
+
+  // The preset dirty check may have run between staging this edit and applying
+  // it (the pending description is overlaid while it waits, but the window is
+  // not atomically closed there). Reconcile once the live chains hold it.
+  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex,
