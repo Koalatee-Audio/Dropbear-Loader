@@ -39,6 +39,13 @@ public:
     SetDirty(false);
   }
 
+  /** Left inset of the title; match the popup's content inset when needed. */
+  void SetTitleLeftInset(float inset)
+  {
+    mTitleLeftInset = inset;
+    SetDirty(false);
+  }
+
   void Draw(IGraphics& g) override
   {
     g.FillRect(IColor(150, 8, 10, 14), mRECT);
@@ -46,7 +53,7 @@ public:
     g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
     const IText title(UiFont::kPopupTitle, mTitleAlign, COLOR_WHITE);
-    g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f,
+    g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + mTitleLeftInset, mPanelBounds.T + 10.f,
                                           mPanelBounds.R - mTitleRightInset, mPanelBounds.T + 38.f));
   }
 
@@ -76,6 +83,7 @@ private:
   IRECT mPanelBounds;
   WDL_String mTitle;
   float mTitleRightInset = 44.f;
+  float mTitleLeftInset = 8.f;
   EAlign mTitleAlign = EAlign::Center;
   bool mPressOutside = false;
 };

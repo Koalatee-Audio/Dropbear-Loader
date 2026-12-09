@@ -834,7 +834,7 @@ private:
 class SplitButtonControl final : public IControl
 {
 public:
-  static constexpr float kCogWidth = 22.f;
+  static constexpr float kEditWidth = 22.f;
 
   SplitButtonControl(const IRECT& bounds, int paramIdx, const char* label, const IColor& onColor,
                          const IColor& offColor, const IText& textStyle, const IText& iconStyle,
@@ -861,20 +861,20 @@ public:
     const bool on = (GetParamIdx() >= 0) ? (GetValue() > 0.5) : mExternalOn;
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
     const IColor fill = on ? mOnColor : mOffColor;
-    const IRECT labelRect(mRECT.L, mRECT.T, mRECT.R - kCogWidth, mRECT.B);
-    const IRECT cogRect(mRECT.R - kCogWidth, mRECT.T, mRECT.R, mRECT.B);
+    const IRECT labelRect(mRECT.L, mRECT.T, mRECT.R - kEditWidth, mRECT.B);
+    const IRECT editRect(mRECT.R - kEditWidth, mRECT.T, mRECT.R, mRECT.B);
 
     constexpr float kRadius = 4.f;
     g.FillRoundRect(fill, labelRect, kRadius, 0.f, kRadius, 0.f, pBlend);
-    g.FillRoundRect(fill.WithContrast(-0.12f), cogRect, 0.f, kRadius, 0.f, kRadius, pBlend);
+    g.FillRoundRect(fill.WithContrast(-0.12f), editRect, 0.f, kRadius, 0.f, kRadius, pBlend);
     g.DrawRoundRect(mBorderColor, FramedButtonRect(mRECT), kRadius, pBlend, 1.f);
-    g.DrawLine(mBorderColor, cogRect.L, mRECT.T + 3.f, cogRect.L, mRECT.B - 3.f, pBlend, 1.f);
+    g.DrawLine(mBorderColor, editRect.L, mRECT.T + 3.f, editRect.L, mRECT.B - 3.f, pBlend, 1.f);
 
     g.DrawText(mText, mLabel.Get(), labelRect, pBlend);
 
     const IText iconText =
       on ? mIconText : mIconText.WithFGColor(IColor(255, 118, 126, 138));
-    g.DrawText(iconText, ICON_RI_SETTINGS_3_FILL, cogRect, pBlend);
+    g.DrawText(iconText, ICON_RI_PENCIL_LINE, editRect, pBlend);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -897,7 +897,7 @@ public:
       return;
     }
 
-    if (pressed == Segment::Cog)
+    if (pressed == Segment::Pencil)
     {
       if (mSettingsFunc)
         mSettingsFunc(this);
@@ -922,7 +922,7 @@ private:
   {
     None,
     Label,
-    Cog
+    Pencil
   };
 
   Segment SegmentAt(float x, float y) const
@@ -930,7 +930,7 @@ private:
     if (!mRECT.Contains(x, y))
       return Segment::None;
 
-    return x >= mRECT.R - kCogWidth ? Segment::Cog : Segment::Label;
+    return x >= mRECT.R - kEditWidth ? Segment::Pencil : Segment::Label;
   }
 
   IColor mOnColor;

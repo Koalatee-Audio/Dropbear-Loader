@@ -257,10 +257,10 @@ public:
     if (mLogo.IsValid())
       g.DrawFittedBitmap(mLogo, logoBounds, &mBlend);
 
-    // The wordmark's visible ink is shorter than the 20 px icon box, so a pure
-    // centre alignment leaves its bottom ~2 px above the icons. Nudge the text
-    // box down so the ink bottom lines up with the icon buttons' bottom edge.
-    const IRECT textBounds(logoBounds.R + 7.f, logoBounds.T + 2.f, mRECT.R, logoBounds.B + 2.f);
+    // Keep the wordmark's text box aligned with the emblem box. An earlier
+    // +2 px downward nudge was compensating for a different font metric and is
+    // no longer correct, so the ink now sits centred with the icon buttons.
+    const IRECT textBounds(logoBounds.R + 7.f, logoBounds.T, mRECT.R, logoBounds.B);
     g.DrawText(mText, mName.Get(), textBounds, &mBlend);
   }
 
@@ -598,42 +598,6 @@ static_assert(std::size(kSharedIRLabelTags) == 2);
 static_assert(std::size(kSharedIRLoadTags) == 2);
 static_assert(std::size(kSharedIRStepTags) == 2);
 static_assert(std::size(kSharedIRClearTags) == 2);
-
-// Block names used by panel headers and dialog titles. Inactive panels are
-// handled separately by BlockHeaderTitle() so they read simply "DISABLED".
-const char* BandTitle(int band, int splitMode)
-{
-  static const char* const titles[3][3] = {
-    {"FULL RANGE", "MID", "HIGH"},
-    {"LOW", "MID + HIGH", "HIGH"},
-    {"LOW", "MID", "HIGH"},
-  };
-
-  if (band < 0 || band >= 3 || splitMode < 0 || splitMode > 2)
-    return "";
-
-  return titles[splitMode][band];
-}
-
-const char* BlockTitle(int block, bool ampMode, int ampCountIndex, int splitMode)
-{
-  if (ampMode)
-  {
-    // AMP count 0 -> one centre/full-range block; 1 -> L/R pair; 2 -> L/C/R.
-    static const char* const ampTitles[3][3] = {
-      {"CENTER", "AMP 2", "AMP 3"},
-      {"LEFT", "RIGHT", "AMP 3"},
-      {"LEFT", "CENTER", "RIGHT"},
-    };
-
-    if (block < 0 || block >= 3)
-      return "";
-
-    return ampTitles[std::clamp(ampCountIndex, 0, 2)][block];
-  }
-
-  return BandTitle(block, splitMode);
-}
 
 const char* BlockHeaderTitle(int block, bool ampMode, int ampCountIndex, int splitMode)
 {
@@ -1160,7 +1124,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     auto* pGate = new SplitButtonControl(
       IRECT(gateCell.MW() - 48.f, toggleTop, gateCell.MW() + 48.f, toggleBottom), kGateEnable, "GATE",
       kGateColor, kButtonOffColor, kFlagText, kRemixIconText, [this](IControl*) { OpenGatePopup(); });
-    pGate->SetTooltip("Click the left side to enable/disable the gate; once enabled, click the cog to edit attack, "
+    pGate->SetTooltip("Click the left side to enable/disable the gate; once enabled, click the pencil to edit attack, "
                       "release, detector release, hold and hysteresis");
     pGraphics->AttachControl(pGate, kCtrlGateSettings);
 
@@ -1232,32 +1196,47 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const IRECT cabRoomRow(inner.L, cabRoomHeaderArea.B + 4.f, inner.R,
                            cabRoomHeaderArea.B + 4.f + kCabRoomRowHeight);
 
-    // Two labelled section strips. PRE FX / POST FX sit immediately after
-    // their section caption and use the shared control height.
+    // CAB (2/3) and ROOM (1/3) panels. Defined here so the header captions can
+    // line up with their sections.
+    const float cabRoomGap = 12.f;
+    const float cabWidth = (cabRoomRow.W() - cabRoomGap) * (2.f / 3.f);
+    const IRECT cabPanel(cabRoomRow.L, cabRoomRow.T, cabRoomRow.L + cabWidth, cabRoomRow.B);
+    const IRECT roomPanel(cabPanel.R + cabRoomGap, cabRoomRow.T, cabRoomRow.R, cabRoomRow.B);
+
+    // Labelled section strips. PRE FX / POST FX sit immediately after the
+    // AMPS / BANDS caption and use the shared control height; CABS and ROOM
+    // each caption their own panel below.
     const IText sectionCaption(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
     IRECT ampsCaptionMeasure;
+    IRECT cabCaptionMeasure;
     IRECT roomCaptionMeasure;
     pGraphics->MeasureText(sectionCaption, "AMPS / BANDS", ampsCaptionMeasure);
-    pGraphics->MeasureText(sectionCaption, "CAB / ROOM", roomCaptionMeasure);
+    pGraphics->MeasureText(sectionCaption, "CABS", cabCaptionMeasure);
+    pGraphics->MeasureText(sectionCaption, "ROOM", roomCaptionMeasure);
 
     const float ampsCaptionRight = ampsHeaderArea.L + 2.f + ampsCaptionMeasure.W() + 4.f;
-    const float roomCaptionRight = cabRoomHeaderArea.L + 2.f + roomCaptionMeasure.W() + 4.f;
+    const float cabCaptionRight = cabRoomHeaderArea.L + 2.f + cabCaptionMeasure.W() + 4.f;
+    const float roomCaptionRight = roomPanel.L + 2.f + roomCaptionMeasure.W() + 4.f;
     pGraphics->AttachControl(new ITextControl(
       IRECT(ampsHeaderArea.L + 2.f, ampsHeaderArea.T, ampsCaptionRight, ampsHeaderArea.B),
       "AMPS / BANDS", sectionCaption, COLOR_TRANSPARENT));
     pGraphics->AttachControl(new ITextControl(
-      IRECT(cabRoomHeaderArea.L + 2.f, cabRoomHeaderArea.T, roomCaptionRight, cabRoomHeaderArea.B),
-      "CAB / ROOM", sectionCaption, COLOR_TRANSPARENT));
+      IRECT(cabRoomHeaderArea.L + 2.f, cabRoomHeaderArea.T, cabCaptionRight, cabRoomHeaderArea.B),
+      "CABS", sectionCaption, COLOR_TRANSPARENT));
+    pGraphics->AttachControl(new ITextControl(
+      IRECT(roomPanel.L + 2.f, cabRoomHeaderArea.T, roomCaptionRight, cabRoomHeaderArea.B),
+      "ROOM", sectionCaption, COLOR_TRANSPARENT));
 
     constexpr float kSectionFxWidth = 96.f;
+    constexpr float kSectionFxGap = 6.f;
     const float sectionButtonInset = (kAmpsHeaderHeight - kControlHeight) * 0.5f;
     const float preFxLeft = ampsCaptionRight + 12.f;
-    const float postFxLeft = roomCaptionRight + 12.f;
     const IRECT preFxRect(preFxLeft, ampsHeaderArea.T + sectionButtonInset,
                           preFxLeft + kSectionFxWidth, ampsHeaderArea.T + sectionButtonInset + kControlHeight);
-    const IRECT postFxRect(postFxLeft, cabRoomHeaderArea.T + sectionButtonInset,
-                           postFxLeft + kSectionFxWidth,
-                           cabRoomHeaderArea.T + sectionButtonInset + kControlHeight);
+    // POST FX sits directly to the right of PRE FX so both global loops read as
+    // one group, instead of being split across the AMPS and CAB/ROOM headers.
+    const IRECT postFxRect(preFxRect.R + kSectionFxGap, preFxRect.T,
+                           preFxRect.R + kSectionFxGap + kSectionFxWidth, preFxRect.B);
 
     auto* pGPre = new SplitButtonControl(
       preFxRect, -1, "PRE FX", kPostFilterColor, kButtonOffColor, kFlagText, kRemixIconText,
@@ -1272,7 +1251,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
       });
     pGPre->SetOn(mGlobalPre[0].enabled);
-    pGPre->SetTooltip("Click left to toggle the global Pre FX chain; the cog opens the pedal board when enabled");
+    pGPre->SetTooltip("Click left to toggle the global Pre FX chain; the pencil opens the pedal board when enabled");
     pGraphics->AttachControl(pGPre);
     mGlobalPreFxButton = pGPre;
 
@@ -1289,7 +1268,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
       });
     pGPost->SetOn(mGlobalPost[0].enabled);
-    pGPost->SetTooltip("Click left to toggle the global Post FX chain (wet-only); the cog opens the pedal board when enabled");
+    pGPost->SetTooltip("Click left to toggle the global Post FX chain (wet-only); the pencil opens the pedal board when enabled");
     pGraphics->AttachControl(pGPost);
     mGlobalPostFxButton = pGPost;
 
@@ -1367,7 +1346,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
           if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
         });
       pPreFx->SetOn(mBlockPre[b][0].enabled);
-      pPreFx->SetTooltip("Click left side to toggle Pre FX chain; cog opens editor");
+      pPreFx->SetTooltip("Click left side to toggle Pre FX chain; pencil opens editor");
       pGraphics->AttachControl(pPreFx);
       mBlockPreFxButtons[b] = pPreFx;
       auto* pPostFx = new SplitButtonControl(
@@ -1385,7 +1364,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
           if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
         });
       pPostFx->SetOn(mBlockPost[b][0].enabled);
-      pPostFx->SetTooltip("Click left side to toggle Post FX chain; cog opens editor when enabled");
+      pPostFx->SetTooltip("Click left side to toggle Post FX chain; pencil opens editor when enabled");
       pGraphics->AttachControl(pPostFx);
       mBlockPostFxButtons[b] = pPostFx;
 
@@ -1428,13 +1407,9 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     }
 
     // ---------------------------------------------------------------------
-    // CAB + ROOM: cabinet IRs (2/3) beside the final reverb (1/3)
+    // CAB + ROOM: cabinet IRs (2/3) beside the final reverb (1/3); the panel
+    // rects are defined with the header captions above.
     // ---------------------------------------------------------------------
-    const float cabRoomGap = 12.f;
-    const float cabWidth = (cabRoomRow.W() - cabRoomGap) * (2.f / 3.f);
-    const IRECT cabPanel(cabRoomRow.L, cabRoomRow.T, cabRoomRow.L + cabWidth, cabRoomRow.B);
-    const IRECT roomPanel(cabPanel.R + cabRoomGap, cabRoomRow.T, cabRoomRow.R, cabRoomRow.B);
-
     pGraphics->AttachControl(new RoundedPanelControl(cabPanel, kPanelColor, kPanelBorderColor));
     pGraphics->AttachControl(new RoundedPanelControl(roomPanel, kPanelColor, kPanelBorderColor));
 
@@ -4125,16 +4100,27 @@ void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
   if (mFxChainPopup == nullptr || mFxBoard == nullptr)
     return;
 
-  const char* title = "FX PEDAL BOARD";
+  // Block scopes name the block the user clicked (LOW / MID / HIGH, or the amp
+  // name in AMP mode) instead of a generic "BLOCK".
+  const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
+  const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
+  const int splitMode = std::clamp(static_cast<int>(std::lround(GetParam(kSplitMode)->Value())), 0, 2);
+  const int b = std::clamp(band, 0, kNumBands - 1);
+  const char* blockName = BlockTitle(b, ampMode, ampCount, splitMode);
+
+  WDL_String title;
   switch (scope)
   {
-    case FxChainScope::GlobalPre: title = "GLOBAL PRE FX  |  PEDAL BOARD"; break;
-    case FxChainScope::GlobalPost: title = "GLOBAL POST FX  |  PEDAL BOARD"; break;
-    case FxChainScope::BlockPre: title = "BLOCK PRE FX  |  PEDAL BOARD"; break;
-    case FxChainScope::BlockPost: title = "BLOCK POST FX  |  PEDAL BOARD"; break;
+    case FxChainScope::GlobalPre: title.Set("GLOBAL PRE FX  |  PEDAL BOARD"); break;
+    case FxChainScope::GlobalPost: title.Set("GLOBAL POST FX  |  PEDAL BOARD"); break;
+    case FxChainScope::BlockPre: title.SetFormatted(64, "%s PRE FX  |  PEDAL BOARD", blockName); break;
+    case FxChainScope::BlockPost: title.SetFormatted(64, "%s POST FX  |  PEDAL BOARD", blockName); break;
   }
-  mFxChainPopup->SetTitle(title);
+  mFxChainPopup->SetTitle(title.Get());
   mFxChainPopup->SetTitleAlign(EAlign::Near); // left-aligned heading for the FX board
+  // Align the heading with the pedal board content (and mirror the close
+  // button's 12 px margin on the right).
+  mFxChainPopup->SetTitleLeftInset(12.f);
   mFxChainScope = scope;
   mFxChainBand = std::clamp(band, 0, kNumBands - 1);
   const EffectChain* chain = FxChainFor(scope, band);

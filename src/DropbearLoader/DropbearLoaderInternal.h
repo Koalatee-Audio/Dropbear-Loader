@@ -2,6 +2,7 @@
 
 #include "DropbearLoader.h"
 
+#include <algorithm>
 #include <array>
 
 /**
@@ -24,6 +25,42 @@ inline const int kDriveParams[3] = {kLowDrive, kMidDrive, kHighDrive};
 
 // Neutral button fill shared by the editor chrome and the offline match UI.
 inline const IColor kButtonOffColor(255, 52, 57, 66);
+
+// Block names used by panel headers and dialog titles. Inactive panels are
+// handled separately by BlockHeaderTitle() so they read simply "DISABLED".
+inline const char* BandTitle(int band, int splitMode)
+{
+  static const char* const titles[3][3] = {
+    {"FULL RANGE", "MID", "HIGH"},
+    {"LOW", "MID + HIGH", "HIGH"},
+    {"LOW", "MID", "HIGH"},
+  };
+
+  if (band < 0 || band >= 3 || splitMode < 0 || splitMode > 2)
+    return "";
+
+  return titles[splitMode][band];
+}
+
+inline const char* BlockTitle(int block, bool ampMode, int ampCountIndex, int splitMode)
+{
+  if (ampMode)
+  {
+    // AMP count 0 -> one centre/full-range block; 1 -> L/R pair; 2 -> L/C/R.
+    static const char* const ampTitles[3][3] = {
+      {"CENTER", "AMP 2", "AMP 3"},
+      {"LEFT", "RIGHT", "AMP 3"},
+      {"LEFT", "CENTER", "RIGHT"},
+    };
+
+    if (block < 0 || block >= 3)
+      return "";
+
+    return ampTitles[std::clamp(ampCountIndex, 0, 2)][block];
+  }
+
+  return BandTitle(block, splitMode);
+}
 
 // A block participates in the current topology when its index is at or below
 // the active block count: the split mode in SPLIT, the amp count in AMP.
