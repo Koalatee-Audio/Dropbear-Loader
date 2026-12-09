@@ -3135,6 +3135,15 @@ void DropbearLoader::ApplyPendingWindowResize()
 
   mPendingWindowResize = false;
 
+#if defined(APP_API)
+  // Standalone: iPlug2's platform resize adjusts the plug window from inside
+  // this callback, which feeds back on itself and the window runs away no
+  // matter which scale we divide by. Until a dedicated standalone scaling path
+  // exists, ignore the resize here: the native window can be dragged, the
+  // content stays stable and nothing explodes.
+  return;
+#endif
+
   // Must match the scale iPlug2's platform resize uses (GetScreenScale);
   // dividing by a different scale multiplies the window size on every cycle.
   const float windowScale = pGraphics->GetScreenScale();
