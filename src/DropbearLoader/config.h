@@ -29,7 +29,8 @@
 #define PLUG_DOES_STATE_CHUNKS 1
 #define PLUG_HAS_UI 1
 #define PLUG_WIDTH 960
-#define PLUG_HEIGHT 796
+// Height includes a clear gap between the CAB / ROOM row and the footer.
+#define PLUG_HEIGHT 812
 #define PLUG_FPS 60
 #define PLUG_SHARED_RESOURCES 0
 // Let the host resize/scale the editor (VST3 view resize in DAWs such as

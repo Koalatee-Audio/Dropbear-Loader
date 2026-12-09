@@ -726,7 +726,9 @@ constexpr float kMargin = 18.f;
 // passed at construction - this constant is the single source of truth.
 constexpr float kControlHeight = 24.f;
 constexpr float kGlobalRowHeight = 176.f;
-constexpr float kBandsRowHeight = 230.f;
+// Tall enough for the NAM block's second file row (unload/settings icons) to
+// sit fully inside the panel; the 12 px gap above the footer is the budget.
+constexpr float kBandsRowHeight = 242.f;
 // One combined cabinet + room row replaces the old full-width IR and reverb rows.
 constexpr float kCabRoomRowHeight = 212.f;
 constexpr float kAmpsHeaderHeight = 28.f;
@@ -1309,6 +1311,25 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         "BAND LIMIT re-applies each band's crossover after its model. Disabled in AMP mode, where every block is full "
         "range.");
       pGraphics->AttachControl(pBandLimit);
+
+      // NAM MODE is one global switch, so it lives with the other global band
+      // controls in this header instead of the footer.
+      const char* const namSizeLabels[] = {"FULL", "LITE"};
+      const float namLabelWidth = FooterLabelWidth(*pGraphics, kFlagText, "NAM MODE");
+      const float namStripWidth = FooterSegmentWidth(*pGraphics, kFlagText, namSizeLabels, 2) * 2.f;
+      const IRECT namSizeGroup(headerBandLimit.R + 12.f, preFxRect.T,
+                               headerBandLimit.R + 12.f + namLabelWidth + namStripWidth, preFxRect.B);
+
+      pGraphics->AttachControl(new ITextControl(
+        IRECT(namSizeGroup.L, namSizeGroup.T, namSizeGroup.L + namLabelWidth, namSizeGroup.B), "NAM MODE",
+        kFlagText.WithAlign(EAlign::Near).WithFGColor(COLOR_WHITE), COLOR_TRANSPARENT));
+
+      auto* pNamSize = new OuterRoundedTabSwitchControl(
+        IRECT(namSizeGroup.L + namLabelWidth, namSizeGroup.T, namSizeGroup.R, namSizeGroup.B), kNamLite,
+        {"FULL", "LITE"}, "", kTabStyle);
+      pNamSize->SetTooltip("Global NAM model size. FULL keeps the complete model; LITE uses NAM slimming on models "
+                           "that support it and re-runs gain matching. Applies to all three blocks.");
+      pGraphics->AttachControl(pNamSize);
     }
 
     for (int b = 0; b < kNumBands; b++)
@@ -1670,22 +1691,16 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     constexpr float kFooterBpmWidth = 64.f;
 
     const char* const matchLabels[] = {"NAM", "CAB", "REVERB"};
-    const char* const namSizeLabels[] = {"FULL", "LITE"};
     const float footerMatchWidth = FooterLabelWidth(*pGraphics, kFlagText, "OUTPUT MATCH")
                                    + FooterSegmentWidth(*pGraphics, kFlagText, matchLabels, 3) * 3.f;
-    const float namLabelWidth = FooterLabelWidth(*pGraphics, kFlagText, "NAM MODE");
-    const float namStripWidth = FooterSegmentWidth(*pGraphics, kFlagText, namSizeLabels, 2) * 2.f;
-    const float namModeGroupWidth = namLabelWidth + namStripWidth;
 
     const IRECT footerBpm(footer.R - kFooterSidePadding - kFooterBpmWidth, footerButtonTop,
                           footer.R - kFooterSidePadding, footerButtonBottom);
     const float matchRight = footerBpm.L - kFooterGroupGap;
 
-    // NAM mode sits in the middle; OUTPUT MATCH takes the remaining width and
-    // scales its label/segments to the rect it is given.
-    const IRECT namSizeGroup(footerStatus.R + kFooterGroupGap, footerButtonTop,
-                             footerStatus.R + kFooterGroupGap + namModeGroupWidth, footerButtonBottom);
-    const float matchLeftLimit = namSizeGroup.R + kFooterGroupGap;
+    // OUTPUT MATCH takes the remaining width and scales its label/segments to
+    // the rect it is given (NAM MODE moved to the AMPS / BANDS header).
+    const float matchLeftLimit = footerStatus.R + kFooterGroupGap;
     const float matchWidth = std::max(0.f, std::min(footerMatchWidth, matchRight - matchLeftLimit));
     const IRECT footerRight(matchRight - matchWidth, footerButtonTop, matchRight, footerButtonBottom);
 
@@ -1699,21 +1714,6 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     pStatus->SetTooltip("CPU and latency are reported by the standalone app only.");
     pGraphics->AttachControl(pStatus);
 #endif
-
-    // "NAM MODE" is one global switch, so a preset can only ever be fully
-    // FULL or fully LITE.
-    {
-      pGraphics->AttachControl(new ITextControl(
-        IRECT(namSizeGroup.L, namSizeGroup.T, namSizeGroup.L + namLabelWidth, namSizeGroup.B), "NAM MODE",
-        kFlagText.WithAlign(EAlign::Near).WithFGColor(COLOR_WHITE), COLOR_TRANSPARENT));
-
-      auto* pNamSize = new OuterRoundedTabSwitchControl(
-        IRECT(namSizeGroup.L + namLabelWidth, namSizeGroup.T, namSizeGroup.R, namSizeGroup.B), kNamLite,
-        {"FULL", "LITE"}, "", kTabStyle);
-      pNamSize->SetTooltip("Global NAM model size. FULL keeps the complete model; LITE uses NAM slimming on models "
-                           "that support it and re-runs gain matching. Applies to all three blocks.");
-      pGraphics->AttachControl(pNamSize);
-    }
 
     mFooterMatchControl = new FooterMatchControl(footerRight, kNamGainMatch, kIRGainMatch, kReverbMatchEnable,
                                                  kFlagText, kPostFilterColor, kButtonOffColor);
