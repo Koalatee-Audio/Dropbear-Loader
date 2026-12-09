@@ -534,6 +534,17 @@ private:
   void ApplyAmpMixDefaultsIfNeeded();
   void ResetAudioState(double sampleRate);
   void ApplyReverbStage(iplug::sample* left, iplug::sample* right, int nFrames);
+  // Named stages of ProcessBlock, in call order. Each one is a straight slice
+  // of the original body, so behaviour is unchanged.
+  void PublishBlockTempo();
+  void ApplyPendingFxChainEdit();
+  void ResetRoutingStateIfNeeded();
+  void ApplyStagedEffectGains();
+  void BuildInputPaths(iplug::sample** inputs, int offset, int nChansIn, int numFrames, bool inputStereo,
+                       const DspUtils::RoutingLayout& layout);
+  void FoldAndWriteOutputs(iplug::sample** outputs, int offset, int numFrames,
+                           const DspUtils::RoutingLayout& layout, bool outputStereo, int nChansOut,
+                           iplug::sample outputGain);
   void UpdateBandUi();
   void SyncBlockPreChainRuntimeForBand(int band);
   void SyncBlockPostChainRuntimeForBand(int band);

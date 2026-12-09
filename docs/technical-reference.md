@@ -604,6 +604,8 @@ src/DropbearLoader/
   DropbearLoaderState.cpp     State (de)serialization (host chunks + presets)
   DropbearLoaderFx.cpp        FX-chain storage glue and staged edits
   DropbearLoaderMatch.cpp     Offline matching and per-section auto level
+  DropbearLoaderPresets.cpp   Preset identity, dirty tracking and file management
+  DropbearLoaderApp.cpp       Standalone-only window chrome and audio settings
   DropbearLoaderInternal.h     Param-index tables + small helpers shared by the split TUs
   MatchConstants.h             Offline match block size / gain limits shared across TUs
   ConvolutionIRLoader.h        Shared WAV IR decode + resample helper

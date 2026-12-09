@@ -1729,9 +1729,9 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
           const IRECT eqArea(panel.L + 20.f, panel.T + 96.f, panel.R - 20.f, panel.B - 20.f);
           const char* const eqLabels[3] = {"EQ LOW", "EQ MID", "EQ HIGH"};
           const char* const eqTips[3] = {
-            "120 Hz low shelf, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
-            "1.2 kHz bell, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
-            "5 kHz high shelf, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
+            "120 Hz low shelf, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
+            "1.2 kHz bell, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
+            "5 kHz high shelf, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
           };
 
           for (int e = 0; e < 3; e++)
@@ -2412,11 +2412,10 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
   }
 }
 
-void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
+void DropbearLoader::PublishBlockTempo()
 {
-  // Publish the tempo once per block so future time-based effects can read a
-  // stable value. Plugin builds follow the DAW; standalone uses the editable
-  // kBpm parameter.
+  // Publish the tempo once per block so time-based effects can read a stable
+  // value. Plugin builds follow the DAW; standalone uses the editable kBpm.
 #if defined(APP_API)
   const double blockBpm = GetParam(kBpm)->Value();
 #else
@@ -2436,29 +2435,28 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       mBlockPost[b][p].SetTempo(blockBpm);
     }
   }
+}
 
+void DropbearLoader::ApplyPendingFxChainEdit()
+{
   // Apply a staged FX chain edit on the audio thread so DSP state is never
   // mutated by the UI thread mid-block.
   if (mNeedsFxEdit.exchange(false, std::memory_order_acq_rel))
     ApplyPendingFxEdit(CurrentSampleRate());
+}
 
-  const int nChansIn = std::max(NInChansConnected(), 0);
-  const int nChansOut = std::max(NOutChansConnected(), 0);
-
-  if (nChansOut == 0)
-    return;
-
-#if defined(APP_API)
-  const auto cpuBlockStart = std::chrono::steady_clock::now();
-#endif
-
+void DropbearLoader::ResetRoutingStateIfNeeded()
+{
   // A routing switch changes which stateful chains are running. Reset them on
   // the audio thread before applying any queued model/IR mutations. This is a
   // safe reset (avoids stale filter/detector/convolution state) but may be
   // audible as a brief drop; routing toggles are not expected to be automated.
   if (mNeedsRoutingReset.exchange(false, std::memory_order_acq_rel))
     ResetAudioState(CurrentSampleRate());
+}
 
+void DropbearLoader::ApplyStagedEffectGains()
+{
   // Gain commands are applied with their DSP swap in ApplyStaging(). Publishing
   // the gain here keeps the atomic target and the new model/IR in the same
   // audio block, so the first sample of a newly loaded file is normalized.
@@ -2533,6 +2531,181 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     for (int path = 0; path < kNumPaths; path++)
       mIRMatchSmoother[slot][path].Reset(gain);
   }
+}
+
+void DropbearLoader::BuildInputPaths(iplug::sample** inputs, int offset, int nChansIn, int numFrames,
+                                     bool inputStereo, const DspUtils::RoutingLayout& layout)
+{
+  // Build raw input paths first. Legacy routing averages connected inputs to
+  // mono and optionally duplicates it; stereo input keeps L/R separate.
+  // Three-amp stereo uses L / centre-sum / R so the centre amp sits between
+  // the outer two. Mono sources are duplicated to every amp.
+  const int activePaths = layout.activePaths;
+
+  if (!inputStereo)
+  {
+    sample sum = 0.0;
+
+    for (int i = 0; i < numFrames; i++)
+    {
+      sum = 0.0;
+
+      for (int c = 0; c < nChansIn; c++)
+        sum += inputs[c][offset + i];
+
+      const sample value = nChansIn > 0 ? sum / static_cast<sample>(nChansIn) : static_cast<sample>(0.0);
+
+      for (int path = 0; path < activePaths; path++)
+        mInput[path][i] = value;
+    }
+  }
+  else if (layout.ampMode && layout.ampCount >= 3)
+  {
+    for (int i = 0; i < numFrames; i++)
+    {
+      const sample left = nChansIn > 0 ? inputs[0][offset + i] : static_cast<sample>(0.0);
+      const sample right = nChansIn > 1 ? inputs[1][offset + i] : left;
+      mInput[0][i] = left;
+      mInput[1][i] = (left + right) * static_cast<sample>(0.5);
+      mInput[2][i] = right;
+    }
+  }
+  else
+  {
+    for (int i = 0; i < numFrames; i++)
+    {
+      const sample left = nChansIn > 0 ? inputs[0][offset + i] : static_cast<sample>(0.0);
+      const sample right = nChansIn > 1 ? inputs[1][offset + i] : left;
+      mInput[0][i] = left;
+      mInput[1][i] = right;
+    }
+  }
+}
+
+void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, int numFrames,
+                                         const DspUtils::RoutingLayout& layout, bool outputStereo,
+                                         int nChansOut, iplug::sample outputGain)
+{
+  const int activePaths = layout.activePaths;
+
+  iplug::sample* outL = mOutputMeterBuffer.data();
+  iplug::sample* outR = outL + BandSplitter::kMaxBlockSize;
+
+  if (!layout.ampMode || layout.ampCount == 1)
+  {
+    if (activePaths == 1)
+    {
+      for (int i = 0; i < numFrames; i++)
+      {
+        const sample out = outputGain * mMix[0][i];
+        mMix[0][i] = out;
+        outL[i] = outR[i] = out;
+      }
+    }
+    else if (outputStereo)
+    {
+      for (int i = 0; i < numFrames; i++)
+      {
+        const sample left = outputGain * mMix[0][i];
+        const sample right = outputGain * mMix[1][i];
+
+        mMix[0][i] = left;
+        mMix[1][i] = right;
+        outL[i] = left;
+        outR[i] = right;
+      }
+    }
+    else
+    {
+      // Stereo input with a mono output: average the two processed sides so
+      // a centred signal keeps its level.
+      for (int i = 0; i < numFrames; i++)
+      {
+        const sample out = outputGain * ((mMix[0][i] + mMix[1][i]) * static_cast<sample>(0.5));
+
+        outL[i] = outR[i] = out;
+      }
+    }
+  }
+  else if (layout.ampCount == 2)
+  {
+    // Two amps are always stereo: amp 1 to output 1, amp 2 to output 2.
+    for (int i = 0; i < numFrames; i++)
+    {
+      const sample left = outputGain * mMix[0][i];
+      const sample right = outputGain * mMix[1][i];
+
+      mMix[0][i] = left;
+      mMix[1][i] = right;
+      outL[i] = left;
+      outR[i] = right;
+    }
+  }
+  else
+  {
+    // Three amps keep three internal paths, but the host is stereo at most:
+    // fold the centre into L/R at -6 dB so its coherent sum matches one
+    // physical centre amp instead of both outer amps combined.
+    const sample centerGain = static_cast<sample>(DspUtils::CenterDownmixGain());
+
+    for (int i = 0; i < numFrames; i++)
+    {
+      const sample left = outputGain * mMix[0][i];
+      const sample center = outputGain * mMix[1][i];
+      const sample right = outputGain * mMix[2][i];
+      const sample foldedLeft = left + center * centerGain;
+      const sample foldedRight = right + center * centerGain;
+
+      mMix[0][i] = left;
+      mMix[1][i] = center;
+      mMix[2][i] = right;
+      outL[i] = foldedLeft;
+      outR[i] = foldedRight;
+    }
+  }
+
+  // The reverb is the last DSP stage: it sees the final folded stereo pair,
+  // after output gain and the three-amp centre fold, and feeds both the host
+  // outputs and the output meter.
+  ApplyReverbStage(outL, outR, numFrames);
+
+  for (int i = 0; i < numFrames; i++)
+  {
+    const sample average = (outL[i] + outR[i]) * static_cast<sample>(0.5);
+
+    if (nChansOut == 1)
+      outputs[0][offset + i] = average;
+    else
+    {
+      outputs[0][offset + i] = outL[i];
+      outputs[1][offset + i] = outR[i];
+
+      for (int c = 2; c < nChansOut; c++)
+        outputs[c][offset + i] = average;
+    }
+  }
+
+  iplug::sample* outPtrs[2] = {outL, outR};
+  mOutputMeterSender.ProcessBlock(outPtrs, numFrames, kCtrlOutputMeter, 2, 0);
+}
+
+void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
+{
+  PublishBlockTempo();
+  ApplyPendingFxChainEdit();
+
+  const int nChansIn = std::max(NInChansConnected(), 0);
+  const int nChansOut = std::max(NOutChansConnected(), 0);
+
+  if (nChansOut == 0)
+    return;
+
+#if defined(APP_API)
+  const auto cpuBlockStart = std::chrono::steady_clock::now();
+#endif
+
+  ResetRoutingStateIfNeeded();
+  ApplyStagedEffectGains();
 
   const DspUtils::RoutingLayout layout = GetRoutingLayout();
   const int activeBlocks = layout.activeBlocks;
@@ -2705,48 +2878,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
   {
     const int numFrames = std::min(BandSplitter::kMaxBlockSize, nFrames - offset);
 
-    // Build raw input paths first. Legacy routing averages connected inputs to
-    // mono and optionally duplicates it; stereo input keeps L/R separate.
-    // Three-amp stereo uses L / centre-sum / R so the centre amp sits between
-    // the outer two. Mono sources are duplicated to every amp.
-    if (!inputStereo)
-    {
-      sample sum = 0.0;
-
-      for (int i = 0; i < numFrames; i++)
-      {
-        sum = 0.0;
-
-        for (int c = 0; c < nChansIn; c++)
-          sum += inputs[c][offset + i];
-
-        const sample value = nChansIn > 0 ? sum / static_cast<sample>(nChansIn) : static_cast<sample>(0.0);
-
-        for (int path = 0; path < activePaths; path++)
-          mInput[path][i] = value;
-      }
-    }
-    else if (layout.ampMode && layout.ampCount >= 3)
-    {
-      for (int i = 0; i < numFrames; i++)
-      {
-        const sample left = nChansIn > 0 ? inputs[0][offset + i] : static_cast<sample>(0.0);
-        const sample right = nChansIn > 1 ? inputs[1][offset + i] : left;
-        mInput[0][i] = left;
-        mInput[1][i] = (left + right) * static_cast<sample>(0.5);
-        mInput[2][i] = right;
-      }
-    }
-    else
-    {
-      for (int i = 0; i < numFrames; i++)
-      {
-        const sample left = nChansIn > 0 ? inputs[0][offset + i] : static_cast<sample>(0.0);
-        const sample right = nChansIn > 1 ? inputs[1][offset + i] : left;
-        mInput[0][i] = left;
-        mInput[1][i] = right;
-      }
-    }
+    BuildInputPaths(inputs, offset, nChansIn, numFrames, inputStereo, layout);
 
     // The gate's threshold means raw input dBFS. All active paths share one
     // linked detector so noise in one side cannot hold the other side's gate
@@ -2951,107 +3083,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         mMix[path][i] += mDry[path][i];
     }
 
-    {
-      iplug::sample* outL = mOutputMeterBuffer.data();
-      iplug::sample* outR = outL + BandSplitter::kMaxBlockSize;
-
-      if (!layout.ampMode || layout.ampCount == 1)
-      {
-        if (activePaths == 1)
-        {
-          for (int i = 0; i < numFrames; i++)
-          {
-            const sample out = outputGain * mMix[0][i];
-            mMix[0][i] = out;
-            outL[i] = outR[i] = out;
-          }
-        }
-        else if (outputStereo)
-        {
-          for (int i = 0; i < numFrames; i++)
-          {
-            const sample left = outputGain * mMix[0][i];
-            const sample right = outputGain * mMix[1][i];
-
-            mMix[0][i] = left;
-            mMix[1][i] = right;
-            outL[i] = left;
-            outR[i] = right;
-          }
-        }
-        else
-        {
-          // Stereo input with a mono output: average the two processed sides so
-          // a centred signal keeps its level.
-          for (int i = 0; i < numFrames; i++)
-          {
-            const sample out = outputGain * ((mMix[0][i] + mMix[1][i]) * static_cast<sample>(0.5));
-
-            outL[i] = outR[i] = out;
-          }
-        }
-      }
-      else if (layout.ampCount == 2)
-      {
-        // Two amps are always stereo: amp 1 to output 1, amp 2 to output 2.
-        for (int i = 0; i < numFrames; i++)
-        {
-          const sample left = outputGain * mMix[0][i];
-          const sample right = outputGain * mMix[1][i];
-
-          mMix[0][i] = left;
-          mMix[1][i] = right;
-          outL[i] = left;
-          outR[i] = right;
-        }
-      }
-      else
-      {
-        // Three amps keep three internal paths, but the host is stereo at most:
-        // fold the centre into L/R at -6 dB so its coherent sum matches one
-        // physical centre amp instead of both outer amps combined.
-        const sample centerGain = static_cast<sample>(DspUtils::CenterDownmixGain());
-
-        for (int i = 0; i < numFrames; i++)
-        {
-          const sample left = outputGain * mMix[0][i];
-          const sample center = outputGain * mMix[1][i];
-          const sample right = outputGain * mMix[2][i];
-          const sample foldedLeft = left + center * centerGain;
-          const sample foldedRight = right + center * centerGain;
-
-          mMix[0][i] = left;
-          mMix[1][i] = center;
-          mMix[2][i] = right;
-          outL[i] = foldedLeft;
-          outR[i] = foldedRight;
-        }
-      }
-
-      // The reverb is the last DSP stage: it sees the final folded stereo pair,
-      // after output gain and the three-amp centre fold, and feeds both the host
-      // outputs and the output meter.
-      ApplyReverbStage(outL, outR, numFrames);
-
-      for (int i = 0; i < numFrames; i++)
-      {
-        const sample average = (outL[i] + outR[i]) * static_cast<sample>(0.5);
-
-        if (nChansOut == 1)
-          outputs[0][offset + i] = average;
-        else
-        {
-          outputs[0][offset + i] = outL[i];
-          outputs[1][offset + i] = outR[i];
-
-          for (int c = 2; c < nChansOut; c++)
-            outputs[c][offset + i] = average;
-        }
-      }
-
-      iplug::sample* outPtrs[2] = {outL, outR};
-      mOutputMeterSender.ProcessBlock(outPtrs, numFrames, kCtrlOutputMeter, 2, 0);
-    }
+    FoldAndWriteOutputs(outputs, offset, numFrames, layout, outputStereo, nChansOut, outputGain);
   }
 
 #if defined(APP_API)
@@ -3062,129 +3094,6 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
 #endif // IPLUG_DSP
 
 #if defined(APP_API)
-#if defined(OS_WIN)
-void DropbearLoader::OpenStandaloneAudioSettings()
-{
-  IGraphics* pGraphics = GetUI();
-
-  if (pGraphics == nullptr)
-    return;
-
-  HWND plugWnd = reinterpret_cast<HWND>(pGraphics->GetWindow());
-
-  if (plugWnd == nullptr)
-    return;
-
-  HWND root = GetAncestor(plugWnd, GA_ROOT);
-
-  // Post instead of Send so the modal Preferences dialog cannot block the UI
-  // thread that is handling this click.
-  if (root != nullptr)
-    PostMessageW(root, WM_COMMAND, MAKEWPARAM(ID_PREFERENCES, 0), 0);
-}
-
-void DropbearLoader::ApplyStandaloneIcon()
-{
-  if (mStandaloneIconApplied)
-    return;
-
-  IGraphics* pGraphics = GetUI();
-  if (pGraphics == nullptr)
-    return;
-
-  HWND plugWnd = reinterpret_cast<HWND>(pGraphics->GetWindow());
-  if (plugWnd == nullptr)
-    return;
-
-  HWND root = GetAncestor(plugWnd, GA_ROOT);
-  if (root == nullptr)
-    return;
-
-  const int bigW = GetSystemMetrics(SM_CXICON);
-  const int bigH = GetSystemMetrics(SM_CYICON);
-  const int smallW = GetSystemMetrics(SM_CXSMICON);
-  const int smallH = GetSystemMetrics(SM_CYSMICON);
-
-  mStandaloneIconBig = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON,
-                                                     bigW > 0 ? bigW : 32, bigH > 0 ? bigH : 32, LR_DEFAULTCOLOR));
-  mStandaloneIconSmall = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON,
-                                                       smallW > 0 ? smallW : 16, smallH > 0 ? smallH : 16, LR_DEFAULTCOLOR));
-
-  if (mStandaloneIconBig != nullptr)
-    SendMessageW(root, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(mStandaloneIconBig));
-  if (mStandaloneIconSmall != nullptr)
-    SendMessageW(root, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(mStandaloneIconSmall));
-
-  mStandaloneIconApplied = (mStandaloneIconBig != nullptr) || (mStandaloneIconSmall != nullptr);
-}
-
-void DropbearLoader::ApplyStandaloneDarkMode()
-{
-  if (mStandaloneDarkModeApplied)
-    return;
-
-  IGraphics* pGraphics = GetUI();
-
-  if (pGraphics == nullptr)
-    return;
-
-  HWND plugWnd = reinterpret_cast<HWND>(pGraphics->GetWindow());
-
-  if (plugWnd == nullptr)
-    return;
-
-  HWND root = GetAncestor(plugWnd, GA_ROOT);
-
-  if (root == nullptr)
-    return;
-
-  BOOL dark = TRUE;
-  DwmSetWindowAttribute(root, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-  // One attempt per window. If the OS or SDK cannot honour the attribute, the
-  // native chrome simply stays in its default theme.
-  mStandaloneDarkModeApplied = true;
-}
-
-void DropbearLoader::CenterStandalonePreferences()
-{
-  HWND dlg = FindWindowW(nullptr, L"Preferences");
-
-  if (dlg == nullptr)
-  {
-    // Ready for the next time the dialog is opened.
-    mPreferencesCentered = false;
-    return;
-  }
-
-  if (mPreferencesCentered)
-    return;
-
-  DWORD dlgPid = 0;
-  GetWindowThreadProcessId(dlg, &dlgPid);
-
-  if (dlgPid != GetCurrentProcessId())
-    return;
-
-  HWND owner = GetWindow(dlg, GW_OWNER);
-
-  if (owner == nullptr)
-    return;
-
-  RECT ownerRect;
-  RECT dlgRect;
-
-  if (!GetWindowRect(owner, &ownerRect) || !GetWindowRect(dlg, &dlgRect))
-    return;
-
-  // DS_CENTER centres on the monitor, not on the app window. Reposition once
-  // so the iPlug2-owned dialog sits over the window that opened it.
-  const int x = ownerRect.left + ((ownerRect.right - ownerRect.left) - (dlgRect.right - dlgRect.left)) / 2;
-  const int y = ownerRect.top + ((ownerRect.bottom - ownerRect.top) - (dlgRect.bottom - dlgRect.top)) / 2;
-  SetWindowPos(dlg, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-  mPreferencesCentered = true;
-}
-#endif // OS_WIN
-
 void DropbearLoader::RecordCpuBlock(std::chrono::steady_clock::time_point blockStart)
 {
   const auto blockEnd = std::chrono::steady_clock::now();
@@ -3508,799 +3417,6 @@ void DropbearLoader::FlushFileRecovery()
                                   });
                               });
                             });
-}
-
-bool DropbearLoader::PresetSnapshot::operator==(const PresetSnapshot& other) const
-{
-  // Parameters are step-quantised, but a value restored through
-  // SetNormalized()/FromNormalized() can differ from the raw baseline value by
-  // a ULP. Compare with a tolerance well below every parameter step so float
-  // noise cannot make an untouched preset look modified.
-  for (size_t i = 0; i < params.size(); i++)
-  {
-    if (std::fabs(params[i] - other.params[i]) > 1e-9)
-      return false;
-  }
-
-  return models == other.models && irs == other.irs && folder == other.folder && name == other.name;
-}
-
-void DropbearLoader::RefreshPresetParamCache()
-{
-  // Called on the UI thread after a restore; stores are lock-free so a
-  // concurrent automation callback never blocks here either.
-  for (int i = 0; i < kNumParams; i++)
-    mPresetParamCache[static_cast<size_t>(i)].store(GetParam(i)->Value(), std::memory_order_release);
-}
-
-DropbearLoader::PresetSnapshot DropbearLoader::CapturePresetSnapshot() const
-{
-  PresetSnapshot snapshot;
-
-  // Parameter values are cached from OnParamChange() instead of being read
-  // ad-hoc here, so a comparison cannot mix values from different edits.
-  for (int i = 0; i < kNumParams; i++)
-    snapshot.params[static_cast<size_t>(i)] = mPresetParamCache[static_cast<size_t>(i)].load(std::memory_order_acquire);
-
-  {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-
-    for (int b = 0; b < kNumBands; b++)
-      snapshot.models[static_cast<size_t>(b)] =
-        mModelPaths[b].Get() != nullptr ? mModelPaths[b].Get() : "";
-
-    for (int slot = 0; slot < kNumIRFiles; slot++)
-      snapshot.irs[static_cast<size_t>(slot)] =
-        mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
-  }
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    snapshot.folder = mPresetFolder;
-    snapshot.name = mPresetName;
-  }
-
-  return snapshot;
-}
-
-void DropbearLoader::SetPresetBaseline()
-{
-  RefreshPresetParamCache();
-  PresetSnapshot snapshot = CapturePresetSnapshot();
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetSnapshotMutex);
-    mSavedPresetSnapshot = std::move(snapshot);
-  }
-
-  mPresetDirty.store(false, std::memory_order_release);
-}
-
-void DropbearLoader::UpdatePresetDirtyState()
-{
-  if (mPresetDirtySuppression.load(std::memory_order_acquire) > 0)
-    return;
-
-  const PresetSnapshot current = CapturePresetSnapshot();
-  bool dirty = false;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetSnapshotMutex);
-    dirty = !(current == mSavedPresetSnapshot);
-  }
-
-  mPresetDirty.store(dirty, std::memory_order_release);
-}
-
-void DropbearLoader::MarkPresetDirty()
-{
-  if (mPresetDirtySuppression.load(std::memory_order_acquire) > 0)
-    return;
-
-  // OnParamChange can be called on the audio thread, so keep this path cheap.
-  // OnIdle reconciles the flag against the real state, which also clears the
-  // misleading dot after a restore touches every parameter.
-  if (!mPresetDirty.exchange(true, std::memory_order_release))
-    mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-}
-
-DropbearLoader::PresetDirtySuppression::PresetDirtySuppression(DropbearLoader& plugin) : plugin(plugin)
-{
-  plugin.mPresetDirtySuppression.fetch_add(1, std::memory_order_acq_rel);
-}
-
-DropbearLoader::PresetDirtySuppression::~PresetDirtySuppression()
-{
-  plugin.mPresetDirtySuppression.fetch_sub(1, std::memory_order_acq_rel);
-}
-
-void DropbearLoader::SetParameterValue(int paramIdx, double value)
-{
-  if (paramIdx < 0 || paramIdx >= kNumParams)
-    return;
-
-  IParam* pParam = GetParam(paramIdx);
-
-  if (std::fabs(pParam->Value() - value) < 1e-9)
-    return;
-
-  // Publish the value first so the audio thread sees it immediately, then let
-  // iPlug notify the host and both parameter callbacks. The guard prevents the
-  // nested OnParamChange() from repeating forced routing decisions.
-  mApplyingForcedParam.store(true, std::memory_order_release);
-  pParam->Set(value);
-  SendParameterValueFromUI(paramIdx, pParam->GetNormalized());
-  mApplyingForcedParam.store(false, std::memory_order_release);
-}
-
-void DropbearLoader::RefreshPresetUi()
-{
-  UpdatePresetDirtyState();
-
-  std::string folder;
-  std::string name;
-  bool dirty = false;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
-    dirty = mPresetDirty.load(std::memory_order_acquire);
-  }
-
-  if (mPresetNavControl)
-    mPresetNavControl->SetInfo(name.empty() ? "New Preset" : name.c_str(), dirty);
-
-  // An unsaved New Preset can step to the first saved preset; a loaded preset
-  // needs at least one sibling. A folder holding only the current preset has
-  // nowhere to step, so both arrows in the grouped control stay disabled.
-  const size_t count = PresetManager::ListPresets(folder).size();
-  const bool hasOther = count > (name.empty() ? 0u : 1u);
-
-  if (mPresetNavControl)
-    mPresetNavControl->SetArrowsEnabled(hasOther);
-
-  if (IGraphics* pGraphics = GetUI())
-  {
-    const auto setDisabled = [pGraphics](int tag, bool disabled) {
-      if (auto* pButton = dynamic_cast<PresetIconButtonControl*>(pGraphics->GetControlWithTag(tag)))
-        pButton->SetDisabled(disabled);
-    };
-
-    // New is pointless at a clean, unnamed New Preset; Reset needs a loaded,
-    // modified preset to return to; Rename and Trash need a loaded file.
-    setDisabled(kCtrlPresetNew, name.empty() && !dirty);
-    setDisabled(kCtrlPresetReset, name.empty() || !dirty);
-    setDisabled(kCtrlPresetRenameButton, name.empty());
-    setDisabled(kCtrlPresetDelete, name.empty());
-  }
-
-  UpdatePresetManagerLists();
-}
-
-void DropbearLoader::RequestPresetChange(std::function<void()> action)
-{
-  if (!action)
-    return;
-
-  UpdatePresetDirtyState();
-
-  if (!mPresetDirty.load(std::memory_order_acquire))
-  {
-    action();
-    return;
-  }
-
-  IGraphics* pGraphics = GetUI();
-
-  if (pGraphics == nullptr)
-    return;
-
-  std::string folder;
-  std::string name;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
-  }
-
-  // Name the preset being abandoned. Root is the browser's "All Presets" row,
-  // and an unnamed, edited preset is the "New Preset" state.
-  std::string identity;
-
-  if (name.empty())
-    identity = "New Preset";
-  else
-  {
-    identity = folder.empty() ? "All Presets" : folder;
-    identity += " / ";
-    identity += name;
-  }
-
-  const std::string message = "The currently active preset (" + identity + ") has unsaved changes. Discard them?";
-
-  const auto guard = mPresetChangeAlive;
-  pGraphics->ShowMessageBox(message.c_str(), "Unsaved preset changes",
-                            kMB_YESNO,
-                            [guard, action](EMsgBoxResult result) {
-                              if (result == kYES)
-                                guard->Invoke([action]() { action(); });
-                            });
-}
-
-void DropbearLoader::StepPreset(int direction)
-{
-  std::string folder;
-  std::string currentName;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    currentName = mPresetName;
-  }
-
-  const std::vector<std::string> presets = PresetManager::ListPresets(folder);
-
-  if (presets.empty())
-    return;
-
-  int selected = -1;
-
-  for (size_t i = 0; i < presets.size(); i++)
-  {
-    if (presets[i] == currentName)
-    {
-      selected = static_cast<int>(i);
-      break;
-    }
-  }
-
-  const int count = static_cast<int>(presets.size());
-  const int index = selected < 0 ? (direction > 0 ? 0 : count - 1) : (selected + direction + count) % count;
-  const std::string name = presets[static_cast<size_t>(index)];
-
-  RequestPresetChange([this, folder, name]() { LoadPreset(folder, name); });
-}
-
-void DropbearLoader::LoadPreset(const std::string& folder, const std::string& name)
-{
-  iplug::IByteChunk chunk;
-
-  if (!PresetManager::Read(folder, name, chunk))
-  {
-    ReportLoadError("Could not load preset", "The preset file could not be read: " + folder + "/" + name);
-    return;
-  }
-
-  int endPos = -1;
-
-  {
-    const PresetDirtySuppression suppress(*this);
-    endPos = UnserializeState(chunk, 0);
-  }
-
-  if (endPos < 0)
-  {
-    ReportLoadError("Could not load preset", "The preset file has an unsupported state format.");
-    return;
-  }
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetFolder = folder;
-    mPresetName = name;
-    mPresetBrowserFolder = folder;
-  }
-
-  SetPresetBaseline();
-  OnRestoreState();
-  DirtyParametersFromUI();
-  RefreshFxButtonStates();
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-}
-
-void DropbearLoader::SavePreset(const std::string& requestedFolder, const std::string& requestedName)
-{
-  if (!PresetManager::IsValidFolder(requestedFolder) || !PresetManager::IsValidName(requestedName))
-  {
-    ReportLoadError("Could not save preset", "Enter a valid preset name and folder before saving.");
-    return;
-  }
-
-  const std::string folder = requestedFolder;
-  const std::string name = requestedName;
-
-  if (!folder.empty() && !PresetManager::FolderExists(folder))
-  {
-    ReportLoadError("Could not save preset", "The folder \"" + folder + "\" does not exist. Create it first.");
-    return;
-  }
-
-  IByteChunk chunk;
-  const bool ok = SerializePresetState(chunk, folder, name) && PresetManager::Write(folder, name, chunk);
-
-  if (!ok)
-  {
-    ReportLoadError("Could not save preset", "Check the preset name and that the AppData folder is writable.");
-    return;
-  }
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetFolder = folder;
-    mPresetName = name;
-    mPresetBrowserFolder = folder;
-    mPresetDirty.store(false, std::memory_order_release);
-  }
-
-  SetPresetBaseline();
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-}
-
-void DropbearLoader::RenamePreset(const std::string& folder,
-                               const std::string& oldName,
-                               const std::string& requestedName)
-{
-  if (!PresetManager::IsValidFolder(folder) || !PresetManager::IsValidName(oldName) ||
-      !PresetManager::IsValidName(requestedName))
-  {
-    ReportLoadError("Could not rename preset", "Enter a valid preset name before renaming.");
-    return;
-  }
-
-  const std::string safeName = requestedName;
-
-  if (safeName == oldName)
-    return;
-
-  if (PresetManager::Exists(folder, safeName))
-  {
-    ReportLoadError("Could not rename preset",
-                    "A preset named \"" + safeName + "\" already exists in " +
-                      (folder.empty() ? "the root folder" : folder) + ".");
-    return;
-  }
-
-  // v20 has no stored identity, so a filesystem rename is atomic and lossless.
-  if (!PresetManager::Rename(folder, oldName, safeName))
-  {
-    ReportLoadError("Could not rename preset", "The preset file could not be moved: " + oldName);
-    return;
-  }
-
-  bool wasCurrent = false;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    wasCurrent = folder == mPresetFolder && oldName == mPresetName;
-
-    if (wasCurrent)
-      mPresetName = safeName;
-  }
-
-  if (wasCurrent)
-  {
-    // The name is part of the dirty snapshot; update both sides so a pure
-    // rename does not suddenly look like an unsaved edit.
-    std::lock_guard<std::mutex> lock(mPresetSnapshotMutex);
-    mSavedPresetSnapshot.name = safeName;
-  }
-
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-}
-
-void DropbearLoader::RenamePresetFolder(const std::string& oldFolder, const std::string& requestedFolder)
-{
-  if (!PresetManager::IsValidName(oldFolder) || !PresetManager::IsValidName(requestedFolder))
-  {
-    ReportLoadError("Could not rename folder", "Enter a valid folder name before renaming.");
-    return;
-  }
-
-  if (oldFolder == requestedFolder)
-    return;
-
-  if (!PresetManager::FolderExists(oldFolder))
-  {
-    ReportLoadError("Could not rename folder", "The folder could not be found: " + oldFolder);
-    return;
-  }
-
-  if (PresetManager::FolderExists(requestedFolder))
-  {
-    ReportLoadError("Could not rename folder", "A folder named \"" + requestedFolder + "\" already exists.");
-    return;
-  }
-
-  // v20 stores no folder identity inside presets, so the whole folder can be
-  // renamed in one filesystem operation with no staged copies to roll back.
-  if (!PresetManager::RenameFolder(oldFolder, requestedFolder))
-  {
-    ReportLoadError("Could not rename folder", "The folder could not be moved: " + oldFolder);
-    return;
-  }
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-
-    if (mPresetBrowserFolder == oldFolder)
-      mPresetBrowserFolder = requestedFolder;
-
-    if (mPresetFolder == oldFolder)
-      mPresetFolder = requestedFolder;
-  }
-
-  {
-    // Identity is part of the dirty snapshot; update both sides so renaming
-    // a folder with unsaved edits does not change the dirty state.
-    std::lock_guard<std::mutex> lock(mPresetSnapshotMutex);
-
-    if (mSavedPresetSnapshot.folder == oldFolder)
-      mSavedPresetSnapshot.folder = requestedFolder;
-  }
-
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-}
-
-void DropbearLoader::DeletePreset(const std::string& folder, const std::string& name)
-{
-  if (!PresetManager::IsValidFolder(folder) || !PresetManager::IsValidName(name))
-    return;
-
-  const std::string safeFolder = folder;
-  const std::string safeName = name;
-
-  if (!PresetManager::Delete(safeFolder, safeName))
-  {
-    ReportLoadError("Could not delete preset", "The preset file could not be removed: " + folder + "/" + name);
-    return;
-  }
-
-  bool wasCurrent = false;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    wasCurrent = mPresetFolder == safeFolder && mPresetName == safeName;
-
-    if (wasCurrent)
-    {
-      // The settings remain in memory as a New Preset, but the file is gone.
-      mPresetName.clear();
-      mPresetDirty.store(true, std::memory_order_release);
-    }
-  }
-
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-}
-
-void DropbearLoader::SaveCurrentPreset()
-{
-  std::string folder;
-  std::string name;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
-  }
-
-  // An unsaved New Preset has no file to overwrite, so the save icon opens the
-  // same naming dialog used by Save As and switches to the result.
-  if (name.empty())
-  {
-    OpenSaveCopyPopup(true);
-    return;
-  }
-
-  SavePreset(folder, name);
-}
-
-void DropbearLoader::StartNewPreset()
-{
-  // RequestPresetChange() shows the same "unsaved changes. Discard them?"
-  // confirmation used when switching presets, then runs this on the UI thread.
-  RequestPresetChange([this]() {
-    if (UnserializeState(mDefaultStateChunk, 0) < 0)
-    {
-      ReportLoadError("Could not start a new preset", "The default state could not be restored.");
-      return;
-    }
-
-    OnRestoreState();
-    DirtyParametersFromUI();
-  });
-}
-
-void DropbearLoader::ResetCurrentPreset()
-{
-  std::string folder;
-  std::string name;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
-  }
-
-  if (name.empty())
-    return;
-
-  // The active preset's file is the authority for its saved state. Reloading
-  // it also re-establishes the clean baseline, so the '*' clears.
-  RequestPresetChange([this, folder, name]() { LoadPreset(folder, name); });
-}
-
-void DropbearLoader::RenameCurrentPreset()
-{
-  std::string folder;
-  std::string name;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
-  }
-
-  OpenPresetRenamePopup(folder, name);
-}
-
-void DropbearLoader::OpenSaveCopyPopup(bool newPreset)
-{
-  IGraphics* pGraphics = GetUI();
-
-  if (pGraphics == nullptr || mSaveCopyPopup == nullptr)
-    return;
-
-  const bool wasHidden = mSaveCopyPopup->IsHidden();
-  CloseSettingsPopups();
-
-  if (!wasHidden)
-    return;
-
-  std::string name;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    name = mPresetName;
-  }
-
-  WDL_String suggested;
-  suggested.Set(newPreset ? "" : (name.empty() ? "New Preset" : name.c_str()));
-
-  if (!newPreset)
-    suggested.Append(" Copy");
-
-  mSaveCopyPopup->SetNewPreset(newPreset);
-  // "All Presets" (the root) is always preselected. The dialog only lists
-  // folders that already exist, so there is no free-text folder entry.
-  mSaveCopyPopup->SetFolders(PresetManager::ListFolders(), "");
-  mSaveCopyPopup->SetName(suggested.Get());
-  mSaveCopyPopup->Hide(false);
-}
-
-void DropbearLoader::OpenPresetRenamePopup(const std::string& folder, const std::string& name)
-{
-  IGraphics* pGraphics = GetUI();
-
-  if (pGraphics == nullptr || mRenamePopup == nullptr || name.empty())
-    return;
-
-  const bool wasHidden = mRenamePopup->IsHidden();
-
-  // The modal dialogs are separate top layers; never stack them.
-  if (mSaveCopyPopup)
-    mSaveCopyPopup->Hide(true);
-
-  if (mCreateFolderPopup)
-    mCreateFolderPopup->Hide(true);
-
-  if (!wasHidden)
-    return;
-
-  mRenamePopup->SetPreset(folder, name);
-  mRenamePopup->Hide(false);
-}
-
-void DropbearLoader::OpenFolderRenamePopup(const std::string& folder)
-{
-  IGraphics* pGraphics = GetUI();
-
-  if (pGraphics == nullptr || mRenamePopup == nullptr || folder.empty())
-    return;
-
-  const bool wasHidden = mRenamePopup->IsHidden();
-
-  // The modal dialogs are separate top layers; never stack them.
-  if (mSaveCopyPopup)
-    mSaveCopyPopup->Hide(true);
-
-  if (mCreateFolderPopup)
-    mCreateFolderPopup->Hide(true);
-
-  if (!wasHidden)
-    return;
-
-  mRenamePopup->SetFolder(folder);
-  mRenamePopup->Hide(false);
-}
-
-void DropbearLoader::OpenCreateFolderPopup()
-{
-  IGraphics* pGraphics = GetUI();
-
-  if (pGraphics == nullptr || mCreateFolderPopup == nullptr)
-    return;
-
-  const bool wasHidden = mCreateFolderPopup->IsHidden();
-
-  // These dialogs are separate top layers; never stack them.
-  if (mSaveCopyPopup)
-    mSaveCopyPopup->Hide(true);
-
-  if (mRenamePopup)
-    mRenamePopup->Hide(true);
-
-  if (!wasHidden)
-    return;
-
-  mCreateFolderPopup->SetName("");
-  mCreateFolderPopup->Hide(false);
-}
-
-void DropbearLoader::DeleteCurrentPreset()
-{
-  std::string folder;
-  std::string name;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
-  }
-
-  if (!name.empty())
-    ConfirmDeletePreset(folder, name);
-}
-
-void DropbearLoader::ConfirmDeletePreset(const std::string& folder, const std::string& name)
-{
-  IGraphics* pGraphics = GetUI();
-
-  if (pGraphics == nullptr || name.empty())
-    return;
-
-  std::string currentFolder;
-  std::string currentName;
-  bool dirty = false;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    currentFolder = mPresetFolder;
-    currentName = mPresetName;
-    dirty = mPresetDirty.load(std::memory_order_acquire);
-  }
-
-  std::string message = "Delete preset \"" + name + "\" from " + (folder.empty() ? "the root folder" : folder) + "?";
-
-  if (folder == currentFolder && name == currentName && dirty)
-    message += "\n\nThe currently active preset has unsaved changes. They will be discarded.";
-
-  const auto guard = mPresetChangeAlive;
-  pGraphics->ShowMessageBox(message.c_str(), "Delete preset", kMB_YESNO,
-                            [this, guard, folder, name](EMsgBoxResult result) {
-                              if (result == kYES)
-                                guard->Invoke([this, folder, name]() { DeletePreset(folder, name); });
-                            });
-}
-
-void DropbearLoader::DeletePresetFolder(const std::string& folder)
-{
-  if (folder.empty() || !PresetManager::DeleteFolder(folder))
-  {
-    ReportLoadError("Could not delete folder", "The folder could not be removed: " + folder);
-    return;
-  }
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-
-    if (mPresetBrowserFolder == folder)
-      mPresetBrowserFolder.clear();
-
-    if (mPresetFolder == folder)
-    {
-      mPresetFolder.clear();
-      mPresetName.clear();
-      mPresetDirty.store(true, std::memory_order_release);
-    }
-  }
-
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-}
-
-void DropbearLoader::CreatePresetFolder(const std::string& requestedFolder)
-{
-  if (!PresetManager::IsValidName(requestedFolder))
-  {
-    ReportLoadError("Could not create folder", "Enter a valid folder name.");
-    return;
-  }
-
-  const std::string folder = requestedFolder;
-
-  if (PresetManager::FolderExists(folder))
-  {
-    ReportLoadError("Could not create folder", "A folder named \"" + folder + "\" already exists.");
-    return;
-  }
-
-  if (!PresetManager::EnsureDirectory(PresetManager::PresetDirectory(folder)))
-  {
-    ReportLoadError("Could not create folder", "The folder could not be created: " + folder);
-    return;
-  }
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetBrowserFolder = folder;
-  }
-
-  UpdatePresetManagerLists();
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-}
-
-void DropbearLoader::OpenPresetManager()
-{
-  const bool wasHidden = mPresetPopup == nullptr || mPresetPopup->IsHidden();
-
-  CloseSettingsPopups();
-
-  if (mPresetPopup == nullptr || !wasHidden)
-    return;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetBrowserFolder = mPresetFolder;
-  }
-
-  UpdatePresetManagerLists();
-  mPresetPopup->Hide(false);
-}
-
-void DropbearLoader::UpdatePresetManagerLists()
-{
-  if (mPresetPopup == nullptr)
-    return;
-
-  std::string selectedFolder;
-  std::string selectedName;
-  std::string browserFolder;
-  bool dirty = false;
-
-  {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    selectedFolder = mPresetFolder;
-    selectedName = mPresetName;
-    browserFolder = mPresetBrowserFolder;
-    dirty = mPresetDirty.load(std::memory_order_acquire);
-  }
-
-  // The root row is a true All Presets view. Other rows still show only their
-  // own folder, and the save-copy picker keeps using folders as destinations.
-  std::vector<PresetItem> presets;
-
-  if (browserFolder.empty())
-  {
-    presets = PresetManager::ListAllPresets();
-  }
-  else
-  {
-    for (const std::string& name : PresetManager::ListPresets(browserFolder))
-      presets.push_back({browserFolder, name});
-  }
-
-  mPresetPopup->SetLists(PresetManager::ListFolders(), browserFolder, presets, selectedFolder, selectedName, dirty);
 }
 
 void DropbearLoader::RefreshFxButtonStates()

@@ -55,8 +55,10 @@ endif()
 iplug_add_plugin(DropbearLoader
   SOURCES
     DropbearLoader.cpp
+    DropbearLoaderApp.cpp
     DropbearLoaderFx.cpp
     DropbearLoaderMatch.cpp
+    DropbearLoaderPresets.cpp
     DropbearLoaderState.cpp
     DropbearLoader.h
     AutoLevel.h
