@@ -31,7 +31,8 @@ class CompressorEffect final : public IEffect
 public:
   /** Metadata for the pedal-board add menu. */
   static constexpr EffectCategory Category = EffectCategory::Dynamics;
-  static constexpr const char* DisplayName = "Compressor";
+  static constexpr const char* EffectName = "Compressor";
+  static constexpr const char* DisplayName = "STD Compressor";
 
   explicit CompressorEffect(const CompressorParams& p) : mParams(p) {}
 

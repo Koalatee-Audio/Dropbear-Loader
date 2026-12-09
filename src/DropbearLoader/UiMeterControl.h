@@ -39,7 +39,6 @@ public:
     DrawBackground(g, mRECT);
     DrawClipZone(g);
     DrawIdealZone(g);
-    DrawChannelLabels(g);
     DrawWidget(g);
     DrawScale(g);
     DrawPeakOverlay(g);

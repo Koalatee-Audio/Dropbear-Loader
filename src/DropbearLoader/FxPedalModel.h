@@ -164,22 +164,14 @@ inline const std::vector<FxKnobSpec>& KnobSpecs(const EffectNode& node)
   return BasicReverbKnobs();
 }
 
-inline const char* EffectShortName(const EffectNode& node)
+/** Pedal title: the plain effect name (e.g. "Reverb"), never an abbreviation. */
+inline const char* EffectTitle(const EffectNode& node)
 {
-  if (std::holds_alternative<CompressorParams>(node.params)) return "COMP";
-  if (std::holds_alternative<ConvolutionReverbParams>(node.params)) return "IRVB";
-  if (std::holds_alternative<DigitalDelayParams>(node.params)) return "DLY";
-  if (std::holds_alternative<TempoDigitalDelayParams>(node.params)) return "TDLY";
-  return "RVRB";
-}
-
-inline const char* EffectLongName(const EffectNode& node)
-{
-  if (std::holds_alternative<CompressorParams>(node.params)) return "COMPRESSOR";
-  if (std::holds_alternative<ConvolutionReverbParams>(node.params)) return "IR REVERB";
-  if (std::holds_alternative<DigitalDelayParams>(node.params)) return "DIGITAL DELAY";
-  if (std::holds_alternative<TempoDigitalDelayParams>(node.params)) return "TEMPO DIGITAL DELAY";
-  return "REVERB";
+  if (std::holds_alternative<CompressorParams>(node.params)) return CompressorEffect::EffectName;
+  if (std::holds_alternative<ConvolutionReverbParams>(node.params)) return ConvolutionReverbEffect::EffectName;
+  if (std::holds_alternative<DigitalDelayParams>(node.params)) return DigitalDelayEffect::EffectName;
+  if (std::holds_alternative<TempoDigitalDelayParams>(node.params)) return TempoDigitalDelayEffect::EffectName;
+  return BasicReverbEffect::EffectName;
 }
 
 inline double ReadKnob(const EffectNode& node, int index)

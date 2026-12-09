@@ -32,7 +32,9 @@
 #define PLUG_HEIGHT 796
 #define PLUG_FPS 60
 #define PLUG_SHARED_RESOURCES 0
-#define PLUG_HOST_RESIZE 0
+// Let the host resize/scale the editor (VST3 view resize in DAWs such as
+// Reaper). The layout is computed from the graphics bounds, so it adapts.
+#define PLUG_HOST_RESIZE 1
 
 #define VST3_SUBCATEGORY "Fx"
 #define VST3_TUID_COMPATIBILITY 0

@@ -157,7 +157,8 @@ class DigitalDelayEffect final : public IEffect
 {
 public:
   static constexpr EffectCategory Category = EffectCategory::Delay;
-  static constexpr const char* DisplayName = "Digital Delay";
+  static constexpr const char* EffectName = "Digital Delay";
+  static constexpr const char* DisplayName = "STD Digital Delay";
 
   explicit DigitalDelayEffect(const DigitalDelayParams& p) : mParams(p) {}
 
@@ -189,7 +190,8 @@ class TempoDigitalDelayEffect final : public IEffect
 {
 public:
   static constexpr EffectCategory Category = EffectCategory::Delay;
-  static constexpr const char* DisplayName = "Tempo Digital Delay";
+  static constexpr const char* EffectName = "Tempo Digital Delay";
+  static constexpr const char* DisplayName = "STD Tempo Digital Delay";
 
   explicit TempoDigitalDelayEffect(const TempoDigitalDelayParams& p) : mParams(p) {}
 

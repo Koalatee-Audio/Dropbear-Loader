@@ -42,7 +42,8 @@ class ConvolutionReverbEffect final : public IEffect
 public:
   /** Metadata for the pedal-board add menu. */
   static constexpr EffectCategory Category = EffectCategory::Reverb;
-  static constexpr const char* DisplayName = "IR Reverb";
+  static constexpr const char* EffectName = "IR Reverb";
+  static constexpr const char* DisplayName = "STD IR Reverb";
 
   static constexpr int kMaxIRTaps = 8192;
 

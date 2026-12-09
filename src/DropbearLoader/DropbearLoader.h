@@ -253,6 +253,11 @@ public:
 
 #if IPLUG_DSP
   void ProcessBlock(iplug::sample** inputs, iplug::sample** outputs, int nFrames) override;
+  // Host/window resize: deferred to OnIdle so the control tree can be rebuilt
+  // for the new bounds (never while a control, e.g. the corner resizer, is
+  // captured).
+  void OnParentWindowResize(int width, int height) override;
+  void ApplyPendingWindowResize();
   void OnReset() override;
 #endif
 
@@ -755,6 +760,12 @@ private:
   // OnParamChange() may run on the audio thread; UI availability changes are
   // applied later from OnIdle().
   std::atomic<bool> mNeedsRoutingUiUpdate{false};
+  // Pending editor resize (window/host pixels), applied from OnIdle once no
+  // control is captured.
+  bool mPendingWindowResize = false;
+  int mPendingWindowWidth = 0;
+  int mPendingWindowHeight = 0;
+
   // Tracks when stereo output was auto-enabled by stereo input, so returning
   // input to mono can restore the previous mono-output choice.
   bool mOutputLockedByInputStereo = false;

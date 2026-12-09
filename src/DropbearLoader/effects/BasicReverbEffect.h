@@ -36,7 +36,9 @@ class BasicReverbEffect final : public IEffect
 {
 public:
   static constexpr EffectCategory Category = EffectCategory::Reverb;
-  static constexpr const char* DisplayName = "Reverb";
+  // EffectName is the pedal title; DisplayName is the brand-prefixed list entry.
+  static constexpr const char* EffectName = "Reverb";
+  static constexpr const char* DisplayName = "STD Reverb";
 
   explicit BasicReverbEffect(const BasicReverbParams& p) : mParams(p) {}
 

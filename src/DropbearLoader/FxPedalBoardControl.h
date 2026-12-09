@@ -42,6 +42,8 @@ public:
     mIconText = IText(UiFont::kIcon, EAlign::Center, FxBoardColors::kText);
     mArrowText = IText(UiFont::kIcon, IColor(255, 236, 238, 242), "Fontaudio", EAlign::Center, EVAlign::Middle);
     mTrashText = IText(UiFont::kIcon, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
+    // Low-contrast brand mark painted on the pedal body.
+    mBrandText = IText(UiFont::kFlag, IColor(80, 236, 238, 242), "SpaceGrotesk", EAlign::Center, EVAlign::Middle);
   }
 
   void SetContext(const char* title, const EffectChain& initial, FxBoardCallbacks callbacks)
@@ -513,10 +515,14 @@ private:
     return IRECT(pedal.R - kIconPad - 16.f, pedal.T + kIconPad, pedal.R - kIconPad, pedal.T + kIconPad + 16.f);
   }
 
+  // IR file row: a slim main-section-style strip above the footswitch.
   IRECT IRRect(const IRECT& pedal) const
   {
-    return IRECT(pedal.L + 6.f, pedal.T + kKnobTop + 2.f * kKnobCellH + 4.f, pedal.R - 6.f, pedal.B - 92.f);
+    const IRECT foot = FootswitchRect(pedal);
+    return IRECT(pedal.L + 10.f, foot.T - 50.f, pedal.R - 10.f, foot.T - 22.f);
   }
+
+
 
   // Dial geometry shared by drawing and hit-testing. The dial + label + value
   // group is centred vertically in its cell so large single-knob layouts and
@@ -542,10 +548,34 @@ private:
     return IRECT(cell.L, d.cy + d.r + 16.f, cell.R, d.cy + d.r + 31.f);
   }
 
-  // Reverb pedal: one large centred dial above the split selector.
-  IRECT ReverbKnobCell(const IRECT& pedal) const
+  // One source of truth for the reverb pedal's large dial: the circle is
+  // centred in the free area between the name and the split selector, with the
+  // label/value text right below it. Draw and hit-testing both use this.
+  struct ReverbDialGeom
   {
-    return IRECT(pedal.L + 16.f, kKnobTop, pedal.R - 16.f, SplitRect(pedal).T - 8.f);
+    IRECT circle;
+    IRECT label;
+    IRECT value;
+  };
+
+  ReverbDialGeom ReverbDial(const IRECT& pedal) const
+  {
+    // Rebuilt from scratch: the dial is centred in the whole pedal body (not
+    // in the leftover space above the selector), so its position is obvious
+    // and never depends on the split distance.
+    const IRECT area(pedal.L + 16.f, kKnobTop, pedal.R - 16.f, SplitRect(pedal).T - 8.f);
+    const float r = kKnobRadius * 1.6f;
+    const float cx = area.MW();
+    const float cy = pedal.MH() - 8.f;
+    return { IRECT(cx - r, cy - r, cx + r, cy + r),
+             IRECT(area.L, cy + r + 1.f, area.R, cy + r + 16.f),
+             IRECT(area.L, cy + r + 16.f, area.R, cy + r + 31.f) };
+  }
+
+  static IRECT DialBounds(const IRECT& cell, float scale = 1.f)
+  {
+    const DialGeom d = DialGeometry(cell, scale);
+    return IRECT(d.cx - d.r, d.cy - d.r, d.cx + d.r, d.cy + d.r);
   }
 
   HitResult HitTest(float x, float y) const
@@ -588,18 +618,19 @@ private:
       if (foot.Contains(lx, ly)) { result.action = Hit::Footswitch; return result; }
       if (std::holds_alternative<ConvolutionReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
-        const IRECT ir(pl.L + 6.f, pl.T + kKnobTop + 2.f * kKnobCellH + 4.f, pl.R - 6.f, pl.B - 92.f);
-        if (ir.Contains(lx, ly)) { result.action = Hit::LoadIR; return result; }
+        if (IRRect(pl).Contains(lx, ly)) { result.action = Hit::LoadIR; return result; }
       }
       const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(i)]);
       if (std::holds_alternative<BasicReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
         // Large reverb dial (top)
-        const IRECT revCell = ReverbKnobCell(pl);
-        if (revCell.Contains(lx, ly) && specs.size() > 1)
+        const ReverbDialGeom reverb = ReverbDial(pl);
+        if (specs.size() > 1)
         {
-          if (ValueRect(revCell, 1.5f).Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = 1; return result; }
-          result.action = Hit::Knob; result.index = 1; return result;
+          // Only the drawn dial and its value text are interactive; the empty
+          // body around them is not.
+          if (reverb.value.Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = 1; return result; }
+          if (reverb.circle.Contains(lx, ly)) { result.action = Hit::Knob; result.index = 1; return result; }
         }
         // Split selector (bottom): only the arrows respond.
         const IRECT strip = SplitRect(pl);
@@ -707,8 +738,13 @@ private:
       for (float sy : {pedal.T + 20.f, pedal.B - 7.f})
         g.FillCircle(bodyDark, sx, sy, 2.f, nullptr);
 
-    // Name, below the top-right trash icon and directly on the body.
-    g.DrawText(mNameText, EffectShortName(node),
+    // Brand mark in the top-left corner, mirroring the trash icon on the right.
+    g.DrawText(mBrandText, "STD",
+               IRECT(pedal.L + kIconPad, pedal.T + kIconPad, pedal.L + kIconPad + 44.f,
+                     pedal.T + kIconPad + 16.f));
+
+    // Name, below the brand/trash row and directly on the body.
+    g.DrawText(mNameText, EffectTitle(node),
                IRECT(pedal.L + 10.f, pedal.T + 28.f, pedal.R - 10.f, pedal.T + 46.f));
 
     // Knobs/layout
@@ -716,7 +752,7 @@ private:
     if (std::holds_alternative<BasicReverbParams>(node.params))
     {
       // Large REVERB dial on top, slim MODE split at the bottom.
-      if (specs.size() > 1) DrawKnob(g, ReverbKnobCell(pedal), node, 1, specs[1], 1.5f);
+      if (specs.size() > 1) DrawReverbDial(g, pedal, node, 1, specs[1]);
       if (specs.size() > 0) DrawSplit(g, SplitRect(pedal), node, 0, specs[0]);
     }
     else if (std::holds_alternative<TempoDigitalDelayParams>(node.params))
@@ -743,7 +779,8 @@ private:
       }
     }
 
-    // Convolution reverb IR strip.
+    // Convolution reverb IR strip: one clickable field in the current control
+    // position, showing the loaded IR name or the load prompt.
     if (isReverb)
     {
       const auto* rp = std::get_if<ConvolutionReverbParams>(&node.params);
@@ -762,7 +799,7 @@ private:
       }
       else
         label.Set("LOAD IR (WAV)");
-      g.DrawText(mSmallText, label.Get(), IRECT(ir.L + 4.f, ir.T + 2.f, ir.R - 4.f, ir.B - 2.f));
+      g.DrawText(mSmallText, label.Get(), IRECT(ir.L + 4.f, ir.T, ir.R - 4.f, ir.B));
     }
 
     // Footswitch + LED.
@@ -797,6 +834,33 @@ private:
     g.DrawText(mArrowText, ICON_FAU_CARET_LEFT, leftBtn);
     g.DrawText(mValueText, formatted.Get(), IRECT(leftBtn.R, rect.T, rightBtn.L, rect.B));
     g.DrawText(mArrowText, ICON_FAU_CARET_RIGHT, rightBtn);
+  }
+
+  // Large reverb dial drawn from ReverbDial(), so the visible circle, its label
+  // and value text always match what HitTest() reports.
+  void DrawReverbDial(IGraphics& g, const IRECT& pedal, const EffectNode& node, int index, const FxKnobSpec& spec)
+  {
+    const double value = ReadKnob(node, index);
+    const ReverbDialGeom d = ReverbDial(pedal);
+    const float cx = d.circle.MW();
+    const float cy = d.circle.MH();
+    const float r = d.circle.W() * 0.5f;
+
+    g.FillCircle(FxBoardColors::kKnob, cx, cy, r, nullptr);
+    g.DrawCircle(FxBoardColors::kKnobRing, cx, cy, r, nullptr, 2.f);
+
+    const double norm = (spec.maxValue > spec.minValue)
+                          ? std::clamp((value - spec.minValue) / (spec.maxValue - spec.minValue), 0.0, 1.0)
+                          : 0.0;
+    const double angle = (-135.0 + 270.0 * norm) * 3.141592653589793 / 180.0;
+    const float px = cx + static_cast<float>(std::sin(angle)) * (r - 4.f);
+    const float py = cy - static_cast<float>(std::cos(angle)) * (r - 4.f);
+    g.DrawLine(FxBoardColors::kPointer, cx, cy, px, py, nullptr, 2.f);
+
+    g.DrawText(mSmallText, spec.label, d.label);
+    WDL_String formatted;
+    FormatKnob(formatted, value, spec);
+    g.DrawText(mValueText, formatted.Get(), d.value);
   }
 
   void DrawKnob(IGraphics& g, const IRECT& cell, const EffectNode& node, int index, const FxKnobSpec& spec, float radiusScale = 1.0f)
@@ -916,6 +980,7 @@ private:
   IText mIconText;
   IText mArrowText;
   IText mTrashText;
+  IText mBrandText;
   void OpenKnobTextEntry(int pedal, int knob)
   {
     if (!mCallbacks.commit) return;
@@ -948,7 +1013,7 @@ private:
     }
     if (std::holds_alternative<BasicReverbParams>(chain->nodes[static_cast<size_t>(pedal)].params))
     {
-      if (knob == 1) valRect = ValueRect(ReverbKnobCell(pedalRect), 1.5f);
+      if (knob == 1) valRect = ReverbDial(pedalRect).value;
       else return;
     }
     else
