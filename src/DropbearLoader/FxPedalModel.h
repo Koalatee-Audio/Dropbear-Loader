@@ -19,8 +19,8 @@
 
 #include "EffectChain.h"
 
-// Colors for the pedal enclosures. Deliberately local so this header does not
-// depend on the main editor's anonymous-namespace palette.
+// Colors for the pedal-board chrome. Pedal enclosures resolve their own theme
+// below, so light and dark pedals can coexist on one board.
 namespace FxBoardColors
 {
 const IColor kBoardBack(255, 26, 29, 35);
@@ -45,6 +45,80 @@ const IColor kLedOff(255, 70, 74, 82);
 const IColor kButton(255, 58, 63, 72);
 const IColor kDanger(255, 190, 84, 84);
 } // namespace FxBoardColors
+
+/**
+ * Per-pedal enclosure palette: everything a pedal draws with, from its body and
+ * accent to its knobs, text and LED. The shared FxBoardColors above stay the
+ * board chrome; each pedal resolves one of these themes so a single pedal can
+ * be light while the rest of the board stays dark.
+ */
+struct FxPedalTheme
+{
+  IColor body;
+  IColor bodyDark;
+  IColor accent;
+  IColor text;
+  IColor dimText;
+  IColor iconText;
+  IColor brandText;
+  IColor knob;
+  IColor knobRing;
+  IColor pointer;
+  IColor ledOn;
+  IColor ledOff;
+};
+
+// Dark enclosure: the style every pedal uses today.
+inline FxPedalTheme MakeDarkPedalTheme(const IColor& body, const IColor& bodyDark, const IColor& accent)
+{
+  return {body,
+          bodyDark,
+          accent,
+          FxBoardColors::kText,
+          FxBoardColors::kDimText,
+          IColor(255, 236, 238, 242),
+          IColor(80, 236, 238, 242),
+          FxBoardColors::kKnob,
+          FxBoardColors::kKnobRing,
+          FxBoardColors::kPointer,
+          FxBoardColors::kLedOn,
+          FxBoardColors::kLedOff};
+}
+
+// Light enclosure variant for future pedals: pale body, dark ink and a light
+// knob face. Pass the effect's own body/accent tints so it keeps its identity.
+inline FxPedalTheme MakeLightPedalTheme(const IColor& body, const IColor& bodyDark, const IColor& accent)
+{
+  return {body,
+          bodyDark,
+          accent,
+          IColor(255, 38, 42, 50),
+          IColor(255, 96, 103, 117),
+          IColor(255, 38, 42, 50),
+          IColor(60, 38, 42, 50),
+          IColor(255, 244, 245, 248),
+          IColor(255, 120, 126, 138),
+          IColor(255, 38, 42, 50),
+          IColor(255, 46, 168, 84),
+          IColor(255, 170, 175, 184)};
+}
+
+/**
+ * Per-pedal theme selection, in code. Every pedal shipped today keeps the dark
+ * enclosure; to give one pedal the light variant, return
+ * MakeLightPedalTheme(...) from its branch here (the tints below are the dark
+ * bodies; a light body can reuse them or pass its own).
+ */
+inline FxPedalTheme PedalThemeFor(const EffectNode& node)
+{
+  if (std::holds_alternative<CompressorParams>(node.params))
+    return MakeDarkPedalTheme(FxBoardColors::kCompressor, FxBoardColors::kCompressorDark,
+                              FxBoardColors::kCompressorAccent);
+  if (std::holds_alternative<ConvolutionReverbParams>(node.params) ||
+      std::holds_alternative<BasicReverbParams>(node.params))
+    return MakeDarkPedalTheme(FxBoardColors::kReverb, FxBoardColors::kReverbDark, FxBoardColors::kReverbAccent);
+  return MakeDarkPedalTheme(FxBoardColors::kDelay, FxBoardColors::kDelayDark, FxBoardColors::kDelayAccent);
+}
 
 /**
  * Callbacks that connect the pedal board to the plugin's chain storage. The

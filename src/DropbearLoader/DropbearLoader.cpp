@@ -989,7 +989,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const float stripBottom = headerMidY + kControlHeight * 0.5f;
 
     // Brand lockup pinned to the left edge. The preset group stays centred, so
-    // the two never collide at the fixed 960 px editor width.
+    // the two never collide.
     const IRECT brandBounds(bounds.L + kFooterSidePadding, stripTop,
                             bounds.L + kFooterSidePadding + 210.f, stripBottom);
     pGraphics->AttachControl(new BrandHeaderControl(brandBounds, pGraphics->LoadBitmap(DROPBEAR_LOGO_FN),
@@ -1005,8 +1005,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const float iconBottom = iconTop + iconSize;
 
     // New / Save / Save As hug the left of the centred selector, mirroring the
-    // 10 px gutter and 3 px spacing of Reset / Rename / Trash on its right. At
-    // the fixed 960 px width the left group spans x=248..308, clear of the brand.
+    // 10 px gutter and 3 px spacing of Reset / Rename / Trash on its right.
     const float leftIconsWidth = iconSize * 3.f + 3.f * 2.f;
     const float leftIconsLeft = presetNav.L - 10.f - leftIconsWidth;
     const IRECT presetNew(leftIconsLeft, iconTop, leftIconsLeft + iconSize, iconBottom);
@@ -1069,11 +1068,22 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
     // Global settings now live in a dedicated footer below the CAB/ROOM row.
 
+    // Every section opens with a caption strip; GLOBAL matches AMPS / BANDS and
+    // the CAB / ROOM captions below so the top row belongs to the same family.
+    const IText sectionCaption(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
+    const IRECT globalHeaderArea(inner.L, presetHeader.B + 8.f, inner.R,
+                                 presetHeader.B + 8.f + kAmpsHeaderHeight);
+    IRECT globalCaptionMeasure;
+    pGraphics->MeasureText(sectionCaption, "GLOBAL", globalCaptionMeasure);
+    const float globalCaptionRight = globalHeaderArea.L + 2.f + globalCaptionMeasure.W() + 4.f;
+    pGraphics->AttachControl(new ITextControl(
+      IRECT(globalHeaderArea.L + 2.f, globalHeaderArea.T, globalCaptionRight, globalHeaderArea.B), "GLOBAL",
+      sectionCaption, COLOR_TRANSPARENT));
+
     // ---------------------------------------------------------------------
     // Global row: input meter, main knobs, output meter
     // ---------------------------------------------------------------------
-    // The preset header and the global row are separated by one 12 px gutter.
-    const IRECT globalRow(inner.L, presetHeader.B + 12.f, inner.R, presetHeader.B + 12.f + kGlobalRowHeight);
+    const IRECT globalRow(inner.L, globalHeaderArea.B + 4.f, inner.R, globalHeaderArea.B + 4.f + kGlobalRowHeight);
     const float meterWidth = 54.f;
     // Meters run down to the same baseline as the gate/routing buttons.
     const float topButtonBottom = globalRow.B - 10.f;
@@ -1218,7 +1228,6 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // Labelled section strips. PRE FX / POST FX sit immediately after the
     // AMPS / BANDS caption and use the shared control height; CABS and ROOM
     // each caption their own panel below.
-    const IText sectionCaption(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
     IRECT ampsCaptionMeasure;
     IRECT cabCaptionMeasure;
     IRECT roomCaptionMeasure;
@@ -1500,30 +1509,28 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       "the background measurement runs.",
       [this](IControl*) { RequestAutoLevel(kAutoSlotIROut); });
 
-    // 2 x 2 mix grid over the freed width: MIX / L on the left, C / R on the
-    // right.
-    const float mixHalfH = mixSpan.H() * 0.5f;
-    const IRECT mixCellMix(mixSpan.L, mixSpan.T, mixSpan.MW() - 4.f, mixSpan.T + mixHalfH);
-    const IRECT mixCellLeft(mixSpan.L, mixSpan.T + mixHalfH, mixSpan.MW() - 4.f, mixSpan.B);
-    const IRECT mixCellCenter(mixSpan.MW() + 4.f, mixSpan.T, mixSpan.R, mixSpan.T + mixHalfH);
-    const IRECT mixCellRight(mixSpan.MW() + 4.f, mixSpan.T + mixHalfH, mixSpan.R, mixSpan.B);
+    // Mix dials share one centred three-slot span: MIX alone in mono, a centred
+    // L/R pair in stereo / two-amp, and L/C/R in three-amp routing. Storing the
+    // span means every routing mode lines up with the stacked IR IN / OUT
+    // column instead of leaving the single MIX dial in a grid quadrant.
+    mIRMixSpan = mixSpan;
 
-    mGlobalIRMixControl = MakeEditableKnob(mixCellMix, kSharedIRMix, "MIX", kControlStyle);
+    mGlobalIRMixControl = MakeEditableKnob(CenteredSmallKnobCell(mixSpan, 0, 1, 3), kSharedIRMix, "MIX", kControlStyle);
     mGlobalIRMixControl->SetTooltip("Crossfades IR A and B for the whole signal. Stereo and AMP routing replace this "
                                      "with independent per-path mix knobs.");
     pGraphics->AttachControl(mGlobalIRMixControl);
 
-    mIRMixLeftControl = MakeEditableKnob(mixCellLeft, kIRMixLeft, "L MIX", kControlStyle);
+    mIRMixLeftControl = MakeEditableKnob(CenteredSmallKnobCell(mixSpan, 0, 3, 3), kIRMixLeft, "L MIX", kControlStyle);
     mIRMixLeftControl->SetTooltip("IR A/B crossfade for amp 1 / the left side. 0% is IR A, 100% is IR B; a single "
                                    "loaded IR always runs at full level.");
     pGraphics->AttachControl(mIRMixLeftControl);
 
-    mIRMixCenterControl = MakeEditableKnob(mixCellCenter, kIRMixCenter, "C MIX", kControlStyle);
+    mIRMixCenterControl = MakeEditableKnob(CenteredSmallKnobCell(mixSpan, 1, 3, 3), kIRMixCenter, "C MIX", kControlStyle);
     mIRMixCenterControl->SetTooltip("IR A/B crossfade for the centre amp in three-amp mode. The 50% default feeds "
                                      "half of both IRs into the centre output.");
     pGraphics->AttachControl(mIRMixCenterControl);
 
-    mIRMixRightControl = MakeEditableKnob(mixCellRight, kIRMixRight, "R MIX", kControlStyle);
+    mIRMixRightControl = MakeEditableKnob(CenteredSmallKnobCell(mixSpan, 2, 3, 3), kIRMixRight, "R MIX", kControlStyle);
     mIRMixRightControl->SetTooltip("IR A/B crossfade for the right side, or amp 3 in three-amp mode. 0% is IR A, "
                                     "100% is IR B; a single loaded IR always runs at full level.");
     pGraphics->AttachControl(mIRMixRightControl);
@@ -4549,7 +4556,7 @@ void DropbearLoader::UpdateRoutingUi()
   // stereo/two-amp routing.
   if (perPathMix && mGlobalIRMixControl != nullptr)
   {
-    const IRECT mixSpan = mGlobalIRMixControl->GetRECT();
+    const IRECT mixSpan = mIRMixSpan;
 
     if (showCenterMix)
     {

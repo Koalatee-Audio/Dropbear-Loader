@@ -239,6 +239,11 @@ glyphs in 20 px square icon buttons that grey out when disabled.
   The **ROOM** block still runs after the output fold, so it sees the finished
   stereo pair just before the host outputs and output meter. Load a mono or
   stereo `.wav` with **ROOM REVERB IR**; the filename turns blue when loaded.
+- The IR A/B mix dials share one centred three-slot span inside the CAB panel:
+  **MIX** alone in mono routing, a centred **L MIX** / **R MIX** pair in stereo
+  or two-amp routing, and **L MIX** / **C MIX** / **R MIX** in three-amp routing.
+  A single loaded IR always runs at full level, so the dials are disabled until
+  both slots hold an IR.
 - A mono reverb IR runs independently on L and R. A stereo IR is a true stereo
   2×2 reverb: each final input feeds both IR outputs through its own convolution
   state, and matching outputs are summed. The status line marks stereo files
@@ -520,6 +525,11 @@ effects inside each chain* is free.
   effect classes; the picker is built from `AvailableEffects()`. The front slot
   inserts at the chain start, the end slot appends. Knobs respond to vertical
   drag, wheel and double-click (reset); the IR Reverb (Convolution Reverb) pedal has a LOAD IR strip. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
+- Pedal enclosures resolve a per-pedal `FxPedalTheme` (`FxPedalModel.h`): each
+  pedal draws its body, accent, text, knobs and LED from its own theme, so
+  light and dark pedals can coexist on one board. Every pedal shipped today
+  keeps the dark enclosure; `PedalThemeFor()` is the single place where a new
+  effect opts into the light variant.
 - Chain edits are staged on the UI thread (`FxPendingEdit`) and applied at the top
   of `ProcessBlock()` so runtime effects/node vectors are never mutated by the UI
   thread mid-block. WAV decoding happens on the UI thread; only the decoded
@@ -549,24 +559,28 @@ effects inside each chain* is free.
   the centred selector without overlapping either.
 - The full-width main-screen footer sits on a slightly darker 32 px strip. From
   left to right: standalone CPU and latency readouts (Remix processor/timer
-  icons), the **BAND SPLIT** label and method strip plus the **BAND LIMIT** flag
-  button, the **NAM MODE** **FULL/LITE** switch in the middle, the **OUTPUT MATCH**
-  label and its independent **NAM** / **CAB** / **REVERB** toggle segments
-  (narrowed to fit), and a compact borderless metronome **BPM** text box at the far
-  right. Every footer control uses the shared `kControlHeight` (24 px), centred
-  with a 4 px inset; tab/segment labels are vertically centred too.
+  icons), the **OUTPUT MATCH** label and its independent **NAM** / **CAB** /
+  **REVERB** toggle segments (narrowed to fit), and a compact borderless
+  metronome **BPM** text box at the far right. Every footer control uses the
+  shared `kControlHeight` (24 px), centred with a 4 px inset; tab/segment labels
+  are vertically centred too.
 - `kControlHeight` (24 px) is the single height for all button-like controls:
   top-row GATE / MONO-STEREO / OUTPUT / AMP-SPLIT / band-count selectors, the
   per-block MUTE/SOLO/BYPASS/PRE/POST flags, the section PRE/POST FX buttons and
   every footer group. These controls are independent `IControl` subclasses (only
   the tab selectors share iPlug2's `IVTabSwitchControl`), so their size comes
   entirely from the `IRECT` passed at construction - hence the shared constant.
-- Two labelled section strips sit above the panels: **AMPS / BANDS** above the
-  three NAM blocks with a small **PRE FX** button immediately after the caption,
-  and **CAB / ROOM** above the combined cabinet/reverb row with **POST FX** after
-  its caption. Both use `kControlHeight` and are centred in the 28 px strip. The
-  **AMP / SPLIT** and `1/2/3` selectors stay in the top control band under the
-  crossover knobs, in their original position between **GATE** and **OUTPUT**.
+- Three labelled section strips organise the editor: **GLOBAL** above the input
+  meter / main knob row, **AMPS / BANDS** above the three NAM blocks (with
+  **PRE FX**, **POST FX**, **BAND SPLIT**, **BAND LIMIT** and the global
+  **NAM MODE** **FULL/LITE** switch after the caption), and **CABS** / **ROOM**
+  above the combined cabinet/reverb row (with **POST FX** after the CABS
+  caption). Every strip uses `kControlHeight` controls centred in a 28 px row.
+  The **AMP / SPLIT** and `1/2/3` selectors stay in the top control band under
+  the crossover knobs, between **GATE** and **OUTPUT**.
+- The default editor size is 1080x848. The layout is bounds-driven, so a host or
+  window resize re-runs it for the new bounds instead of being locked to the
+  design size.
 - The header strip centres the wordmark, the preset selector, the preset action
   icons and the settings icon on one mid-line. `DrawBitmap` only clips a bitmap to
   the destination rect without scaling it, so the 24x24 (48x48 @2x) emblem is

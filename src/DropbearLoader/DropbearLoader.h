@@ -840,6 +840,9 @@ private:
   SplitButtonControl* mGlobalPostFxButton = nullptr;
   SettingsPopupControl* mNamPopups[kNumBands] = {nullptr, nullptr, nullptr};
   SettingsPopupControl* mGatePopup = nullptr;
+  // Mix dial span inside the CAB panel, shared by the layout and
+  // UpdateRoutingUi() so every routing mode lines up.
+  IRECT mIRMixSpan;
   // Children of popup layers: IGraphics::DisableControl() only walks top-level
   // controls, so keep pointers for direct dimming/hiding.
   IControl* mGlobalIRMixControl = nullptr;

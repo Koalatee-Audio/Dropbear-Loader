@@ -711,24 +711,11 @@ private:
 
   void DrawPedal(IGraphics& g, const IRECT& pedal, const EffectNode& node, int /*index*/)
   {
-    const bool compressor = std::holds_alternative<CompressorParams>(node.params);
     const bool isReverb = std::holds_alternative<ConvolutionReverbParams>(node.params);
-    const bool isAnyReverb = isReverb || std::holds_alternative<BasicReverbParams>(node.params);
-    IColor body = FxBoardColors::kDelay;
-    IColor bodyDark = FxBoardColors::kDelayDark;
-    IColor accent = FxBoardColors::kDelayAccent;
-    if (compressor)
-    {
-      body = FxBoardColors::kCompressor;
-      bodyDark = FxBoardColors::kCompressorDark;
-      accent = FxBoardColors::kCompressorAccent;
-    }
-    else if (isAnyReverb)
-    {
-      body = FxBoardColors::kReverb;
-      bodyDark = FxBoardColors::kReverbDark;
-      accent = FxBoardColors::kReverbAccent;
-    }
+    const FxPedalTheme theme = PedalThemeFor(node);
+    const IColor body = theme.body;
+    const IColor bodyDark = theme.bodyDark;
+    const IColor accent = theme.accent;
 
     g.FillRoundRect(body, pedal, 8.f);
     g.DrawRoundRect(bodyDark, pedal, 8.f, nullptr, 2.f);
@@ -739,12 +726,12 @@ private:
         g.FillCircle(bodyDark, sx, sy, 2.f, nullptr);
 
     // Brand mark in the top-left corner, mirroring the trash icon on the right.
-    g.DrawText(mBrandText, "STD",
+    g.DrawText(mBrandText.WithFGColor(theme.brandText), "STD",
                IRECT(pedal.L + kIconPad, pedal.T + kIconPad, pedal.L + kIconPad + 44.f,
                      pedal.T + kIconPad + 16.f));
 
     // Name, below the brand/trash row and directly on the body.
-    g.DrawText(mNameText, EffectTitle(node),
+    g.DrawText(mNameText.WithFGColor(theme.text), EffectTitle(node),
                IRECT(pedal.L + 10.f, pedal.T + 28.f, pedal.R - 10.f, pedal.T + 46.f));
 
     // Knobs/layout
@@ -752,15 +739,15 @@ private:
     if (std::holds_alternative<BasicReverbParams>(node.params))
     {
       // Large REVERB dial on top, slim MODE split at the bottom.
-      if (specs.size() > 1) DrawReverbDial(g, pedal, node, 1, specs[1]);
-      if (specs.size() > 0) DrawSplit(g, SplitRect(pedal), node, 0, specs[0]);
+      if (specs.size() > 1) DrawReverbDial(g, pedal, node, 1, specs[1], theme);
+      if (specs.size() > 0) DrawSplit(g, SplitRect(pedal), node, 0, specs[0], theme);
     }
     else if (std::holds_alternative<TempoDigitalDelayParams>(node.params))
     {
       // MIX / FEEDBACK knobs on top, slim SUBDIV split at the bottom.
       for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
-        DrawKnob(g, KnobRect(pedal, k), node, k, specs[static_cast<size_t>(k)]);
-      if (specs.size() > 2) DrawSplit(g, SplitRect(pedal), node, 2, specs[2]);
+        DrawKnob(g, KnobRect(pedal, k), node, k, specs[static_cast<size_t>(k)], theme);
+      if (specs.size() > 2) DrawSplit(g, SplitRect(pedal), node, 2, specs[2], theme);
     }
     else
     {
@@ -770,11 +757,11 @@ private:
         if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
         {
           const IRECT cell = KnobRect(pedal, k);
-          DrawSplit(g, IRECT(cell.L + 2.f, cell.T + 4.f, cell.R - 2.f, cell.T + 4.f + kSplitH), node, k, spec);
+          DrawSplit(g, IRECT(cell.L + 2.f, cell.T + 4.f, cell.R - 2.f, cell.T + 4.f + kSplitH), node, k, spec, theme);
         }
         else
         {
-          DrawKnob(g, KnobRect(pedal, k), node, k, spec);
+          DrawKnob(g, KnobRect(pedal, k), node, k, spec, theme);
         }
       }
     }
@@ -785,7 +772,7 @@ private:
     {
       const auto* rp = std::get_if<ConvolutionReverbParams>(&node.params);
       const IRECT ir = IRRect(pedal);
-      g.FillRoundRect(FxBoardColors::kKnob, ir, 4.f);
+      g.FillRoundRect(theme.knob, ir, 4.f);
       g.DrawRoundRect(accent, ir, 4.f, nullptr, 1.f);
       WDL_String label;
       if (rp && !rp->irPath.empty())
@@ -799,46 +786,47 @@ private:
       }
       else
         label.Set("LOAD IR (WAV)");
-      g.DrawText(mSmallText, label.Get(), IRECT(ir.L + 4.f, ir.T, ir.R - 4.f, ir.B));
+      g.DrawText(mSmallText.WithFGColor(theme.dimText), label.Get(), IRECT(ir.L + 4.f, ir.T, ir.R - 4.f, ir.B));
     }
 
     // Footswitch + LED.
     const IRECT foot = FootswitchRect(pedal);
     const float ledR = 4.f;
-    g.FillCircle(node.enabled ? FxBoardColors::kLedOn : FxBoardColors::kLedOff,
-                 pedal.MW(), foot.T - 6.f, ledR, nullptr);
-    g.FillCircle(FxBoardColors::kKnob, foot.MW(), foot.MH(), 15.f, nullptr);
-    g.DrawCircle(node.enabled ? accent : FxBoardColors::kKnobRing, foot.MW(), foot.MH(), 15.f, nullptr, 2.f);
+    g.FillCircle(node.enabled ? theme.ledOn : theme.ledOff, pedal.MW(), foot.T - 6.f, ledR, nullptr);
+    g.FillCircle(theme.knob, foot.MW(), foot.MH(), 15.f, nullptr);
+    g.DrawCircle(node.enabled ? accent : theme.knobRing, foot.MW(), foot.MH(), 15.f, nullptr, 2.f);
 
     // In-pedal controls: bare clickable icons, no button plates.
-    g.DrawText(mArrowText.WithFGColor(FxBoardColors::kDimText), ICON_FAU_CARET_LEFT, MoveLeftRect(pedal));
-    g.DrawText(mArrowText.WithFGColor(FxBoardColors::kDimText), ICON_FAU_CARET_RIGHT, MoveRightRect(pedal));
-    g.DrawText(mTrashText, ICON_RI_DELETE_BIN_LINE, RemoveRect(pedal));
+    g.DrawText(mArrowText.WithFGColor(theme.dimText), ICON_FAU_CARET_LEFT, MoveLeftRect(pedal));
+    g.DrawText(mArrowText.WithFGColor(theme.dimText), ICON_FAU_CARET_RIGHT, MoveRightRect(pedal));
+    g.DrawText(mTrashText.WithFGColor(theme.iconText), ICON_RI_DELETE_BIN_LINE, RemoveRect(pedal));
   }
 
   // Slim [<] value [>] selector, matching the preset-nav split style.
-  void DrawSplit(IGraphics& g, const IRECT& rect, const EffectNode& node, int index, const FxKnobSpec& spec)
+  void DrawSplit(IGraphics& g, const IRECT& rect, const EffectNode& node, int index, const FxKnobSpec& spec,
+                 const FxPedalTheme& theme)
   {
     const double value = ReadKnob(node, index);
     WDL_String formatted;
     FormatKnob(formatted, value, spec);
 
-    g.FillRoundRect(FxBoardColors::kKnob, rect, 4.f);
-    g.DrawRoundRect(FxBoardColors::kKnobRing, rect, 4.f, nullptr, 1.f);
+    g.FillRoundRect(theme.knob, rect, 4.f);
+    g.DrawRoundRect(theme.knobRing, rect, 4.f, nullptr, 1.f);
 
     const IRECT leftBtn = SplitLeftRect(rect);
     const IRECT rightBtn = SplitRightRect(rect);
-    g.DrawLine(FxBoardColors::kKnobRing, leftBtn.R, rect.T + 2.f, leftBtn.R, rect.B - 2.f, nullptr, 1.f);
-    g.DrawLine(FxBoardColors::kKnobRing, rightBtn.L, rect.T + 2.f, rightBtn.L, rect.B - 2.f, nullptr, 1.f);
+    g.DrawLine(theme.knobRing, leftBtn.R, rect.T + 2.f, leftBtn.R, rect.B - 2.f, nullptr, 1.f);
+    g.DrawLine(theme.knobRing, rightBtn.L, rect.T + 2.f, rightBtn.L, rect.B - 2.f, nullptr, 1.f);
 
-    g.DrawText(mArrowText, ICON_FAU_CARET_LEFT, leftBtn);
-    g.DrawText(mValueText, formatted.Get(), IRECT(leftBtn.R, rect.T, rightBtn.L, rect.B));
-    g.DrawText(mArrowText, ICON_FAU_CARET_RIGHT, rightBtn);
+    g.DrawText(mArrowText.WithFGColor(theme.text), ICON_FAU_CARET_LEFT, leftBtn);
+    g.DrawText(mValueText.WithFGColor(theme.text), formatted.Get(), IRECT(leftBtn.R, rect.T, rightBtn.L, rect.B));
+    g.DrawText(mArrowText.WithFGColor(theme.text), ICON_FAU_CARET_RIGHT, rightBtn);
   }
 
   // Large reverb dial drawn from ReverbDial(), so the visible circle, its label
   // and value text always match what HitTest() reports.
-  void DrawReverbDial(IGraphics& g, const IRECT& pedal, const EffectNode& node, int index, const FxKnobSpec& spec)
+  void DrawReverbDial(IGraphics& g, const IRECT& pedal, const EffectNode& node, int index, const FxKnobSpec& spec,
+                      const FxPedalTheme& theme)
   {
     const double value = ReadKnob(node, index);
     const ReverbDialGeom d = ReverbDial(pedal);
@@ -846,8 +834,8 @@ private:
     const float cy = d.circle.MH();
     const float r = d.circle.W() * 0.5f;
 
-    g.FillCircle(FxBoardColors::kKnob, cx, cy, r, nullptr);
-    g.DrawCircle(FxBoardColors::kKnobRing, cx, cy, r, nullptr, 2.f);
+    g.FillCircle(theme.knob, cx, cy, r, nullptr);
+    g.DrawCircle(theme.knobRing, cx, cy, r, nullptr, 2.f);
 
     const double norm = (spec.maxValue > spec.minValue)
                           ? std::clamp((value - spec.minValue) / (spec.maxValue - spec.minValue), 0.0, 1.0)
@@ -855,15 +843,16 @@ private:
     const double angle = (-135.0 + 270.0 * norm) * 3.141592653589793 / 180.0;
     const float px = cx + static_cast<float>(std::sin(angle)) * (r - 4.f);
     const float py = cy - static_cast<float>(std::cos(angle)) * (r - 4.f);
-    g.DrawLine(FxBoardColors::kPointer, cx, cy, px, py, nullptr, 2.f);
+    g.DrawLine(theme.pointer, cx, cy, px, py, nullptr, 2.f);
 
-    g.DrawText(mSmallText, spec.label, d.label);
+    g.DrawText(mSmallText.WithFGColor(theme.dimText), spec.label, d.label);
     WDL_String formatted;
     FormatKnob(formatted, value, spec);
-    g.DrawText(mValueText, formatted.Get(), d.value);
+    g.DrawText(mValueText.WithFGColor(theme.text), formatted.Get(), d.value);
   }
 
-  void DrawKnob(IGraphics& g, const IRECT& cell, const EffectNode& node, int index, const FxKnobSpec& spec, float radiusScale = 1.0f)
+  void DrawKnob(IGraphics& g, const IRECT& cell, const EffectNode& node, int index, const FxKnobSpec& spec,
+                const FxPedalTheme& theme, float radiusScale = 1.0f)
   {
     const double value = ReadKnob(node, index);
     const DialGeom d = DialGeometry(cell, radiusScale);
@@ -872,19 +861,19 @@ private:
                           ? std::clamp((value - spec.minValue) / (spec.maxValue - spec.minValue), 0.0, 1.0)
                           : 0.0;
 
-    g.FillCircle(FxBoardColors::kKnob, d.cx, d.cy, d.r, nullptr);
-    g.DrawCircle(FxBoardColors::kKnobRing, d.cx, d.cy, d.r, nullptr, 2.f);
+    g.FillCircle(theme.knob, d.cx, d.cy, d.r, nullptr);
+    g.DrawCircle(theme.knobRing, d.cx, d.cy, d.r, nullptr, 2.f);
 
     const double angle = (-135.0 + 270.0 * norm) * 3.141592653589793 / 180.0;
     const float px = d.cx + static_cast<float>(std::sin(angle)) * (d.r - 4.f);
     const float py = d.cy - static_cast<float>(std::cos(angle)) * (d.r - 4.f);
-    g.DrawLine(FxBoardColors::kPointer, d.cx, d.cy, px, py, nullptr, 2.f);
+    g.DrawLine(theme.pointer, d.cx, d.cy, px, py, nullptr, 2.f);
 
-    g.DrawText(mSmallText, spec.label,
+    g.DrawText(mSmallText.WithFGColor(theme.dimText), spec.label,
                IRECT(cell.L, d.cy + d.r + 1.f, cell.R, d.cy + d.r + 16.f));
     WDL_String formatted;
     FormatKnob(formatted, value, spec);
-    g.DrawText(mValueText, formatted.Get(),
+    g.DrawText(mValueText.WithFGColor(theme.text), formatted.Get(),
                IRECT(cell.L, d.cy + d.r + 16.f, cell.R, d.cy + d.r + 31.f));
   }
 
@@ -1042,14 +1031,8 @@ private:
     else
       current.SetFormatted(64, "%.1f", v);
 
-    IColor teBg = FxBoardColors::kDelay;
-    {
-      const auto& node = chain->nodes[static_cast<size_t>(pedal)];
-      if (std::holds_alternative<CompressorParams>(node.params)) teBg = FxBoardColors::kCompressor;
-      else if (std::holds_alternative<ConvolutionReverbParams>(node.params) || std::holds_alternative<BasicReverbParams>(node.params)) teBg = FxBoardColors::kReverb;
-      else teBg = FxBoardColors::kDelay;
-    }
-    const IText entryText = IText(UiFont::kCaption, EAlign::Center, FxBoardColors::kText).WithTEColors(teBg, FxBoardColors::kText);
+    const FxPedalTheme theme = PedalThemeFor(chain->nodes[static_cast<size_t>(pedal)]);
+    const IText entryText = IText(UiFont::kCaption, EAlign::Center, theme.text).WithTEColors(theme.body, theme.text);
     g->CreateTextEntry(*this, entryText, valRect, current.Get());
   }
 
