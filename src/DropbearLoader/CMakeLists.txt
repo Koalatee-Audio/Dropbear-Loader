@@ -120,7 +120,6 @@ iplug_add_plugin(DropbearLoader
     effects/FetCompressorEffect.h
     effects/ShimmerReverbEffect.h
     effects/GraphicEqEffect.h
-    effects/ParametricEqEffect.h
     resources/resource.h
   RESOURCES
     resources/fonts/ibm-plex-sans-medium.ttf

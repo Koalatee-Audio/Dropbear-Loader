@@ -505,8 +505,7 @@ effects inside each chain* is free.
     tail climbs in pitch).
   - **EQ**: **Bass Preamp** (low shelf, mid bell, high shelf, soft clip and
     output trim), **Graphic EQ** (100 Hz / 300 Hz / 1 kHz / 3 kHz / 8 kHz plus
-    **LEVEL**) and **Parametric EQ** (low shelf, mid bell with selectable Q,
-    high shelf).
+    **LEVEL**).
   **Digital Delay** is a simple stereo/multi-buffer delay with **MIX** (dry/wet), **FEEDBACK** and **TIME** (1–3000 ms). **Tempo Digital Delay** uses the app/host BPM: **MIX** (dry/wet), **FEEDBACK** and **SUBDIVISION** (`1/4, 1/8, 1/8D, 1/8T, 1/16`), with delay time computed from `SetTempo(bpm)` pushed each audio block.
   **IR Reverb** performs genuine streaming FIR convolution from a WAV
   impulse response held in the node's `irPath`; the always-on-screen final Reverb
@@ -529,8 +528,8 @@ effects inside each chain* is free.
   `Chorus = 12`, `Phaser = 13`, `Tremolo = 14`, `EnvelopeFilter = 15`,
   `AnalogDelay = 16`, `TapeDelay = 17`, `Slapback = 18`, `Octaver = 19`,
   `BassChorus = 20`, `BassPreamp = 21`, `OptoCompressor = 22`,
-  `FetCompressor = 23`, `ShimmerReverb = 24`, `GraphicEq = 25`,
-  `ParametricEq = 26` (see `effects/IEffect.h`). There is no
+  `FetCompressor = 23`, `ShimmerReverb = 24`, `GraphicEq = 25`
+  (see `effects/IEffect.h`). There is no
   migration: older chunks are rejected and presets must be re-saved.
 - UI: per-block **PRE FX** / **POST FX** and the section-strip **PRE FX** /
   **POST FX** (global chains) split buttons toggle a chain on/off (primary colour
@@ -553,13 +552,23 @@ effects inside each chain* is free.
   effect classes; the picker is built from `AvailableEffects()`. The front slot
   inserts at the chain start, the end slot appends. Knobs respond to vertical
   drag, wheel and double-click (reset); the IR Reverb (Convolution Reverb) pedal has a LOAD IR strip. Knob specs that
-  carry a choices table (MODEL, STAGES, SHAPE, STEREO, RATIO, DIRECTION, Q) draw as slim split selectors instead of
-  dials. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
+  carry a choices table (MODEL, STAGES, SHAPE, STEREO, RATIO, DIRECTION) draw as full-width split rows stacked above
+  the footswitch instead of dials; Tremolo's SHAPE and STEREO take the two rows. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
 - Pedal enclosures resolve a per-pedal `FxPedalTheme` (`FxPedalModel.h`): each
   pedal draws its body, accent, text, knobs and LED from its own theme, so
   light and dark pedals can coexist on one board. Every pedal shipped today
   keeps the dark enclosure; `PedalThemeFor()` is the single place where a new
   effect opts into the light variant.
+- What the choice selectors mean: **Saturation MODEL** picks the transfer curve
+  (TAPE = rounded tanh with a touch of head-bump asymmetry, TUBE = asymmetric
+  soft clip with even harmonics, DIODE = soft-knee `x/(1+|x|)` grit, CONSOLE =
+  very soft cubic saturation); **Phaser STAGES** is the allpass stage count
+  (4/6/8/12, a pair of stages per notch, so more stages = more notches and a
+  denser swirl); **Tremolo SHAPE** is the LFO waveform (SINE smooth, TRI linear,
+  SQUARE chop) and **STEREO** MONO/PAN (PAN runs the two sides in opposite
+  phase); **Envelope Filter DIRECTION** UP opens the band-pass as you play
+  louder, DOWN closes it (reverse wah); **FET Compressor RATIO** is the
+  compression ratio.
 - Chain edits are staged on the UI thread (`FxPendingEdit`) and applied at the top
   of `ProcessBlock()` so runtime effects/node vectors are never mutated by the UI
   thread mid-block. WAV decoding happens on the UI thread; only the decoded
@@ -690,7 +699,7 @@ src/DropbearLoader/
     ChorusEffect.h             Modulation pack: chorus, phaser, tremolo,
                                envelope filter, bass chorus, octaver
     AnalogDelayEffect.h        Delay variants: analog, tape, slapback
-    BassPreampEffect.h         Bass/EQ pack: bass preamp, graphic EQ, parametric EQ
+    BassPreampEffect.h         Bass/EQ pack: bass preamp and graphic EQ
     OptoCompressorEffect.h     Compressor variants: opto and FET
     ShimmerReverbEffect.h      Shimmer reverb (octave-up feedback tail)
   IconsFontaudio.h             Generated fontaudio icon classes

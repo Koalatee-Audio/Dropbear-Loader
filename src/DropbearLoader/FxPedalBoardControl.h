@@ -472,6 +472,36 @@ private:
                  pedal.T + kKnobTop + static_cast<float>(row) * kKnobCellH + kKnobCellH);
   }
 
+  /** Choice selectors draw as full-width rows instead of knob cells. */
+  static bool IsChoiceSpec(const FxKnobSpec& spec)
+  {
+    return std::strcmp(spec.unit, "choice") == 0;
+  }
+
+  /** Grid slot for a spec index, skipping choice selectors (which have rows). */
+  static int KnobGridSlot(const std::vector<FxKnobSpec>& specs, int specIndex)
+  {
+    int slot = 0;
+    for (int i = 0; i < specIndex && i < static_cast<int>(specs.size()); i++)
+      if (!IsChoiceSpec(specs[static_cast<size_t>(i)]))
+        slot++;
+    return slot;
+  }
+
+  /**
+   * Full-width selector rows stacked above the footswitch. \p order is the
+   * selector's position among the pedal's selectors (0 = topmost), \p total the
+   * number of rows, so the last selector sits closest to the footswitch.
+   */
+  IRECT ChoiceRowRect(const IRECT& pedal, int order, int total) const
+  {
+    const IRECT foot = FootswitchRect(pedal);
+    constexpr float kRowH = 24.f;
+    constexpr float kRowGap = 6.f;
+    const float bottom = foot.T - 18.f - static_cast<float>(total - 1 - order) * (kRowH + kRowGap);
+    return IRECT(pedal.L + 10.f, bottom - kRowH, pedal.R - 10.f, bottom);
+  }
+
   IRECT FootswitchRect(const IRECT& pedal) const
   {
     return IRECT(pedal.MW() - 20.f, pedal.B - 38.f, pedal.MW() + 20.f, pedal.B - 2.f);
@@ -664,34 +694,50 @@ private:
       }
       else
       {
+        // Full-width choice rows sit above the footswitch, outside the grid.
+        int choiceTotal = 0;
+        for (const auto& spec : specs)
+          if (IsChoiceSpec(spec))
+            choiceTotal++;
+
+        int choiceOrder = 0;
         for (int k = 0; k < static_cast<int>(specs.size()); k++)
         {
-          const float cols = 2.f, cellW = (pl.W() - kKnobPad * 2.f) / cols;
-          const int col = k % 2, rowk = k / 2;
-          const IRECT kc(pl.L + kKnobPad + static_cast<float>(col) * cellW,
-                         pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH,
-                         pl.L + kKnobPad + static_cast<float>(col) * cellW + cellW,
-                         pl.T + kKnobTop + static_cast<float>(rowk) * kKnobCellH + kKnobCellH);
-          if (kc.Contains(lx, ly))
+          if (!IsChoiceSpec(specs[static_cast<size_t>(k)]))
+            continue;
+          const IRECT row = ChoiceRowRect(pl, choiceOrder, choiceTotal);
+          choiceOrder++;
+          if (!row.Contains(lx, ly))
+            continue;
+          if (SplitLeftRect(row).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
+          if (SplitRightRect(row).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
+          return result;
+        }
+
+        for (int k = 0; k < static_cast<int>(specs.size()); k++)
+        {
+          if (IsChoiceSpec(specs[static_cast<size_t>(k)]))
+            continue;
+          const IRECT kc = KnobRect(pl, KnobGridSlot(specs, k));
+          if (!kc.Contains(lx, ly))
+            continue;
+          if (std::strcmp(specs[static_cast<size_t>(k)].unit, "revmode") == 0 ||
+              std::strcmp(specs[static_cast<size_t>(k)].unit, "sub") == 0)
           {
-            if (std::strcmp(specs[static_cast<size_t>(k)].unit, "revmode") == 0 || std::strcmp(specs[static_cast<size_t>(k)].unit, "sub") == 0 ||
-                std::strcmp(specs[static_cast<size_t>(k)].unit, "choice") == 0)
-            {
-              const IRECT strip(kc.L + 2.f, kc.T + 4.f, kc.R - 2.f, kc.T + 4.f + kSplitH);
-              if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
-              if (SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
-              return result;
-            }
-            if (ValueRect(kc).Contains(lx, ly))
-            {
-              result.action = Hit::KnobEdit;
-              result.index = k;
-              return result;
-            }
-            result.action = Hit::Knob;
+            const IRECT strip(kc.L + 2.f, kc.T + 4.f, kc.R - 2.f, kc.T + 4.f + kSplitH);
+            if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
+            if (SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
+            return result;
+          }
+          if (ValueRect(kc).Contains(lx, ly))
+          {
+            result.action = Hit::KnobEdit;
             result.index = k;
             return result;
           }
+          result.action = Hit::Knob;
+          result.index = k;
+          return result;
         }
       }
       return result;
@@ -752,18 +798,30 @@ private:
     }
     else
     {
+      int choiceTotal = 0;
+      for (const auto& spec : specs)
+        if (IsChoiceSpec(spec))
+          choiceTotal++;
+
+      int choiceOrder = 0;
+      int gridSlot = 0;
       for (int k = 0; k < static_cast<int>(specs.size()); k++)
       {
         const FxKnobSpec& spec = specs[static_cast<size_t>(k)];
-        if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0 ||
-            std::strcmp(spec.unit, "choice") == 0)
+        if (IsChoiceSpec(spec))
         {
-          const IRECT cell = KnobRect(pedal, k);
+          // Selectors take a full row above the footswitch, outside the grid.
+          DrawSplit(g, ChoiceRowRect(pedal, choiceOrder, choiceTotal), node, k, spec, theme);
+          choiceOrder++;
+        }
+        else if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
+        {
+          const IRECT cell = KnobRect(pedal, gridSlot++);
           DrawSplit(g, IRECT(cell.L + 2.f, cell.T + 4.f, cell.R - 2.f, cell.T + 4.f + kSplitH), node, k, spec, theme);
         }
         else
         {
-          DrawKnob(g, KnobRect(pedal, k), node, k, spec, theme);
+          DrawKnob(g, KnobRect(pedal, gridSlot++), node, k, spec, theme);
         }
       }
     }
@@ -1010,7 +1068,7 @@ private:
     }
     else
     {
-      valRect = ValueRect(KnobRect(pedalRect, knob));
+      valRect = ValueRect(KnobRect(pedalRect, KnobGridSlot(specs, knob)));
     }
 
     const double v = ReadKnob(chain->nodes[static_cast<size_t>(pedal)], knob);

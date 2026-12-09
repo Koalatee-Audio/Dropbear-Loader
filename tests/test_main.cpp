@@ -859,7 +859,6 @@ void TestNewEffectStateTypes()
   CheckStateRoundTrip(FetCompressorParams{});
   CheckStateRoundTrip(ShimmerReverbParams{});
   CheckStateRoundTrip(GraphicEqParams{});
-  CheckStateRoundTrip(ParametricEqParams{});
 }
 
 void TestEffectChainSyncParamsKeepsDspState()

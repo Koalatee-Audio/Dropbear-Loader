@@ -38,7 +38,6 @@ enum class EffectType : int
   FetCompressor = 23,
   ShimmerReverb = 24,
   GraphicEq = 25,
-  ParametricEq = 26,
 };
 
 /**

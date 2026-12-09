@@ -33,7 +33,6 @@
 #include "effects/FetCompressorEffect.h"
 #include "effects/ShimmerReverbEffect.h"
 #include "effects/GraphicEqEffect.h"
-#include "effects/ParametricEqEffect.h"
 
 /**
  * The parameters of a single effect node. Adding a third effect type means
@@ -41,7 +40,7 @@
  * case in EffectTypeOf(), CreateEffect()/ApplyEffectParams() and the
  * StateFormat read/write.
  */
-using EffectParams = std::variant<CompressorParams, ConvolutionReverbParams, DigitalDelayParams, TempoDigitalDelayParams, BasicReverbParams, OverdriveParams, DistortionParams, FuzzParams, BassOverdriveParams, SaturationParams, BassSaturationParams, ChorusParams, PhaserParams, TremoloParams, EnvelopeFilterParams, AnalogDelayParams, TapeDelayParams, SlapbackParams, OctaverParams, BassChorusParams, BassPreampParams, OptoCompressorParams, FetCompressorParams, ShimmerReverbParams, GraphicEqParams, ParametricEqParams>;
+using EffectParams = std::variant<CompressorParams, ConvolutionReverbParams, DigitalDelayParams, TempoDigitalDelayParams, BasicReverbParams, OverdriveParams, DistortionParams, FuzzParams, BassOverdriveParams, SaturationParams, BassSaturationParams, ChorusParams, PhaserParams, TremoloParams, EnvelopeFilterParams, AnalogDelayParams, TapeDelayParams, SlapbackParams, OctaverParams, BassChorusParams, BassPreampParams, OptoCompressorParams, FetCompressorParams, ShimmerReverbParams, GraphicEqParams>;
 
 /**
  * Pure description of one slot in a chain. It carries no DSP state, so it can be
@@ -88,7 +87,6 @@ inline EffectType EffectTypeOf(const EffectParams& params)
   if (std::holds_alternative<FetCompressorParams>(params)) return EffectType::FetCompressor;
   if (std::holds_alternative<ShimmerReverbParams>(params)) return EffectType::ShimmerReverb;
   if (std::holds_alternative<GraphicEqParams>(params)) return EffectType::GraphicEq;
-  if (std::holds_alternative<ParametricEqParams>(params)) return EffectType::ParametricEq;
   return EffectType::BasicReverb;
 }
 
@@ -146,8 +144,6 @@ inline std::unique_ptr<IEffect> CreateEffect(const EffectParams& params)
         return std::make_unique<ShimmerReverbEffect>(p);
       else if constexpr (std::is_same_v<P, GraphicEqParams>)
         return std::make_unique<GraphicEqEffect>(p);
-      else if constexpr (std::is_same_v<P, ParametricEqParams>)
-        return std::make_unique<ParametricEqEffect>(p);
       else
         return std::make_unique<BasicReverbEffect>(p);
     },
@@ -256,10 +252,6 @@ inline void ApplyEffectParams(IEffect& effect, const EffectParams& params)
       else if constexpr (std::is_same_v<P, GraphicEqParams>)
       {
         if (auto* fx = dynamic_cast<GraphicEqEffect*>(&effect)) fx->SetParams(p);
-      }
-      else if constexpr (std::is_same_v<P, ParametricEqParams>)
-      {
-        if (auto* fx = dynamic_cast<ParametricEqEffect*>(&effect)) fx->SetParams(p);
       }
       else
       {

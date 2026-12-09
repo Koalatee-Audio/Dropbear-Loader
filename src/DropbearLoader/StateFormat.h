@@ -306,13 +306,6 @@ inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
         if (!WriteDouble(chunk, band)) return false;
       if (!WriteDouble(chunk, gqp->level)) return false;
     }
-    else if (const auto* pqp = std::get_if<ParametricEqParams>(&node.params))
-    {
-      if (!WriteDouble(chunk, pqp->low)) return false;
-      if (!WriteDouble(chunk, pqp->mid)) return false;
-      if (!WriteDouble(chunk, pqp->high)) return false;
-      if (!WriteInt(chunk, static_cast<int>(std::lround(pqp->q)))) return false;
-    }
     else
     {
       return false;
@@ -573,17 +566,6 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       for (double& band : p.bands)
         if (!ReadDouble(chunk, pos, band)) return false;
       if (!ReadDouble(chunk, pos, p.level)) return false;
-      chain.nodes.push_back(MakeEffectNode(p, en));
-    }
-    else if (t == static_cast<int>(EffectType::ParametricEq))
-    {
-      ParametricEqParams p;
-      if (!ReadDouble(chunk, pos, p.low)) return false;
-      if (!ReadDouble(chunk, pos, p.mid)) return false;
-      if (!ReadDouble(chunk, pos, p.high)) return false;
-      int q = 0;
-      if (!ReadInt(chunk, pos, q)) return false;
-      p.q = static_cast<double>(std::clamp(q, 0, 3));
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else

@@ -133,8 +133,7 @@ inline EffectCategory PedalCategoryFor(const EffectNode& node)
       std::holds_alternative<SlapbackParams>(node.params))
     return EffectCategory::Delay;
   if (std::holds_alternative<BassPreampParams>(node.params) ||
-      std::holds_alternative<GraphicEqParams>(node.params) ||
-      std::holds_alternative<ParametricEqParams>(node.params))
+      std::holds_alternative<GraphicEqParams>(node.params))
     return EffectCategory::EQ;
   if (std::holds_alternative<OverdriveParams>(node.params) ||
       std::holds_alternative<DistortionParams>(node.params) ||
@@ -341,7 +340,7 @@ inline const std::vector<FxKnobSpec>& ChorusKnobs()
 
 inline const std::vector<FxKnobSpec>& PhaserKnobs()
 {
-  static const char* const stageLabels[] = {"4", "6", "8", "12"};
+  static const char* const stageLabels[] = {"4 STAGE", "6 STAGE", "8 STAGE", "12 STAGE"};
   static const std::vector<FxKnobSpec> specs = {
     {"RATE", 0.05, 8.0, 0.4, "Hz"},
     {"DEPTH", 0.0, 100.0, 60.0, "%"},
@@ -489,18 +488,6 @@ inline const std::vector<FxKnobSpec>& GraphicEqKnobs()
   return specs;
 }
 
-inline const std::vector<FxKnobSpec>& ParametricEqKnobs()
-{
-  static const char* const qLabels[] = {"0.5", "1", "2", "4"};
-  static const std::vector<FxKnobSpec> specs = {
-    {"LOW", 0.0, 100.0, 50.0, "%"},
-    {"MID", 0.0, 100.0, 50.0, "%"},
-    {"HIGH", 0.0, 100.0, 50.0, "%"},
-    {"Q", 0.0, 3.0, 1.0, "choice", qLabels, 4},
-  };
-  return specs;
-}
-
 /**
  * One selectable entry in the pedal-board add menu. Display name and category
  * come from the effect classes themselves, so adding an effect only needs a
@@ -566,8 +553,6 @@ inline const std::vector<FxEffectDescriptor>& AvailableEffects()
       []() { return MakeEffectNode(ShimmerReverbParams{}, true); } },
     { GraphicEqEffect::DisplayName, GraphicEqEffect::Category,
       []() { return MakeEffectNode(GraphicEqParams{}, true); } },
-    { ParametricEqEffect::DisplayName, ParametricEqEffect::Category,
-      []() { return MakeEffectNode(ParametricEqParams{}, true); } },
   };
   return effects;
 }
@@ -598,7 +583,6 @@ inline const std::vector<FxKnobSpec>& KnobSpecs(const EffectNode& node)
   if (std::holds_alternative<FetCompressorParams>(node.params)) return FetCompressorKnobs();
   if (std::holds_alternative<ShimmerReverbParams>(node.params)) return ShimmerReverbKnobs();
   if (std::holds_alternative<GraphicEqParams>(node.params)) return GraphicEqKnobs();
-  if (std::holds_alternative<ParametricEqParams>(node.params)) return ParametricEqKnobs();
   return BasicReverbKnobs();
 }
 
@@ -629,7 +613,6 @@ inline const char* EffectTitle(const EffectNode& node)
   if (std::holds_alternative<FetCompressorParams>(node.params)) return FetCompressorEffect::EffectName;
   if (std::holds_alternative<ShimmerReverbParams>(node.params)) return ShimmerReverbEffect::EffectName;
   if (std::holds_alternative<GraphicEqParams>(node.params)) return GraphicEqEffect::EffectName;
-  if (std::holds_alternative<ParametricEqParams>(node.params)) return ParametricEqEffect::EffectName;
   return BasicReverbEffect::EffectName;
 }
 
@@ -876,16 +859,6 @@ inline double ReadKnob(const EffectNode& node, int index)
       return gqp->bands[static_cast<size_t>(index)];
     if (index == 5)
       return gqp->level;
-  }
-  else if (const auto* pqp = std::get_if<ParametricEqParams>(&node.params))
-  {
-    switch (index)
-    {
-      case 0: return pqp->low;
-      case 1: return pqp->mid;
-      case 2: return pqp->high;
-      case 3: return pqp->q;
-    }
   }
   return 0.0;
 }
@@ -1137,16 +1110,6 @@ inline void WriteKnob(EffectNode& node, int index, double value)
       gqp->bands[static_cast<size_t>(index)] = value;
     else if (index == 5)
       gqp->level = value;
-  }
-  else if (auto* pqp = std::get_if<ParametricEqParams>(&node.params))
-  {
-    switch (index)
-    {
-      case 0: pqp->low = value; break;
-      case 1: pqp->mid = value; break;
-      case 2: pqp->high = value; break;
-      case 3: pqp->q = value; break;
-    }
   }
 }
 
