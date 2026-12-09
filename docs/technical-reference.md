@@ -89,8 +89,8 @@ clean flag: loading or restoring state does not mark it changed, and `*` only
 appears for real edits. The flag clears when a value returns to its saved state.
 
 The previous arrow, single-row browser button and next arrow form one grouped
-segmented control centred on the editor, with blue enabled arrows and an
-uppercase bold name. Plain **new / save / save-as** icons sit immediately to its
+segmented control centred on the editor, with blue enabled arrows and a
+regular-weight name. Plain **new / save / save-as** icons sit immediately to its
 left and **reset / rename / trash** to its right, each group with the same 10 px
 gutter and 3 px spacing, so the selector stays centred. They use Remix Icon's
 `file-add`, `save-3`, `file-copy`, `arrow-go-back`, `pencil` and `delete-bin`
@@ -355,22 +355,25 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   and EQ. This target is absolute, not relative to the current dial; the gate
   sits before INPUT and is not part of the measurement. Snapped to the dial
   grid and clamped to the ±48 dB dial range.
-- **FX OUT**: renders the training sweep twice through a private copy of the
-  pedal board's effect chain - once with the chain running and once with it
-  bypassed (dry) - and sets the chain's output gain to cancel the level
-  difference, so a chain that adds energy lands at a negative dB value and an
-  unchanged chain snaps back to 0.0 dB. Unlike the other renders this one does
-  model the FX nodes offline; IR Reverb nodes are transparent because no WAV is
-  decoded into the private copy. The result is applied to the chain description
-  (no `EParam`) via `SetFxChainOutputGain()`, snapped to the 0.1 dB grid and
-  clamped to ±24 dB.
+- **FX OUT**: renders the decorrelated stereo pink-noise reference plus the
+  fixed 8 s tail twice through a private copy of the pedal board's effect chain
+  - once with the chain running and once with it bypassed (dry) - and sets the
+  chain's output gain from the gated-loudness difference, so a chain that adds
+  energy lands at a negative dB value and an unchanged chain snaps back to
+  0.0 dB. The long tail means time-based effects (delays, reverbs) are counted
+  in full instead of being cut off, and gated loudness keeps a long decay from
+  inflating the measured level. Unlike the other renders this one does model
+  the FX nodes offline; IR Reverb nodes are transparent because no WAV is
+  decoded into the private copy. The result is applied to the chain
+  description (no `EParam`) via `SetFxChainOutputGain()`, snapped to the 0.1 dB
+  grid and clamped to ±24 dB.
 - Band and IR measurements use the same mono sweep and 0.25 s tail as
   `DspUtils::MeasureSweepGain`; NAM and CAB matching remain mono by nature.
-  Reverb auto level and matching use decorrelated stereo pink references and
-  gated loudness, while the whole-chain measurement uses that stereo reference
-  with broadband power so it follows the meters' RMS reference. Failures (a
-  model or IR that cannot be re-loaded, an ungated loudness) show the shared
-  error dialog and leave the dial untouched.
+  Reverb and FX-chain auto level use the decorrelated stereo pink reference
+  with gated loudness, while the whole-chain measurement uses that stereo
+  reference with broadband power so it follows the meters' RMS reference.
+  Failures (a model or IR that cannot be re-loaded, an ungated loudness) show
+  the shared error dialog and leave the dial untouched.
 
 ## Meters and gate
 
@@ -556,9 +559,12 @@ effects inside each chain* is free.
   the footswitch instead of dials; Tremolo's SHAPE and STEREO take the two rows. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
 - Pedal enclosures resolve a per-pedal `FxPedalTheme` (`FxPedalModel.h`): each
   pedal draws its body, accent, text, knobs and LED from its own theme, so
-  light and dark pedals can coexist on one board. Every pedal shipped today
-  keeps the dark enclosure; `PedalThemeFor()` is the single place where a new
-  effect opts into the light variant.
+  light and dark pedals coexist on one board. The palette is generated from the
+  effect type: accents walk the hue wheel from the app's blue accent with the
+  golden angle (one distinct colour per pedal), bodies are deep or pastel tints
+  of that hue, and a stable type-keyed hash gives a roughly 40% light / 60%
+  dark mix. `PedalThemeFor()` is the single place where a pedal's look is
+  resolved.
 - What the choice selectors mean: **Saturation MODEL** picks the transfer curve
   (TAPE = rounded tanh with a touch of head-bump asymmetry, TUBE = asymmetric
   soft clip with even harmonics, DIODE = soft-knee `x/(1+|x|)` grit, CONSOLE =

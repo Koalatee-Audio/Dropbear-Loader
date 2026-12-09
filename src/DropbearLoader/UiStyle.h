@@ -156,16 +156,6 @@ inline WDL_String FitPresetText(IGraphics& g, const char* value, const IText& te
   return best;
 }
 
-/** Tiny offsets add weight without adding a separate bold font asset. */
-inline void DrawBoldPresetText(IGraphics& g, const IText& text, const char* str, const IRECT& bounds)
-{
-  constexpr float kOffset = 0.45f;
-  g.DrawText(text, str, bounds.GetTranslated(-kOffset, 0.f));
-  g.DrawText(text, str, bounds.GetTranslated(kOffset, 0.f));
-  g.DrawText(text, str, bounds.GetTranslated(0.f, -kOffset));
-  g.DrawText(text, str, bounds.GetTranslated(0.f, kOffset));
-}
-
 /**
  * Thin scrollbar on the right edge of a fixed-height preset list. Rows reserve
  * this gutter, so the thumb never sits on top of a label or trash icon.

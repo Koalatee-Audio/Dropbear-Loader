@@ -948,25 +948,57 @@ bool DropbearLoader::MeasureAutoLevelChain(const AutoLevelSnapshot& snapshot,
   chain.Reset(sampleRate, kMatchBlockSize);
   chain.SetTempo(CurrentBpm()); // tempo delays need the live BPM for their time
 
-  // Reference pass = chain bypassed (dry sweep); current pass = chain running.
+  // The chain runs mono in the audio path, so the pink reference passes through
+  // one chain on the left channel and the result is mirrored to both channels
+  // for the loudness comparison.
+  std::vector<iplug::sample> mono(static_cast<size_t>(kMatchBlockSize), iplug::sample(0));
+
+  // Reference pass = chain bypassed (dry); current pass = chain running.
   const auto resetChain = [&](bool reference) {
     chain.enabled = reference ? false : snapshot.fxChainEnabled;
     chain.Flush();
   };
 
-  const auto processChain = [&](iplug::sample* buffer, int frames, bool /*reference*/) {
-    chain.Process(buffer, frames);
+  const auto processChain = [&](const iplug::sample* inputL, const iplug::sample* /*inputR*/,
+                                iplug::sample* outL, iplug::sample* outR, int frames) {
+    std::copy(inputL, inputL + frames, mono.begin());
+    chain.Process(mono.data(), frames); // bypassed when the chain is disabled
+
+    for (int i = 0; i < frames; i++)
+      outL[i] = outR[i] = mono[static_cast<size_t>(i)];
   };
 
-  double relativeDb = 0.0;
-  const AutoLevel::RenderStatus status =
-    AutoLevel::MeasureSweepRelativeDb(sampleRate, kMatchBlockSize, kAutoLevelMaxCorrectionDb,
-                                      resetChain, processChain, isCancelled, relativeDb);
+  // Same render as the room IR auto level: the calibrated pink reference plus
+  // its full decay tail, so time-based effects (delays, reverbs) are counted
+  // instead of being cut off after a short sweep tail.
+  std::vector<iplug::sample> currentL;
+  std::vector<iplug::sample> currentR;
+  std::vector<iplug::sample> referenceL;
+  std::vector<iplug::sample> referenceR;
 
-  if (status == AutoLevel::RenderStatus::Interrupted)
+  resetChain(false);
+
+  const AutoLevel::RenderStatus currentStatus = AutoLevel::RenderPinkStereoInputs(
+    sampleRate, kMatchBlockSize, ReverbNormalizer::kMaxTailSeconds, ReverbNormalizer::kDefaultReferenceDb, true,
+    processChain, isCancelled, currentL, currentR);
+
+  if (currentStatus != AutoLevel::RenderStatus::Ok)
     return false;
 
-  if (status == AutoLevel::RenderStatus::Invalid)
+  resetChain(true);
+
+  const AutoLevel::RenderStatus referenceStatus = AutoLevel::RenderPinkStereoInputs(
+    sampleRate, kMatchBlockSize, ReverbNormalizer::kMaxTailSeconds, ReverbNormalizer::kDefaultReferenceDb, true,
+    processChain, isCancelled, referenceL, referenceR);
+
+  if (referenceStatus != AutoLevel::RenderStatus::Ok)
+    return false;
+
+  // Gated loudness, like the room IR auto level: a delay or reverb tail lowers
+  // the integrated loudness instead of inflating the measured power.
+  double deltaDb = 0.0;
+
+  if (!AutoLevel::LufsDeltaDb(currentL, currentR, referenceL, referenceR, sampleRate, deltaDb))
   {
     error = "This FX chain's level could not be measured";
     return false;
@@ -974,7 +1006,9 @@ bool DropbearLoader::MeasureAutoLevelChain(const AutoLevelSnapshot& snapshot,
 
   // The dial lands on the value that restores the dry (bypassed-chain) level:
   // unchanged settings snap back to 0.0 dB, louder chains land negative.
-  gainDbOut = std::clamp(SnapToDialGrid(relativeDb), -24.0, 24.0);
+  gainDbOut = std::clamp(SnapToDialGrid(std::clamp(deltaDb, -kAutoLevelMaxCorrectionDb,
+                                                  kAutoLevelMaxCorrectionDb)),
+                         -24.0, 24.0);
   return true;
 }
 

@@ -243,7 +243,7 @@ public:
     g.DrawText(arrowText, ICON_FAU_CARET_LEFT, PrevRect(), pArrowBlend);
 
     const IRECT textRect(NameRect().GetPadded(-11.f, 0.f, -11.f, 0.f));
-    DrawBoldPresetText(g, mNameText, FitPresetText(g, mName.Get(), mNameText, textRect.W()).Get(), textRect);
+    g.DrawText(mNameText, FitPresetText(g, mName.Get(), mNameText, textRect.W()).Get(), textRect);
 
     g.DrawText(arrowText, ICON_FAU_CARET_RIGHT, NextRect(), pArrowBlend);
   }

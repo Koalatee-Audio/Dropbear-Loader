@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -28,24 +29,6 @@ const IColor kBack(255, 38, 41, 48);
 const IColor kBorder(255, 96, 104, 122);
 const IColor kText(255, 232, 236, 240);
 const IColor kDimText(255, 150, 158, 172);
-const IColor kCompressor(255, 56, 42, 28);
-const IColor kCompressorDark(255, 36, 27, 18);
-const IColor kCompressorAccent(255, 224, 158, 70);
-const IColor kReverb(255, 28, 42, 56);
-const IColor kReverbDark(255, 17, 27, 38);
-const IColor kReverbAccent(255, 96, 168, 220);
-const IColor kDelay(255, 30, 46, 34);
-const IColor kDelayDark(255, 18, 30, 22);
-const IColor kDelayAccent(255, 110, 210, 150);
-const IColor kDrive(255, 54, 30, 26);
-const IColor kDriveDark(255, 35, 18, 15);
-const IColor kDriveAccent(255, 232, 120, 68);
-const IColor kModulation(255, 40, 28, 54);
-const IColor kModulationDark(255, 25, 16, 36);
-const IColor kModulationAccent(255, 168, 120, 230);
-const IColor kEq(255, 24, 46, 46);
-const IColor kEqDark(255, 13, 29, 29);
-const IColor kEqAccent(255, 100, 210, 190);
 const IColor kKnob(255, 30, 33, 39);
 const IColor kKnobRing(255, 90, 96, 108);
 const IColor kPointer(255, 240, 240, 240);
@@ -77,7 +60,7 @@ struct FxPedalTheme
   IColor ledOff;
 };
 
-// Dark enclosure: the style every pedal uses today.
+// Dark enclosure: deep tinted body, light ink and a dark knob face.
 inline FxPedalTheme MakeDarkPedalTheme(const IColor& body, const IColor& bodyDark, const IColor& accent)
 {
   return {body,
@@ -94,8 +77,8 @@ inline FxPedalTheme MakeDarkPedalTheme(const IColor& body, const IColor& bodyDar
           FxBoardColors::kLedOff};
 }
 
-// Light enclosure variant for future pedals: pale body, dark ink and a light
-// knob face. Pass the effect's own body/accent tints so it keeps its identity.
+// Light enclosure: pale body, dark ink and a light knob face. The generated
+// palette passes the effect's own hue tints so it keeps its identity.
 inline FxPedalTheme MakeLightPedalTheme(const IColor& body, const IColor& bodyDark, const IColor& accent)
 {
   return {body,
@@ -113,67 +96,79 @@ inline FxPedalTheme MakeLightPedalTheme(const IColor& body, const IColor& bodyDa
 }
 
 /**
- * Pedal-board grouping for an effect node. Mirrors each effect class's
- * Category so drawing can pick a tint without a variant-by-variant switch.
+ * Generated per-pedal palette.
+ *
+ * Accents walk the hue wheel from the app's blue accent with the golden angle,
+ * so every effect type gets its own colour and neighbouring types never share
+ * one. Bodies keep that hue at enclosure saturation: a deep tint for dark
+ * pedals, a pastel wash for light ones.
+ *
+ * The light/dark assignment is a stable pseudo-random mix keyed by the effect
+ * type (EffectType values are append-only), so a board shows both styles while
+ * a pedal keeps its look across sessions, reordering and duplicate instances.
  */
-inline EffectCategory PedalCategoryFor(const EffectNode& node)
+inline IColor PedalHslColor(double hueDegrees, double saturation, double lightness)
 {
-  if (std::holds_alternative<CompressorParams>(node.params) ||
-      std::holds_alternative<OptoCompressorParams>(node.params) ||
-      std::holds_alternative<FetCompressorParams>(node.params))
-    return EffectCategory::Dynamics;
-  if (std::holds_alternative<ConvolutionReverbParams>(node.params) ||
-      std::holds_alternative<BasicReverbParams>(node.params) ||
-      std::holds_alternative<ShimmerReverbParams>(node.params))
-    return EffectCategory::Reverb;
-  if (std::holds_alternative<DigitalDelayParams>(node.params) ||
-      std::holds_alternative<TempoDigitalDelayParams>(node.params) ||
-      std::holds_alternative<AnalogDelayParams>(node.params) ||
-      std::holds_alternative<TapeDelayParams>(node.params) ||
-      std::holds_alternative<SlapbackParams>(node.params))
-    return EffectCategory::Delay;
-  if (std::holds_alternative<BassPreampParams>(node.params) ||
-      std::holds_alternative<GraphicEqParams>(node.params))
-    return EffectCategory::EQ;
-  if (std::holds_alternative<OverdriveParams>(node.params) ||
-      std::holds_alternative<DistortionParams>(node.params) ||
-      std::holds_alternative<FuzzParams>(node.params) ||
-      std::holds_alternative<BassOverdriveParams>(node.params) ||
-      std::holds_alternative<SaturationParams>(node.params) ||
-      std::holds_alternative<BassSaturationParams>(node.params))
-    return EffectCategory::Drive;
-  return EffectCategory::Modulation;
+  const double h = std::fmod(std::fmod(hueDegrees, 360.0) + 360.0, 360.0) / 360.0;
+  const double s = std::clamp(saturation, 0.0, 1.0);
+  const double l = std::clamp(lightness, 0.0, 1.0);
+
+  const double q = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+  const double p = 2.0 * l - q;
+
+  const auto channel = [&](double t) {
+    t = t < 0.0 ? t + 1.0 : (t > 1.0 ? t - 1.0 : t);
+    double value = p;
+    if (t < 1.0 / 6.0)
+      value = p + (q - p) * 6.0 * t;
+    else if (t < 0.5)
+      value = q;
+    else if (t < 2.0 / 3.0)
+      value = p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+    return static_cast<int>(std::lround(value * 255.0));
+  };
+
+  return IColor(255, channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0));
 }
 
-/**
- * Per-pedal theme selection, in code. Every pedal shipped today keeps the dark
- * enclosure; to give one pedal the light variant, return
- * MakeLightPedalTheme(...) from its branch here (the tints below are the dark
- * bodies; a light body can reuse them or pass its own).
- */
+/** Palette slot for an effect: EffectType values start at 1 and are append-only. */
+inline int PedalPaletteIndex(const EffectNode& node)
+{
+  return std::max(0, static_cast<int>(EffectTypeOf(node.params)) - 1);
+}
+
+inline double PedalAccentHue(int index)
+{
+  constexpr double kGoldenAngleDegrees = 137.507764;
+  constexpr double kBaseHueDegrees = 210.0; // the app's primary blue accent
+
+  return std::fmod(kBaseHueDegrees + kGoldenAngleDegrees * static_cast<double>(index), 360.0);
+}
+
+inline bool PedalUsesLightEnclosure(int index)
+{
+  // Cheap integer hash: a stable, roughly 40% light mix rather than a run of
+  // same-styled pedals.
+  uint32_t hash = static_cast<uint32_t>(index) * 2654435761u;
+  hash ^= hash >> 13;
+  hash *= 2246822519u;
+  hash ^= hash >> 15;
+  return (hash % 10u) < 4u;
+}
+
 inline FxPedalTheme PedalThemeFor(const EffectNode& node)
 {
-  switch (PedalCategoryFor(node))
+  const int index = PedalPaletteIndex(node);
+  const double hue = PedalAccentHue(index);
+
+  if (PedalUsesLightEnclosure(index))
   {
-    case EffectCategory::Dynamics:
-      return MakeDarkPedalTheme(FxBoardColors::kCompressor, FxBoardColors::kCompressorDark,
-                                FxBoardColors::kCompressorAccent);
-    case EffectCategory::Reverb:
-      return MakeDarkPedalTheme(FxBoardColors::kReverb, FxBoardColors::kReverbDark,
-                                FxBoardColors::kReverbAccent);
-    case EffectCategory::Drive:
-      return MakeDarkPedalTheme(FxBoardColors::kDrive, FxBoardColors::kDriveDark,
-                                FxBoardColors::kDriveAccent);
-    case EffectCategory::Modulation:
-      return MakeDarkPedalTheme(FxBoardColors::kModulation, FxBoardColors::kModulationDark,
-                                FxBoardColors::kModulationAccent);
-    case EffectCategory::EQ:
-      return MakeDarkPedalTheme(FxBoardColors::kEq, FxBoardColors::kEqDark, FxBoardColors::kEqAccent);
-    case EffectCategory::Delay:
-    default:
-      return MakeDarkPedalTheme(FxBoardColors::kDelay, FxBoardColors::kDelayDark,
-                                FxBoardColors::kDelayAccent);
+    return MakeLightPedalTheme(PedalHslColor(hue, 0.42, 0.84), PedalHslColor(hue, 0.36, 0.58),
+                               PedalHslColor(hue, 0.62, 0.40));
   }
+
+  return MakeDarkPedalTheme(PedalHslColor(hue, 0.30, 0.17), PedalHslColor(hue, 0.34, 0.10),
+                            PedalHslColor(hue, 0.58, 0.64));
 }
 
 /**
