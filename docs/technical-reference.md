@@ -32,6 +32,9 @@ separately. Stereo input locks output to stereo. With both toggles off,
 connected inputs are summed and the single result is copied to every output,
 as in the original mono path.
 
+The full processing order is drawn in
+[`signal-chain.svg`](signal-chain.svg).
+
 ## Topology and panel behavior
 
 - The icon-only **SPLIT/AMP** selector sits immediately before the **1/2/3**
@@ -258,7 +261,7 @@ glyphs in 20 px square icon buttons that grey out when disabled.
   decorrelated L/R pink-noise-like references at -12 dBFS RMS for 3 s, plus a
   fixed 8 s of silence so the full tail is always included. Mono IRs process L
   and R independently; stereo IRs use the full true-stereo 2×2 matrix. The
-  measurement uses BS.1770-style K-weighted, gated loudness; stereo channels
+  measurement uses ITU-R BS.1770 K-weighted, gated loudness; stereo channels
   are combined as power (`L² + R²`), never a sample sum that could cancel. The
   target is the reference loudness minus 12 LU, with the correction clamped to
   ±24 dB and reduced further when a 4× interpolated
@@ -425,6 +428,15 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   rather than reset to defaults. `APLG` state and stored preset folder/name
   strings are rejected. Measured reverb gains are never stored and are
   recomputed on load.
+- The payload ends with an optional layout tag (`LAYO` magic, parameter count,
+  24-chain count). This build writes it and verifies it when present, so a
+  mismatched build is rejected instead of silently reinterpreting the chain
+  bytes; older v3 chunks and host payloads with trailing data still load.
+  Effect type ids and enum ids are validated, never clamped into a different
+  effect.
+- Preset files are capped at 8 MB on read. Names count UTF-16 units (255 max)
+  and the full preset path must leave room for the atomic-save temp suffix
+  inside Windows' `MAX_PATH`.
 - Preset folder/name are not stored in state or `.dlpreset` files. Host state
   restores a plain **New Preset** identity; a loaded preset gets its identity
   from the file path.
@@ -447,6 +459,11 @@ loaded file once, auto level re-normalises the knob tweaks on top.
 - Cabinet IRs are parsed on the UI thread when CAB output matching is off, or by
   the matching thread when it is on. The reverb IR is always handled by the
   matching thread. The audio thread never blocks waiting for a load.
+- A preset or host restore performs no DSP construction or file I/O on the
+  caller thread: it parses the chunk, publishes the restored paths and chain
+  descriptions, then queues the FX runtime rebuild and the model/IR loads on
+  the matching thread. Load counters make a newer user load win over a stale
+  restore.
 - FX chain edits and NAM model/IR swaps are handed to the audio thread through
   lock-free queues (`FxHandoff.h`): the callback swaps owning pointers only,
   and the replaced DSP is retired to the message thread for destruction. NAM
@@ -558,7 +575,7 @@ effects inside each chain* is free.
   (`UiFont.h`). The header's top-right strip holds the **FX OUT** dB readout and
   its magic auto-level button, left of the close button.
   A single pedal-sized **+** slot (front and end) opens an **ADD EFFECT** modal
-  (`FxEffectPickerPopupControl` in `UiControls.h`), attached as an extra layer
+  (`FxEffectPickerPopupControl` in `UiEffectPickerPopup.h`), attached as an extra layer
   above the pedal board and laid out like the presets browser: a fixed,
   non-scrolling column of all six categories on the left (Delay / Drive /
   Dynamics / EQ / Modulation / Reverb, alphabetical; empty categories greyed but
@@ -569,7 +586,7 @@ effects inside each chain* is free.
   drag, wheel and double-click (reset); the IR Reverb (Convolution Reverb) pedal has a LOAD IR strip. Knob specs that
   carry a choices table (MODEL, STAGES, SHAPE, STEREO, RATIO, DIRECTION) draw as full-width split rows stacked above
   the footswitch instead of dials; Tremolo's SHAPE and STEREO take the two rows. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
-- Pedal enclosures resolve a per-pedal `FxPedalTheme` (`FxPedalModel.h`): each
+- Pedal enclosures resolve a per-pedal `FxPedalTheme` (`FxPedalTheme.h`): each
   pedal draws its body, accent, text, knobs and LED from its own theme, so
   light and dark pedals coexist on one board. The palette is generated from the
   effect type: accents walk the hue wheel from the app's blue accent with the
@@ -635,16 +652,16 @@ effects inside each chain* is free.
   caption). Every strip uses `kControlHeight` controls centred in a 28 px row.
   The **AMP / SPLIT** and `1/2/3` selectors stay in the top control band under
   the crossover knobs, between **GATE** and **OUTPUT**.
-- The default editor size is 1080x848. The layout is bounds-driven, so a host or
-  window resize re-runs it for the new bounds instead of being locked to the
-  design size.
+- The default editor size is 1080x848, which is also the minimum: the layout is
+  fixed-pixel, so smaller host windows are not offered. Larger bounds re-run
+  the layout to fill them.
 - The header strip centres the wordmark, the preset selector, the preset action
   icons and the settings icon on one mid-line. `DrawBitmap` only clips a bitmap to
   the destination rect without scaling it, so the 24x24 (48x48 @2x) emblem is
   drawn with `DrawFittedBitmap` into a 20 px box; otherwise its right/bottom edge
   is cut off. The wordmark uses `EVAlign::Middle` with a 2 px downward optical
   nudge so its ink bottom lines up with the icon buttons' bottom edge.
-- Custom button frames use `FramedButtonRect()` in `UiControls.h`: a 1 px stroke
+- Custom button frames use `FramedButtonRect()` in `UiStyle.h`: a 1 px stroke
   is centred on its path, so drawing it on the full control rect spills outside
   and makes the button look ~2 px taller than iPlug2's vector tab switches (which
   inset their handle by half the frame thickness in
@@ -657,45 +674,66 @@ effects inside each chain* is free.
   at a distance, unlike the monospace Space Mono Regular it replaced. IBM Plex
   Sans is also registered as `IBMPlexSans`; Space Mono remains registered as
   `SpaceMono` for tabular readouts and the wordmark uses `SpaceGrotesk`. All sizes
-  come from the shared `UiFont` scale in `UiControls.h` (flag 14, value 15, label
+  come from the shared `UiFont` scale in `UiFont.h` (flag 14, value 15, label
   16, header 23, popup title 19 px). The fontaudio and Remix Icon glyph fonts are
   bundled too. The internal font ID is `DropbearLoaderUIFont`.
-- `docs/band-split-topology.svg` is not embedded in the README: it does not
-  fully render and its details are expected to change.
 
 ## Project layout and build internals
 
 ```text
-CMakeLists.txt                 Root CMake project (3.21+)
-CMakePresets.json              Windows x64 presets for VS 2022 and VS 2026
+CMakeLists.txt                 Root CMake project (3.21+) with the optional DROPBEAR_ASAN build
+CMakePresets.json              Windows x64 presets for VS 2022/VS 2026 and the ASan test build
 src/DropbearLoader/
   config.h                     Plugin metadata and UI constants
-  DropbearLoader.h             Plugin declaration, parameters, members
-  DropbearLoader.cpp           Plugin core: constructor/editor layout, audio path, param handling
-  DropbearLoaderState.cpp     State (de)serialization (host chunks + presets)
-  DropbearLoaderFx.cpp        FX-chain storage glue and staged edits
-  DropbearLoaderMatch.cpp     Offline matching and per-section auto level
-  DropbearLoaderPresets.cpp   Preset identity, dirty tracking and file management
-  DropbearLoaderApp.cpp       Standalone-only window chrome and audio settings
+  DropbearLoader.h             Plugin shell: parameters, control tags, method declarations
+  DropbearConstants.h          Fixed topology counts shared by the shell and state structs
+  AudioBuffers.h               Audio-thread scratch buffers and meter senders
+  EditorControls.h             Editor control pointers and UI-only state
+  FxRuntimeState.h             FxChainScope, FxCommand, FX handoff + UI description mirror
+  NamMatchState.h              Model/IR identity, match jobs/worker and auto-level state
+  PresetSessionState.h         Preset identity, dirty snapshot and callback lifetime guard
+  DropbearLoader.cpp           Plugin core: audio path, parameter handling, lifetime
+  DropbearLoaderUi.cpp         Editor layout builders (EditorRects + per-section builds)
+  DropbearLoaderState.cpp      State (de)serialization (host chunks + presets)
+  DropbearLoaderFx.cpp         FX-chain ownership glue and staged edits
+  DropbearLoaderMatch.cpp      Offline model/IR gain matching
+  DropbearLoaderAutoLevel.cpp  Per-section auto-level renders
+  DropbearLoaderPresets.cpp    Preset identity, dirty tracking and file management
+  DropbearLoaderApp.cpp        Standalone hooks: window chrome, CPU/latency, tempo, UI attach
   DropbearLoaderInternal.h     Param-index tables + small helpers shared by the split TUs
   MatchConstants.h             Offline match block size / gain limits shared across TUs
   ConvolutionIRLoader.h        Shared WAV IR decode + resample helper
   StateFormat.h                DBLR v3 state layout (no migration) and validation helpers
   EffectChain.h                Effect nodes, chain container and effect factory
-  FxPedalModel.h               FX pedal metadata, knob specs and param helpers
+  FxHandoff.h                  Lock-free SPSC ring + staged producer queue
+  FxPedalModel.h               Umbrella: pedal theme, effect catalog and node params
+  FxPedalTheme.h               Pedal-board colours and per-effect pedal themes
+  FxEffectCatalog.h            Effect catalog, knob specs and effect titles
+  FxNodeParams.h/.cpp          Knob value read/write/format helpers
   FxPedalBoardControl.h        FX pedal-board control (draw/edit a chain as pedals)
   FxChainGainControl.h         Per-chain FX OUT readout for the pedal-board header
   BpmControl.h                 Footer tempo control
-  PresetManager.h              Shared named-preset folder/file storage
+  GainRange.h                  Shared parameter range mapping
+  MeterMath.h                  Meter scale/latch maths
+  ReverbMix.h                  Shared IR mix-weight helpers
+  PresetManager.h              Named-preset folder/file storage
+  PresetList.h                 Preset list scroll/index maths and PresetItem
   UiControls.h                 Umbrella for the UI headers below
-  UiStyle.h                    Shared UI palette, text styles and drawing helpers
-  UiMeterControl.h             Gain meter control
+  UiStyle.h                    Shared UI palette, text styles and tokens
+  UiFont.h                     Shared typography scale (used by editor and pedals)
+  UiModal.h                    Modal popup chrome base and close geometry
+  UiEditorControls.h           Editor control widgets and control tag tables
+  UiMeterControl.h             Gain meter control and meter colours
+  UiStatusControl.h            CPU/latency status readout
   UiButtons.h                  Flag/mode/split/action button family
   UiSettingsPopup.h            Modal settings popup container
-  UiPresetControls.h           Preset icon button, nav split, text entry
-  UiPresetPopups.h             Preset browser and preset file popups
+  UiPresetControls.h           Preset icon button, nav split, text entry, list scrollbar
+  UiPresetPopups.h             Umbrella for the preset popup headers
+  UiPresetBrowserPopup.h       Preset browser popup
+  UiPresetSavePopup.h          Save As / save-copy popup
+  UiPresetRenamePopups.h       Rename preset/folder and new-folder dialogs
   UiEffectPickerPopup.h        Add-effect picker popup
-  UiFont.h                     Shared typography scale (used by editor and pedals)
+  UiListingCache.h             Short-TTL directory listing cache
   DspUtils.h                   Shared coefficients, smoothing, SVF and sweep helpers
   ReverbStage.h                Final reverb high-pass/low-pass tone pair
   ReverbNormalizer.h           Offline reverb loudness and true-peak helper
@@ -705,21 +743,8 @@ src/DropbearLoader/
   ModelSweep.h                 Training-style sweep for offline model/IR matching
   ToneEq.h                     Per-model three-band EQ for model outputs
   NoiseGate.h                  Optional downward-expander noise gate
-  effects/
-    IEffect.h                  EffectType ids + IEffect interface
-    CompressorEffect.h         Compressor params + effect (wraps BandCompressor)
-    ConvolutionReverbEffect.h  IR Reverb params + streaming FIR effect
-    DigitalDelayEffect.h       Shared delay line + digital/tempo delay effects
-    BasicReverbEffect.h        Spring/Hall/Plate/Room/Chamber reverb (amount added to dry)
-    DriveDsp.h                 Shared drive stage (gain, shaper, tone, mix, level)
-    SaturationEffect.h         Drive pack: overdrive, distortion, fuzz, bass drive,
-                               saturation (4 models), bass saturation
-    ChorusEffect.h             Modulation pack: chorus, phaser, tremolo,
-                               envelope filter, bass chorus, octaver
-    AnalogDelayEffect.h        Delay variants: analog, tape, slapback
-    BassPreampEffect.h         Bass/EQ pack: bass preamp and graphic EQ
-    OptoCompressorEffect.h     Compressor variants: opto and FET
-    ShimmerReverbEffect.h      Shimmer reverb (octave-up feedback tail)
+  effects/                     One header per effect plus shared cores
+                               (IEffect.h, DriveDsp.h, DigitalDelayEffect.h, ...)
   IconsFontaudio.h             Generated fontaudio icon classes
   IconsFontRemix.h             Generated Remix Icon classes
   resources/                   Windows resources, fonts + logo PNGs
@@ -727,13 +752,17 @@ external/
   iPlug2/                      iPlug2 framework (submodule)
   NeuralAmpModelerCore/        NAM inference core (submodule)
 tests/
-  CMakeLists.txt               First-party DSP/state test target
-  test_main.cpp                DSP and state regression checks
+  CMakeLists.txt               First-party DSP/state/preset test target
+  test_harness.h               CHECK macros, failure counter and signal helpers
+  test_registry.h              Entry points of the split suites
+  test_main.cpp                Runs the suites
+  test_dsp.cpp                 DSP and effect-chain checks
+  test_presets.cpp             Preset naming, browsing and storage checks
+  test_state.cpp               State format checks
 scripts/setup.ps1              Dependency bootstrap script
 scripts/package-installer.ps1  Inno Setup packaging script
 installer/DropbearLoader.iss   Inno Setup script for the Windows x64 installer
 ```
-
 CMake target names are `DropbearLoader-app`, `DropbearLoader-vst3` and
 `dropbear_loader_tests`. Outputs are `build/out/DropbearLoader.exe`,
 `build/out/DropbearLoader.vst3` and
