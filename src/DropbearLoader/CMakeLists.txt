@@ -58,6 +58,7 @@ iplug_add_plugin(DropbearLoader
     DropbearLoaderApp.cpp
     DropbearLoaderFx.cpp
     DropbearLoaderMatch.cpp
+    DropbearLoaderAutoLevel.cpp
     DropbearLoaderPresets.cpp
     DropbearLoaderState.cpp
     DropbearLoader.h

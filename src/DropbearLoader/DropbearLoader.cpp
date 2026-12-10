@@ -2907,17 +2907,13 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     ApplySmoothedGain(blockBuffer, numFrames, mDriveSmoother[block][path],
                       DBToAmp(GetParam(kDriveParams[block])->Value()));
 
-    if (hasModel)
-      mBands[block][path].ProcessModel(blockBuffer, numFrames);
-
     const double targetNamGain = (hasModel && namGainMatch) ? mNamMatchedGain[block].load() : 1.0;
-    ApplySmoothedGain(blockBuffer, numFrames, mNamMatchSmoother[block][path], targetNamGain);
-
-    if (hasModel)
-      mModelEq[block][path].Process(blockBuffer, numFrames);
-
-    if (postFilter)
-      mSplitters[path].ProcessPostFilter(block, blockBuffer, blockBuffer, numFrames);
+    ProcessBandModelStage(
+      blockBuffer, numFrames, mBands[block][path], mModelEq[block][path],
+      postFilter ? &mSplitters[path] : nullptr, block, hasModel, postFilter,
+      [&]() { ApplySmoothedGain(blockBuffer, numFrames, mNamMatchSmoother[block][path], targetNamGain); },
+      GetParam(kEqParams[block][0])->Value(), GetParam(kEqParams[block][1])->Value(),
+      GetParam(kEqParams[block][2])->Value(), false);
 
     // Per-block Post FX (contains the Compressor effect)
     mBlockPost[block][path].Process(blockBuffer, numFrames);
