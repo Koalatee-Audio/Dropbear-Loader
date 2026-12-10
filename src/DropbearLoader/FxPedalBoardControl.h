@@ -1,6 +1,10 @@
 #pragma once
 
 // Pedal-board control: draws and edits one EffectChain as guitar pedals.
+#include "IconsFontaudio.h"
+#include "IconsFontRemix.h"
+#include "UiFont.h"
+
 #include "FxPedalModel.h"
 
 /**

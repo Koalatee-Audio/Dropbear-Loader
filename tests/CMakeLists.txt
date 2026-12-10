@@ -1,6 +1,10 @@
 # Header-only unit/integration coverage: this target includes the DSP, state
 # and preset headers directly and does not link the plugin adapter.
-add_executable(dropbear_loader_tests test_main.cpp
+add_executable(dropbear_loader_tests
+  test_main.cpp
+  test_dsp.cpp
+  test_presets.cpp
+  test_state.cpp
   "${IPLUG2_DIR}/IPlug/IPlugPaths.cpp"
   "${IPLUG2_DIR}/IPlug/IPlugParameter.cpp"
 )
