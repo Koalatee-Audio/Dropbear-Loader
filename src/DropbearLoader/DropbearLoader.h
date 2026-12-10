@@ -465,6 +465,7 @@ private:
     EditorRects(IGraphics& g, const IRECT& editorBounds, int initialSplitMode, bool initialAmpMode,
                 int initialAmpCount);
   };
+  void AttachEditorChrome(IGraphics* pGraphics);
   void BuildHeader(IGraphics* pGraphics, const EditorRects& rects);
   void BuildGlobalRow(IGraphics* pGraphics, const EditorRects& rects);
   void BuildBandPanels(IGraphics* pGraphics, const EditorRects& rects);

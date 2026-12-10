@@ -263,35 +263,38 @@ DropbearLoader::EditorRects::EditorRects(IGraphics& g, const IRECT& editorBounds
   footerRight = IRECT(matchRight - matchWidth, footerButtonTop, matchRight, footerButtonBottom);
 }
 
+void DropbearLoader::AttachEditorChrome(IGraphics* pGraphics)
+{
+  pGraphics->AttachCornerResizer(EUIResizerMode::Scale, false);
+  pGraphics->AttachPanelBackground(kBackgroundColor);
+  // Use iPlug's drawn text entry instead of the native Windows EDIT overlay.
+  // The native control paints white before IGraphics stores the styled colors
+  // and never invalidates itself, so dark fields can stay white with white
+  // text. The drawn control respects the colors passed to CreateTextEntry().
+  pGraphics->AttachTextEntryControl();
+
+  // Modals get keyboard handling: Escape dismisses the topmost one, Return
+  // runs its default action (save / rename / create).
+  pGraphics->SetKeyHandlerFunc([this](const IKeyPress& key, bool isUp) {
+    return HandleEditorKey(key.VK, isUp);
+  });
+  // IText styles with no explicit font use DEFAULT_FONT. Register the bundled
+  // UI face under that ID before any control is attached (and before any text
+  // is measured for the layout).
+  // IBM Plex Sans Medium is the app-wide UI font: open counters, clear
+  // letterforms and a medium stem weight stay readable at a distance.
+  // Space Grotesk still renders the wordmark; Space Mono remains registered
+  // for numeric/tabular readouts.
+  pGraphics->LoadFont(DEFAULT_FONT, IBMPLEXSANS_FN);
+  pGraphics->LoadFont("IBMPlexSans", IBMPLEXSANS_FN);
+  pGraphics->LoadFont("SpaceGrotesk", SPACEGROTESK_FN);
+  pGraphics->LoadFont("SpaceMono", SPACEMONO_FN);
+  pGraphics->LoadFont("Fontaudio", FONTAUDIO_FN);
+  pGraphics->LoadFont("RemixIcon", REMIXICON_FN);
+}
+
 void DropbearLoader::BuildHeader(IGraphics* pGraphics, const EditorRects& rects)
 {
-    pGraphics->AttachCornerResizer(EUIResizerMode::Scale, false);
-    pGraphics->AttachPanelBackground(kBackgroundColor);
-    // Use iPlug's drawn text entry instead of the native Windows EDIT overlay.
-    // The native control paints white before IGraphics stores the styled colors
-    // and never invalidates itself, so dark fields can stay white with white
-    // text. The drawn control respects the colors passed to CreateTextEntry().
-    pGraphics->AttachTextEntryControl();
-
-    // Modals get keyboard handling: Escape dismisses the topmost one, Return
-    // runs its default action (save / rename / create).
-    pGraphics->SetKeyHandlerFunc([this](const IKeyPress& key, bool isUp) {
-      return HandleEditorKey(key.VK, isUp);
-    });
-    // IText styles with no explicit font use DEFAULT_FONT. Register the bundled
-    // UI face under that ID before any control is attached.
-    // IBM Plex Sans Medium is the app-wide UI font: open counters, clear
-    // letterforms and a medium stem weight stay readable at a distance.
-    // Space Grotesk still renders the wordmark; Space Mono remains registered
-    // for numeric/tabular readouts.
-    pGraphics->LoadFont(DEFAULT_FONT, IBMPLEXSANS_FN);
-    pGraphics->LoadFont("IBMPlexSans", IBMPLEXSANS_FN);
-    pGraphics->LoadFont("SpaceGrotesk", SPACEGROTESK_FN);
-    pGraphics->LoadFont("SpaceMono", SPACEMONO_FN);
-    pGraphics->LoadFont("Fontaudio", FONTAUDIO_FN);
-    pGraphics->LoadFont("RemixIcon", REMIXICON_FN);
-
-
     // A full-width header strip replaces the old main heading. It uses the
     // rects.footer's dark separation treatment, with the divider along its bottom.
     pGraphics->AttachControl(

@@ -384,6 +384,9 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     if (pGraphics->NControls() > 0)
       pGraphics->RemoveControls(0);
 
+    AttachEditorChrome(pGraphics);
+
+
     const int initialSplitMode =
       std::clamp(static_cast<int>(std::lround(GetParam(kSplitMode)->Value())), 0, 2);
     const bool initialAmpMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
@@ -391,6 +394,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
 
     const EditorRects rects(*pGraphics, pGraphics->GetBounds(), initialSplitMode, initialAmpMode, initialAmpCount);
+
     BuildHeader(pGraphics, rects);
     BuildGlobalRow(pGraphics, rects);
     BuildBandPanels(pGraphics, rects);
