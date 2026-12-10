@@ -34,70 +34,6 @@
 
 namespace
 {
-const IColor kBackgroundColor(255, 22, 24, 28);
-const IColor kPanelColor(255, 38, 41, 48);
-// Full-width footer strip: darker than the canvas so it reads as a separate
-// band without adding a raised panel or rounded corners.
-const IColor kFooterBackgroundColor(255, 10, 11, 14);
-const IColor kFooterBorderColor(255, 6, 7, 9);
-
-// Cool blue / desaturated teal / muted indigo keeps the three blocks distinct
-// without leaving the dark-blue theme.
-const IColor kBandColors[3] = {kPrimaryAccentColor, IColor(255, 44, 86, 92), IColor(255, 72, 64, 104)};
-const IColor kDisabledHeaderColor(255, 168, 168, 168);
-// Match the blue-grey used by the disabled buttons in inactive NAM blocks.
-const IColor kDisabledHeaderBackgroundColor = kButtonOffColor;
-
-const IColor kMuteColor(255, 186, 66, 66);
-const IColor kSoloColor(255, 205, 158, 48);
-// All action/mode accents now share the centre NAM header blue. The old names
-// stay in place so call sites keep describing what each button controls.
-const IColor kAutoColor = kPrimaryAccentColor;
-const IColor kPostFilterColor = kPrimaryAccentColor;
-const IColor kCompColor = kPrimaryAccentColor;
-const IColor kBypassIRColor = kPrimaryAccentColor;
-
-const IText kLabelText(UiFont::kLabel, EVAlign::Top, IColor(255, 225, 228, 234));
-const IText kValueText(UiFont::kValue, EVAlign::Bottom, kTextEntryTextColor);
-const IText kCaptionText(UiFont::kCaption, EAlign::Center, IColor(255, 178, 186, 198));
-const IText kHeaderText(UiFont::kHeader, EAlign::Center, IColor(255, 242, 244, 248));
-const IText kFlagText(UiFont::kFlag, EAlign::Center, IColor(255, 236, 238, 242));
-// Brand lockup in the top-left header strip. The wordmark is deliberately
-// all-caps so it reads as branding rather than another UI label.
-const IText kBrandText(UiFont::kBrand, IColor(255, 242, 244, 248), "SpaceGrotesk", EAlign::Near, EVAlign::Middle);
-constexpr const char* kBrandName = "DROPBEAR LOADER";
-// Slightly smaller than the flag text so a model filename fits in the button.
-const IText kModelButtonText(UiFont::kButton, EAlign::Center, IColor(255, 236, 238, 242));
-// Icon-font style for the prev/next carets. 26 px keeps a solid stroke while
-// leaving room for the taller model rows.
-const IText kArrowText(UiFont::kArrow, IColor(255, 236, 238, 242), "Fontaudio");
-// Routing glyphs use Fontaudio's dedicated mono/stereo icons.
-const IText kModeIconText(UiFont::kIcon, IColor(255, 236, 238, 242), "Fontaudio");
-// General-purpose UI glyphs (cog and modal close) come from Remix Icon.
-const IText kRemixIconText(UiFont::kIcon, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
-// Square icon buttons use a slightly larger, explicitly centered glyph so the
-// filled close-circle and cog read clearly at 26 px.
-const IText kRemixIconButtonText(UiFont::kIcon, IColor(255, 242, 244, 248), "RemixIcon", EAlign::Center, EVAlign::Middle);
-// Auto-level buttons sit beside a knob's value readout, so they are the
-// smallest squares in the UI. The magic wand reads as "normalize this".
-const IText kAutoLevelIconText(UiFont::kButton, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
-
-// The iPlug2 default indicator arc is black, which disappears on our dark
-// panels. kX1 is the knob's indicator-track color in IVStyle; we reuse it for
-// the outline-only knob face so the dial reads as a light ring.
-const IColor kKnobTrackColor(255, 116, 124, 140);
-const IColor kKnobDotColor(255, 236, 238, 242);
-
-const IVStyle kControlStyle = DEFAULT_STYLE.WithLabelText(kLabelText)
-                                .WithValueText(WithTextEntryColors(kValueText))
-                                .WithDrawShadows(false)
-                                .WithColor(kX1, kKnobTrackColor);
-
-const IVStyle kSmallControlStyle = kControlStyle
-                                     .WithLabelText(IText(UiFont::kSmallLabel, EVAlign::Top,
-                                                          IColor(255, 214, 219, 228)))
-                                     .WithValueText(WithTextEntryColors(
-                                       IText(UiFont::kSmallValue, EVAlign::Bottom, kTextEntryTextColor)));
 
 // Project-local dial look: keep iPlug2's editable-value behavior and arc, but
 // draw the knob face as an outline only and replace the radial pointer line
@@ -477,20 +413,6 @@ public:
   }
 };
 
-// Segmented selector for the split topology. Tab labels inherit the knob value
-// style (bottom-aligned for text entry), which leaves a dead band above the
-// text inside each short button; use the centred flag style instead.
-const IVStyle kTabStyle = kControlStyle.WithShowLabel(false)
-                            .WithShowValue(false)
-                            .WithValueText(kFlagText.WithVAlign(EVAlign::Middle))
-                            .WithColor(kFG, kButtonOffColor)
-                            .WithColor(kPR, kPostFilterColor)
-                            .WithColor(kFR, kPanelBorderColor)
-                            .WithDrawFrame(true)
-                            .WithRoundness(0.4f);
-
-// Two-segment mode selector: Fontaudio glyphs only, no captions.
-const IVStyle kIconTabStyle = kTabStyle.WithValueText(kModeIconText);
 
 const int kModelLabelTags[3] = {kCtrlLowModelLabel, kCtrlMidModelLabel, kCtrlHighModelLabel};
 const int kLoadTags[3] = {kCtrlLowLoad, kCtrlMidLoad, kCtrlHighLoad};

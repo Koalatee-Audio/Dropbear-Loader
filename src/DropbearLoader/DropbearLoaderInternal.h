@@ -23,9 +23,6 @@ inline const int kEqParams[3][3] = {
 inline const int kLevelParams[3] = {kLowLevel, kMidLevel, kHighLevel};
 inline const int kDriveParams[3] = {kLowDrive, kMidDrive, kHighDrive};
 
-// Neutral button fill shared by the editor chrome and the offline match UI.
-inline const IColor kButtonOffColor(255, 52, 57, 66);
-
 // Block names used by panel headers and dialog titles. Inactive panels are
 // handled separately by BlockHeaderTitle() so they read simply "DISABLED".
 inline const char* BandTitle(int band, int splitMode)
