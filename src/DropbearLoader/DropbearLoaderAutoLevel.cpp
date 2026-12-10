@@ -45,7 +45,7 @@ inline double SnapToDialGrid(double valueDb)
 }
 } // namespace
 
-DropbearLoader::AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
+AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
 {
   AutoLevelSnapshot snapshot;
 

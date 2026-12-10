@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-bool DropbearLoader::PresetSnapshot::operator==(const PresetSnapshot& other) const
+bool PresetSnapshot::operator==(const PresetSnapshot& other) const
 {
   // Parameters are step-quantised, but a value restored through
   // SetNormalized()/FromNormalized() can differ from the raw baseline value by
@@ -54,7 +54,7 @@ void DropbearLoader::RefreshPresetParamCache()
     mPresetParamCache[static_cast<size_t>(i)].store(GetParam(i)->Value(), std::memory_order_release);
 }
 
-DropbearLoader::PresetSnapshot DropbearLoader::CapturePresetSnapshot()
+PresetSnapshot DropbearLoader::CapturePresetSnapshot()
 {
   PresetSnapshot snapshot;
 
