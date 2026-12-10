@@ -403,6 +403,7 @@ FodyWeavers.xsd
 # CMake build output
 /build/
 /build-vs2022/
+/build-asan/
 /out/
 
 # User-local CMake presets
@@ -413,4 +414,3 @@ CMakeUserPresets.json
 
 # Local packaging output
 /build/installer/
-build-release.cmd

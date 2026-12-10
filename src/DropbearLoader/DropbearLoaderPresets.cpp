@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-bool DropbearLoader::PresetSnapshot::operator==(const PresetSnapshot& other) const
+bool PresetSnapshot::operator==(const PresetSnapshot& other) const
 {
   // Parameters are step-quantised, but a value restored through
   // SetNormalized()/FromNormalized() can differ from the raw baseline value by
@@ -24,8 +24,27 @@ bool DropbearLoader::PresetSnapshot::operator==(const PresetSnapshot& other) con
       return false;
   }
 
-  return models == other.models && irs == other.irs && folder == other.folder && name == other.name;
+  return models == other.models && irs == other.irs && chains == other.chains && folder == other.folder &&
+         name == other.name;
 }
+
+namespace
+{
+/**
+ * Canonical bytes for one chain description. Uses the same writer as preset
+ * saving, so "dirty" means the chain would serialize differently from what was
+ * saved, down to the IR path and every node parameter.
+ */
+std::string ChainSnapshotBytes(const EffectChainDescription& chain)
+{
+  IByteChunk chunk;
+
+  if (!StateFormat::WriteEffectChain(chunk, chain))
+    return {};
+
+  return std::string(reinterpret_cast<const char*>(chunk.GetData()), static_cast<size_t>(chunk.Size()));
+}
+} // namespace
 
 void DropbearLoader::RefreshPresetParamCache()
 {
@@ -35,7 +54,7 @@ void DropbearLoader::RefreshPresetParamCache()
     mPresetParamCache[static_cast<size_t>(i)].store(GetParam(i)->Value(), std::memory_order_release);
 }
 
-DropbearLoader::PresetSnapshot DropbearLoader::CapturePresetSnapshot() const
+PresetSnapshot DropbearLoader::CapturePresetSnapshot()
 {
   PresetSnapshot snapshot;
 
@@ -54,6 +73,27 @@ DropbearLoader::PresetSnapshot DropbearLoader::CapturePresetSnapshot() const
     for (int slot = 0; slot < kNumIRFiles; slot++)
       snapshot.irs[static_cast<size_t>(slot)] =
         mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
+  }
+
+  // FX chains are not parameters, so serialize their descriptions too. The UI
+  // mirror already contains every staged edit, so there is nothing to overlay.
+  {
+    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
+
+    for (int path = 0; path < kNumPaths; path++)
+    {
+      snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.globalPre[path]));
+      snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.globalPost[path]));
+    }
+
+    for (int b = 0; b < kNumBands; b++)
+    {
+      for (int path = 0; path < kNumPaths; path++)
+      {
+        snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.blockPre[b][path]));
+        snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.blockPost[b][path]));
+      }
+    }
   }
 
   {
@@ -91,7 +131,11 @@ void DropbearLoader::UpdatePresetDirtyState()
     dirty = !(current == mSavedPresetSnapshot);
   }
 
-  mPresetDirty.store(dirty, std::memory_order_release);
+  // The optimistic flag in MarkPresetDirty() can be wrong in both directions
+  // (a restore touches every parameter, an edit can be undone), so publish the
+  // reconciled value and refresh the star whenever it actually changed.
+  if (mPresetDirty.exchange(dirty, std::memory_order_acq_rel) != dirty)
+    mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::MarkPresetDirty()
@@ -135,6 +179,21 @@ void DropbearLoader::SetParameterValue(int paramIdx, double value)
   mApplyingForcedParam.store(false, std::memory_order_release);
 }
 
+std::vector<std::string> DropbearLoader::CachedListPresets(const std::string& folder) const
+{
+  return mPresetListCache.Get(folder, [](const std::string& key) { return PresetManager::ListPresets(key); });
+}
+
+std::vector<std::string> DropbearLoader::CachedListFolders() const
+{
+  return mPresetFolderCache.Get("", [](const std::string&) { return PresetManager::ListFolders(); });
+}
+
+std::vector<PresetItem> DropbearLoader::CachedListAllPresets() const
+{
+  return mAllPresetCache.Get("", [](const std::string&) { return PresetManager::ListAllPresets(); });
+}
+
 void DropbearLoader::RefreshPresetUi()
 {
   UpdatePresetDirtyState();
@@ -156,7 +215,7 @@ void DropbearLoader::RefreshPresetUi()
   // An unsaved New Preset can step to the first saved preset; a loaded preset
   // needs at least one sibling. A folder holding only the current preset has
   // nowhere to step, so both arrows in the grouped control stay disabled.
-  const size_t count = PresetManager::ListPresets(folder).size();
+  const size_t count = CachedListPresets(folder).size();
   const bool hasOther = count > (name.empty() ? 0u : 1u);
 
   if (mPresetNavControl)
@@ -242,7 +301,7 @@ void DropbearLoader::StepPreset(int direction)
     currentName = mPresetName;
   }
 
-  const std::vector<std::string> presets = PresetManager::ListPresets(folder);
+  const std::vector<std::string> presets = CachedListPresets(folder);
 
   if (presets.empty())
     return;
@@ -356,7 +415,9 @@ void DropbearLoader::RenamePreset(const std::string& folder,
   if (safeName == oldName)
     return;
 
-  if (PresetManager::Exists(folder, safeName))
+  const bool caseOnlyRename = PresetManager::NamesEqualCaseInsensitive(oldName, safeName);
+
+  if (!caseOnlyRename && PresetManager::Exists(folder, safeName))
   {
     ReportLoadError("Could not rename preset",
                     "A preset named \"" + safeName + "\" already exists in " +
@@ -794,13 +855,13 @@ void DropbearLoader::UpdatePresetManagerLists()
 
   if (browserFolder.empty())
   {
-    presets = PresetManager::ListAllPresets();
+    presets = CachedListAllPresets();
   }
   else
   {
-    for (const std::string& name : PresetManager::ListPresets(browserFolder))
+    for (const std::string& name : CachedListPresets(browserFolder))
       presets.push_back({browserFolder, name});
   }
 
-  mPresetPopup->SetLists(PresetManager::ListFolders(), browserFolder, presets, selectedFolder, selectedName, dirty);
+  mPresetPopup->SetLists(CachedListFolders(), browserFolder, presets, selectedFolder, selectedName, dirty);
 }

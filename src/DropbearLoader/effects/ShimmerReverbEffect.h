@@ -96,10 +96,10 @@ public:
         for (int c = 0; c < kNumCombs; c++)
         {
           Comb& comb = mComb[static_cast<size_t>(c)];
-          const double y = comb.buf[static_cast<size_t>(comb.idx)];
-          comb.filterstore = y * (1.0 - mDamping) + comb.filterstore * mDamping;
+          const double y = DspUtils::SanitizeState(comb.buf[static_cast<size_t>(comb.idx)]);
+          comb.filterstore = DspUtils::SanitizeState(y * (1.0 - mDamping) + comb.filterstore * mDamping);
           comb.buf[static_cast<size_t>(comb.idx)] =
-            input + shimmerFb * shimmer + comb.filterstore * mFeedback[static_cast<size_t>(c)];
+            DspUtils::SanitizeState(input + shimmerFb * shimmer + comb.filterstore * mFeedback[static_cast<size_t>(c)]);
           comb.idx++;
           if (comb.idx >= comb.size)
             comb.idx = 0;
@@ -110,9 +110,9 @@ public:
         for (int a = 0; a < kNumAllpasses; a++)
         {
           Allpass& ap = mAllpass[static_cast<size_t>(a)];
-          const double bufout = ap.buf[static_cast<size_t>(ap.idx)];
+          const double bufout = DspUtils::SanitizeState(ap.buf[static_cast<size_t>(ap.idx)]);
           const double y = -out + bufout;
-          ap.buf[static_cast<size_t>(ap.idx)] = out + bufout * 0.5;
+          ap.buf[static_cast<size_t>(ap.idx)] = DspUtils::SanitizeState(out + bufout * 0.5);
           ap.idx++;
           if (ap.idx >= ap.size)
             ap.idx = 0;
@@ -121,7 +121,7 @@ public:
 
         // Octave-up stage feeding the comb inputs on the next sample.
         const double up = hp.HighPass(lp.LowPass(std::fabs(out), upLpCoeff), upHpCoeff);
-        shimmerFb = std::tanh(up * 3.0) * 0.5;
+        shimmerFb = DspUtils::SanitizeState(std::tanh(up * 3.0) * 0.5);
 
         out = tone.LowPass(out, toneCoeff);
         buf[i] = static_cast<iplug::sample>(input + out * amount);

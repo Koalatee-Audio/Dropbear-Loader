@@ -5,13 +5,13 @@
 // every UI header as an umbrella.
 
 #include "UiStyle.h"
+#include "UiModal.h"
 
-class SettingsPopupControl final : public IContainerBase
+class SettingsPopupControl final : public ModalPopupControl
 {
 public:
   SettingsPopupControl(const IRECT& bounds, const IRECT& panelBounds, const char* title, AttachFunc attachFunc)
-  : IContainerBase(bounds)
-  , mPanelBounds(panelBounds)
+  : ModalPopupControl(bounds, panelBounds)
   {
     SetIgnoreMouse(false);
     mAttachFunc = std::move(attachFunc);
@@ -48,9 +48,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    g.FillRect(IColor(150, 8, 10, 14), mRECT);
-    g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
-    g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
+    DrawChrome(g);
 
     const IText title(UiFont::kPopupTitle, mTitleAlign, COLOR_WHITE);
     g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + mTitleLeftInset, mPanelBounds.T + 10.f,
@@ -80,7 +78,6 @@ public:
   }
 
 private:
-  IRECT mPanelBounds;
   WDL_String mTitle;
   float mTitleRightInset = 44.f;
   float mTitleLeftInset = 8.f;

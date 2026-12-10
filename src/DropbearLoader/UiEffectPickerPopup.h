@@ -4,10 +4,13 @@
 // Split out of the former monolithic UiControls.h; UiControls.h includes
 // every UI header as an umbrella.
 
+#include "IconsFontRemix.h"
 #include "UiStyle.h"
 #include "UiButtons.h"
+#include "UiModal.h"
+#include "UiPresetControls.h"
 
-class FxEffectPickerPopupControl final : public IContainerBase
+class FxEffectPickerPopupControl final : public ModalPopupControl
 {
 public:
   struct EffectItem
@@ -29,8 +32,7 @@ public:
   };
 
   FxEffectPickerPopupControl(const IRECT& bounds, const IRECT& panelBounds, Actions actions)
-  : IContainerBase(bounds)
-  , mPanelBounds(panelBounds)
+  : ModalPopupControl(bounds, panelBounds)
   , mActions(std::move(actions))
   {
     SetIgnoreMouse(false);
@@ -55,9 +57,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    g.FillRect(IColor(150, 8, 10, 14), mRECT);
-    g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
-    g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
+    DrawChrome(g);
 
     const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, "ADD EFFECT", IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f,
@@ -233,13 +233,19 @@ private:
 
   std::size_t EffectCount() const { return SelectedEffects().size(); }
 
+  IRECT CategoryRowRect(int row) const
+  {
+    return IRECT(mCategoryList.L, mCategoryList.T + static_cast<float>(row) * kRowHeight,
+                 mCategoryList.R, mCategoryList.T + static_cast<float>(row + 1) * kRowHeight);
+  }
+
   int CategoryRowAt(float x, float y) const
   {
     if (!mCategoryList.Contains(x, y))
       return -1;
 
-    const int row = static_cast<int>((y - mCategoryList.T) / kRowHeight);
-    return (row >= 0 && row < kRows && row < static_cast<int>(mCategories.size())) ? row : -1;
+    return PresetList::RowForY(y, mCategoryList.T, kRowHeight, 0, kRows,
+                               static_cast<std::size_t>(mCategories.size()));
   }
 
   RowPress RowHitAt(float x, float y) const
@@ -300,8 +306,7 @@ private:
 
     // Same close control as the presets browser.
     AddChildControl(new ActionButtonControl(
-      IRECT(panel.R - 36.f, panel.T + 8.f, panel.R - 12.f, panel.T + 32.f),
-      [this](IControl*) { Hide(true); }, ICON_RI_CLOSE_FILL, kPresetButtonOffColor,
+      CloseButtonRect(), [this](IControl*) { Hide(true); }, ICON_RI_CLOSE_FILL, kPresetButtonOffColor,
       kPresetCloseIconText, false));
   }
 
@@ -314,8 +319,7 @@ private:
     for (int row = 0; row < kRows && row < static_cast<int>(mCategories.size()); row++)
     {
       const Category& category = mCategories[static_cast<size_t>(row)];
-      const IRECT cell(mCategoryList.L, mCategoryList.T + row * kRowHeight,
-                       mCategoryList.R, mCategoryList.T + (row + 1) * kRowHeight);
+      const IRECT cell = CategoryRowRect(row);
 
       if (row == mSelected)
         g.FillRoundRect(kPresetSelectedFillColor, IRECT(cell.L, cell.T + 1.f, cell.R - 2.f, cell.B - 1.f), 3.f);
@@ -361,7 +365,6 @@ private:
     DrawPresetScrollbar(g, mEffectList, mFirst, kRows, items.size());
   }
 
-  IRECT mPanelBounds;
   IRECT mCategoryHeader;
   IRECT mEffectHeader;
   IRECT mCategoryList;

@@ -23,9 +23,6 @@ inline const int kEqParams[3][3] = {
 inline const int kLevelParams[3] = {kLowLevel, kMidLevel, kHighLevel};
 inline const int kDriveParams[3] = {kLowDrive, kMidDrive, kHighDrive};
 
-// Neutral button fill shared by the editor chrome and the offline match UI.
-inline const IColor kButtonOffColor(255, 52, 57, 66);
-
 // Block names used by panel headers and dialog titles. Inactive panels are
 // handled separately by BlockHeaderTitle() so they read simply "DISABLED".
 inline const char* BandTitle(int band, int splitMode)
@@ -77,4 +74,36 @@ inline void ScaleBlock(iplug::sample* buffer, int nFrames, iplug::sample gain)
 
   for (int i = 0; i < nFrames; i++)
     buffer[i] *= gain;
+}
+
+/**
+ * Model -> gain -> NAM EQ -> optional post filter, in the exact order the live
+ * path uses. Both ProcessBlock and the offline auto-level render call this so
+ * the stages cannot drift apart. Drive and output level stay with the caller.
+ *
+ * \p applyNamGain runs between the model and the EQ (a smoothed gain live, a
+ * plain scale offline). \p setEqGains is false when the caller already updated
+ * the EQ coefficients for this block.
+ */
+template <typename ApplyNamGain>
+inline void ProcessBandModelStage(iplug::sample* buffer, int nFrames, NamChain& model, ToneEq& eq,
+                                  BandSplitter* pSplitter, int block, bool hasModel, bool postFilter,
+                                  ApplyNamGain&& applyNamGain, double eqLowDb, double eqMidDb, double eqHighDb,
+                                  bool setEqGains)
+{
+  if (hasModel)
+    model.ProcessModel(buffer, nFrames);
+
+  applyNamGain();
+
+  if (hasModel)
+  {
+    if (setEqGains)
+      eq.SetGains(eqLowDb, eqMidDb, eqHighDb);
+
+    eq.Process(buffer, nFrames);
+  }
+
+  if (postFilter && pSplitter != nullptr)
+    pSplitter->ProcessPostFilter(block, buffer, buffer, nFrames);
 }

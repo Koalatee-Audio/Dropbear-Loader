@@ -19,9 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-The brand assets in assets/logo/ and the brand artwork in
-src/DropbearLoader/resources/ (the *.ico files and dropbear-logo*.png) are not
-licensed under this MIT License. See assets/logo/LICENSE.txt.

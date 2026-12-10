@@ -70,6 +70,17 @@ inline double DbToAmp(double db)
   return std::pow(10.0, db / 20.0);
 }
 
+/**
+ * Flushes denormals and recovers from NaN/Inf in a feedback or envelope state.
+ * A non-finite value would otherwise latch forever in a recursive path.
+ */
+inline double SanitizeState(double value)
+{
+  if (!std::isfinite(value) || std::abs(value) < 1e-30)
+    return 0.0;
+  return value;
+}
+
 /** One-pole low-pass state with a matching high-pass tap. */
 struct OnePole
 {
@@ -79,7 +90,7 @@ struct OnePole
 
   double LowPass(double x, double coeff)
   {
-    z += (x - z) * coeff;
+    z = SanitizeState(z + (x - z) * coeff);
     return z;
   }
 

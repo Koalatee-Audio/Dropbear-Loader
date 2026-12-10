@@ -74,29 +74,20 @@ struct TempoDigitalDelayParams
 class SimpleDelayLine
 {
 public:
+  // The plugin runs these effects mono or stereo; sizing for both in Reset()
+  // keeps Process() allocation-free.
+  static constexpr int kMaxChannels = 2;
+
   void Reset(double sampleRate)
   {
     mSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
     const int capacity = static_cast<int>(std::ceil(static_cast<double>(DelayDsp::kMaxDelayMs) * 0.001 * mSampleRate)) + 4;
     mCapacity = std::max(4, capacity);
-    mBuffers.clear();
-    mWritePos.clear();
-    mFeedbackLp.clear();
-  }
-
-  void EnsureBuffers(int numBuffers)
-  {
-    if (numBuffers < 0) return;
-    if (static_cast<int>(mBuffers.size()) >= numBuffers) return;
-    const int old = static_cast<int>(mBuffers.size());
-    mBuffers.resize(static_cast<size_t>(numBuffers));
-    mWritePos.resize(static_cast<size_t>(numBuffers), 0);
-    mFeedbackLp.resize(static_cast<size_t>(numBuffers), 0.0);
-    for (int b = old; b < numBuffers; b++)
-    {
-      mBuffers[static_cast<size_t>(b)].assign(static_cast<size_t>(mCapacity), iplug::sample(0));
-      mWritePos[static_cast<size_t>(b)] = 0;
-    }
+    mBuffers.resize(kMaxChannels);
+    mWritePos.assign(kMaxChannels, 0);
+    mFeedbackLp.assign(kMaxChannels, 0.0);
+    for (auto& buffer : mBuffers)
+      buffer.assign(static_cast<size_t>(mCapacity), iplug::sample(0));
   }
 
   void Flush()
@@ -111,7 +102,7 @@ public:
   void Process(iplug::sample** buffers, int numBuffers, int nFrames, double delayMs, double feedback, double level)
   {
     if (buffers == nullptr || numBuffers <= 0 || nFrames <= 0) return;
-    EnsureBuffers(numBuffers);
+    numBuffers = std::min(numBuffers, static_cast<int>(mBuffers.size()));
     if (mCapacity < 2) return;
 
     delayMs = std::clamp(delayMs, 0.0, static_cast<double>(DelayDsp::kMaxDelayMs));
@@ -154,7 +145,7 @@ public:
                     double feedback, double level, double toneHz)
   {
     if (buffers == nullptr || numBuffers <= 0 || nFrames <= 0) return;
-    EnsureBuffers(numBuffers);
+    numBuffers = std::min(numBuffers, static_cast<int>(mBuffers.size()));
     if (mCapacity < 2) return;
 
     delayMs = std::clamp(delayMs, 0.0, static_cast<double>(DelayDsp::kMaxDelayMs));

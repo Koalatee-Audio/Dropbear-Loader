@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "IEffect.h"
+#include "DspUtils.h"
 
 enum class BasicReverbMode : int
 {
@@ -52,6 +53,7 @@ public:
   {
     mSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
     InitDelays();
+    UpdateModeParams();
     Flush();
   }
 
@@ -65,9 +67,14 @@ public:
 
   void SetParams(const BasicReverbParams& p)
   {
+    const bool modeChanged = p.mode != mParams.mode;
     mParams = p;
     // Recalc feedback/damping when mode changes
     UpdateModeParams();
+    // Mode changes the comb/allpass lengths. Buffers are pre-sized in Reset(),
+    // so this only reconfigures them - no allocation in the audio callback.
+    if (modeChanged)
+      ApplyModeDelays();
   }
 
   const BasicReverbParams& Params() const { return mParams; }
@@ -92,9 +99,10 @@ public:
         for (int c = 0; c < kNumCombs; c++)
         {
           Comb& comb = mComb[static_cast<size_t>(c)];
-          const double y = comb.buf[static_cast<size_t>(comb.idx)];
-          comb.filterstore = y * (1.0 - mDamping) + comb.filterstore * mDamping;
-          comb.buf[static_cast<size_t>(comb.idx)] = input + comb.filterstore * mFeedback[c];
+          const double y = DspUtils::SanitizeState(comb.buf[static_cast<size_t>(comb.idx)]);
+          comb.filterstore = DspUtils::SanitizeState(y * (1.0 - mDamping) + comb.filterstore * mDamping);
+          comb.buf[static_cast<size_t>(comb.idx)] =
+            DspUtils::SanitizeState(input + comb.filterstore * mFeedback[c]);
           comb.idx++;
           if (comb.idx >= comb.size) comb.idx = 0;
           out += y;
@@ -104,9 +112,9 @@ public:
         for (int a = 0; a < kNumAllpasses; a++)
         {
           Allpass& ap = mAllpass[static_cast<size_t>(a)];
-          const double bufout = ap.buf[static_cast<size_t>(ap.idx)];
+          const double bufout = DspUtils::SanitizeState(ap.buf[static_cast<size_t>(ap.idx)]);
           const double y = -out + bufout;
-          ap.buf[static_cast<size_t>(ap.idx)] = out + bufout * 0.5;
+          ap.buf[static_cast<size_t>(ap.idx)] = DspUtils::SanitizeState(out + bufout * 0.5);
           ap.idx++;
           if (ap.idx >= ap.size) ap.idx = 0;
           out = y;
@@ -127,9 +135,26 @@ private:
   void InitDelays()
   {
     const double sr = mSampleRate;
-    // Base delay lengths (in samples) tuned roughly per mode
+    // Capacity for the longest mode (Hall), so switching modes never resizes.
+    const int maxComb = std::max(8, static_cast<int>(sr * 0.0741) + 4);
+    const int maxAp = std::max(8, static_cast<int>(sr * 0.0051) + 4);
+
+    for (auto& c : mComb)
+      c.buf.assign(static_cast<size_t>(maxComb), 0.0);
+    for (auto& a : mAllpass)
+      a.buf.assign(static_cast<size_t>(maxAp), 0.0);
+
+    ApplyModeDelays();
+  }
+
+  // Sets each comb/allpass logical length for the current mode and clears the
+  // active region. Allocation-free once InitDelays() has sized the buffers.
+  void ApplyModeDelays()
+  {
+    const double sr = mSampleRate;
     int combSizes[kNumCombs];
     int apSizes[kNumAllpasses];
+
     if (mParams.mode == BasicReverbMode::Spring)
     {
       combSizes[0] = static_cast<int>(sr * 0.0297);
@@ -138,7 +163,6 @@ private:
       combSizes[3] = static_cast<int>(sr * 0.0437);
       apSizes[0] = static_cast<int>(sr * 0.0050);
       apSizes[1] = static_cast<int>(sr * 0.0017);
-      mDamping = 0.7;
     }
     else if (mParams.mode == BasicReverbMode::Plate)
     {
@@ -148,7 +172,6 @@ private:
       combSizes[3] = static_cast<int>(sr * 0.0389);
       apSizes[0] = static_cast<int>(sr * 0.0047);
       apSizes[1] = static_cast<int>(sr * 0.0015);
-      mDamping = 0.5;
     }
     else if (mParams.mode == BasicReverbMode::Room)
     {
@@ -158,7 +181,6 @@ private:
       combSizes[3] = static_cast<int>(sr * 0.0257);
       apSizes[0] = static_cast<int>(sr * 0.0031);
       apSizes[1] = static_cast<int>(sr * 0.0011);
-      mDamping = 0.8;
     }
     else if (mParams.mode == BasicReverbMode::Chamber)
     {
@@ -168,7 +190,6 @@ private:
       combSizes[3] = static_cast<int>(sr * 0.0503);
       apSizes[0] = static_cast<int>(sr * 0.0043);
       apSizes[1] = static_cast<int>(sr * 0.0017);
-      mDamping = 0.6;
     }
     else // Hall
     {
@@ -178,20 +199,27 @@ private:
       combSizes[3] = static_cast<int>(sr * 0.0741);
       apSizes[0] = static_cast<int>(sr * 0.0051);
       apSizes[1] = static_cast<int>(sr * 0.0019);
-      mDamping = 0.3;
     }
+
     for (int c = 0; c < kNumCombs; c++)
     {
-      mComb[c].size = std::max(8, combSizes[c]);
-      mComb[c].buf.assign(static_cast<size_t>(mComb[c].size), 0.0);
-      mComb[c].idx = 0;
-      mComb[c].filterstore = 0.0;
+      Comb& comb = mComb[static_cast<size_t>(c)];
+      if (comb.buf.empty())
+        continue;
+      comb.size = std::clamp(std::max(8, combSizes[c]), 8, static_cast<int>(comb.buf.size()));
+      comb.idx = 0;
+      comb.filterstore = 0.0;
+      std::fill(comb.buf.begin(), comb.buf.begin() + comb.size, 0.0);
     }
+
     for (int a = 0; a < kNumAllpasses; a++)
     {
-      mAllpass[a].size = std::max(8, apSizes[a]);
-      mAllpass[a].buf.assign(static_cast<size_t>(mAllpass[a].size), 0.0);
-      mAllpass[a].idx = 0;
+      Allpass& ap = mAllpass[static_cast<size_t>(a)];
+      if (ap.buf.empty())
+        continue;
+      ap.size = std::clamp(std::max(8, apSizes[a]), 8, static_cast<int>(ap.buf.size()));
+      ap.idx = 0;
+      std::fill(ap.buf.begin(), ap.buf.begin() + ap.size, 0.0);
     }
   }
 

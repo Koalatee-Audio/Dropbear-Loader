@@ -43,14 +43,10 @@ public:
     const int capacity = mBaseSamples + mWindowSamples + 4;
     for (auto& ring : mRing)
       ring.assign(static_cast<size_t>(capacity), iplug::sample(0));
-    mWrite = {0, 0};
-    mPhase = {{{0.0, 0.5}, {0.0, 0.5}}};
-    for (auto& lp : mUpLp) lp.Reset();
-    for (auto& hp : mUpHp) hp.Reset();
-    for (auto& tone : mTone) tone.Reset();
+    ClearState();
   }
 
-  void Flush() override { Reset(mSampleRate, 0); }
+  void Flush() override { ClearState(); }
 
   void SetParams(const OctaverParams& p) { mParams = p; }
   const OctaverParams& Params() const { return mParams; }
@@ -116,6 +112,19 @@ public:
   }
 
 private:
+  // Clears DSP state without resizing anything, so Flush() is safe in the
+  // audio callback.
+  void ClearState()
+  {
+    for (auto& ring : mRing)
+      std::fill(ring.begin(), ring.end(), iplug::sample(0));
+    mWrite = {0, 0};
+    mPhase = {{{0.0, 0.5}, {0.0, 0.5}}};
+    for (auto& lp : mUpLp) lp.Reset();
+    for (auto& hp : mUpHp) hp.Reset();
+    for (auto& tone : mTone) tone.Reset();
+  }
+
   /** Fractional read \p delay samples behind the current write position. */
   static double ReadDelayed(const std::vector<iplug::sample>& ring, int write, double delay)
   {

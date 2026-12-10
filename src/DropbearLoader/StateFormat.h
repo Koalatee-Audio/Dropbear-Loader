@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -27,13 +28,18 @@ namespace StateFormat
 {
 constexpr int kStateMagic = 0x44424C52; // 'DBLR'
 constexpr int kStateVersion = 3;
-constexpr int kMinMigratableVersion = 3;
 
 // Must equal DropbearLoader::kNumParams (checked with a static_assert there).
 constexpr int kNumParams = 62;
 
 constexpr int kNumModelPaths = 3;
 constexpr int kNumIRPaths = 3;
+
+// Trailing layout tag: magic, parameter count, chain count. Readers only
+// verify it when the magic is present, so existing v3 chunks (and host chunks
+// with trailing data) keep loading while a mismatched build is rejected.
+constexpr int kLayoutTagMagic = 0x4C41594F; // 'LAYO'
+constexpr int kEffectChainCount = 24;
 
 inline bool WriteHeader(iplug::IByteChunk& chunk)
 {
@@ -64,6 +70,10 @@ inline bool ReadDouble(iplug::IByteChunk& chunk, int& pos, double& value)
 {
   const int nextPos = chunk.Get(&value, pos);
   if (nextPos < 0)
+    return false;
+  // A hostile or corrupt chunk must not push NaN/Inf into the DSP: NaN latches
+  // smoothers and derives out-of-range delay indices.
+  if (!std::isfinite(value))
     return false;
   pos = nextPos;
   return true;
@@ -109,6 +119,9 @@ inline bool ReadInt(iplug::IByteChunk& chunk, int& pos, int& value)
   return true;
 }
 
+/** Enum ids are validated, never clamped into a different effect. */
+inline bool IsEnumId(int value, int count) { return value >= 0 && value < count; }
+
 inline bool WriteBool(iplug::IByteChunk& chunk, bool value)
 {
   int v = value ? 1 : 0;
@@ -126,7 +139,8 @@ inline bool ReadBool(iplug::IByteChunk& chunk, int& pos, bool& value)
   return true;
 }
 
-inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
+template <typename Chain>
+inline bool WriteEffectChain(iplug::IByteChunk& chunk, const Chain& chain)
 {
   if (!WriteBool(chunk, chain.enabled)) return false;
   if (!WriteDouble(chunk, chain.outputGainDb)) return false;
@@ -314,7 +328,8 @@ inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
   return true;
 }
 
-inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& chain)
+template <typename Chain>
+inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
 {
   if (!ReadBool(chunk, pos, chain.enabled)) return false;
   double outputGainDb = 0.0;
@@ -322,6 +337,11 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
   chain.outputGainDb = std::clamp(outputGainDb, -24.0, 24.0);
   int count = 0;
   if (!ReadInt(chunk, pos, count) || count < 0) return false;
+  // Validate the count against the bytes actually left before reserving: a
+  // tiny hostile file can otherwise claim INT_MAX nodes and throw bad_alloc.
+  // Every node stores at least a type, an enabled flag and one parameter.
+  constexpr int kMinNodeBytes = static_cast<int>(sizeof(int) * 2 + sizeof(double));
+  if (count > (chunk.Size() - pos) / kMinNodeBytes) return false;
   chain.nodes.clear();
   chain.nodes.reserve(static_cast<size_t>(count));
   for (int i = 0; i < count; i++)
@@ -360,8 +380,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
     {
       TempoDigitalDelayParams tp;
       int sub = 0;
-      if (!ReadInt(chunk, pos, sub)) return false;
-      tp.subdivision = static_cast<DelaySubdivision>(std::clamp(sub, 0, 4));
+      if (!ReadInt(chunk, pos, sub) || !IsEnumId(sub, 5)) return false;
+      tp.subdivision = static_cast<DelaySubdivision>(sub);
       if (!ReadDouble(chunk, pos, tp.feedback)) return false;
       if (!ReadDouble(chunk, pos, tp.level)) return false;
       chain.nodes.push_back(MakeEffectNode(tp, en));
@@ -370,8 +390,7 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
     {
       BasicReverbParams brp;
       int mode = 0;
-      if (!ReadInt(chunk, pos, mode)) return false;
-      mode = std::clamp(mode, 0, 4);
+      if (!ReadInt(chunk, pos, mode) || !IsEnumId(mode, 5)) return false;
       brp.mode = static_cast<BasicReverbMode>(mode);
       if (!ReadDouble(chunk, pos, brp.reverb)) return false;
       brp.reverb = std::clamp(brp.reverb, 0.0, 1.0);
@@ -420,8 +439,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       if (!ReadDouble(chunk, pos, p.mix)) return false;
       if (!ReadDouble(chunk, pos, p.level)) return false;
       int model = 0;
-      if (!ReadInt(chunk, pos, model)) return false;
-      p.model = static_cast<SaturationModel>(std::clamp(model, 0, 3));
+      if (!ReadInt(chunk, pos, model) || !IsEnumId(model, 4)) return false;
+      p.model = static_cast<SaturationModel>(model);
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else if (t == static_cast<int>(EffectType::BassSaturation))
@@ -450,8 +469,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       if (!ReadDouble(chunk, pos, p.feedback)) return false;
       if (!ReadDouble(chunk, pos, p.mix)) return false;
       int stages = 1;
-      if (!ReadInt(chunk, pos, stages)) return false;
-      p.stages = static_cast<double>(std::clamp(stages, 0, 3));
+      if (!ReadInt(chunk, pos, stages) || !IsEnumId(stages, 4)) return false;
+      p.stages = static_cast<double>(stages);
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else if (t == static_cast<int>(EffectType::Tremolo))
@@ -461,10 +480,10 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       if (!ReadDouble(chunk, pos, p.depth)) return false;
       int shape = 0;
       int stereo = 0;
-      if (!ReadInt(chunk, pos, shape)) return false;
-      if (!ReadInt(chunk, pos, stereo)) return false;
-      p.shape = static_cast<double>(std::clamp(shape, 0, 2));
-      p.stereo = static_cast<double>(std::clamp(stereo, 0, 1));
+      if (!ReadInt(chunk, pos, shape) || !IsEnumId(shape, 3)) return false;
+      if (!ReadInt(chunk, pos, stereo) || !IsEnumId(stereo, 2)) return false;
+      p.shape = static_cast<double>(shape);
+      p.stereo = static_cast<double>(stereo);
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else if (t == static_cast<int>(EffectType::EnvelopeFilter))
@@ -474,8 +493,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       if (!ReadDouble(chunk, pos, p.q)) return false;
       if (!ReadDouble(chunk, pos, p.range)) return false;
       int direction = 0;
-      if (!ReadInt(chunk, pos, direction)) return false;
-      p.direction = static_cast<double>(std::clamp(direction, 0, 1));
+      if (!ReadInt(chunk, pos, direction) || !IsEnumId(direction, 2)) return false;
+      p.direction = static_cast<double>(direction);
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else if (t == static_cast<int>(EffectType::AnalogDelay))
@@ -547,8 +566,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
       if (!ReadDouble(chunk, pos, p.attackMs)) return false;
       if (!ReadDouble(chunk, pos, p.releaseMs)) return false;
       int ratio = 0;
-      if (!ReadInt(chunk, pos, ratio)) return false;
-      p.ratio = static_cast<double>(std::clamp(ratio, 0, 3));
+      if (!ReadInt(chunk, pos, ratio) || !IsEnumId(ratio, 4)) return false;
+      p.ratio = static_cast<double>(ratio);
       if (!ReadDouble(chunk, pos, p.mix)) return false;
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
@@ -576,13 +595,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
   return true;
 }
 
-struct ChainSet
-{
-  EffectChain globalPre[3];
-  EffectChain globalPost[3];
-  EffectChain blockPre[3][3];
-  EffectChain blockPost[3][3];
-};
+// Descriptions only: the state format never carries runtime DSP instances.
+using ChainSet = FxChainSet;
 
 inline bool WriteState(iplug::IByteChunk& chunk,
                        const double* params,
@@ -608,6 +622,9 @@ inline bool WriteState(iplug::IByteChunk& chunk,
   for (int b = 0; b < 3; b++)
     for (int path = 0; path < 3; path++)
       if (!WriteEffectChain(chunk, chains.blockPost[b][path])) return false;
+  if (!WriteInt(chunk, kLayoutTagMagic)) return false;
+  if (!WriteInt(chunk, kNumParams)) return false;
+  if (!WriteInt(chunk, kEffectChainCount)) return false;
   return true;
 }
 
@@ -627,15 +644,47 @@ inline int ReadState(iplug::IByteChunk& chunk,
   if (version != kStateVersion)
     return -1;
 
-  for (int i = 0; i < kNumParams; i++)
-    if (!ReadDouble(chunk, pos, params[i])) return -1;
-  for (auto& p : modelPaths) if (!ReadString(chunk, pos, p)) return -1;
-  for (auto& p : irPaths) if (!ReadString(chunk, pos, p)) return -1;
-  for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPre[path])) return -1;
-  for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPost[path])) return -1;
-  for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPre[b][path])) return -1;
-  for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPost[b][path])) return -1;
-  return pos;
+  try
+  {
+    for (int i = 0; i < kNumParams; i++)
+      if (!ReadDouble(chunk, pos, params[i])) return -1;
+    for (auto& p : modelPaths) if (!ReadString(chunk, pos, p)) return -1;
+    for (auto& p : irPaths) if (!ReadString(chunk, pos, p)) return -1;
+    for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPre[path])) return -1;
+    for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPost[path])) return -1;
+    for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPre[b][path])) return -1;
+    for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPost[b][path])) return -1;
+
+    // Optional trailing layout tag (see kLayoutTagMagic). Absent in older
+    // chunks and in host payloads with extra data, so only verify a real tag.
+    const int remaining = chunk.Size() - pos;
+
+    if (remaining >= static_cast<int>(sizeof(int)))
+    {
+      int tagPos = pos;
+      int magic = 0;
+
+      if (ReadInt(chunk, tagPos, magic) && magic == kLayoutTagMagic)
+      {
+        int taggedParams = 0;
+        int taggedChains = 0;
+
+        // A tag cut short is a truncated chunk, not host padding.
+        if (remaining < static_cast<int>(sizeof(int) * 3)) return -1;
+        if (!ReadInt(chunk, tagPos, taggedParams) || taggedParams != kNumParams) return -1;
+        if (!ReadInt(chunk, tagPos, taggedChains) || taggedChains != kEffectChainCount) return -1;
+        pos = tagPos;
+      }
+    }
+
+    return pos;
+  }
+  catch (...)
+  {
+    // Allocation or container failures from a malformed chunk must not escape
+    // into the host's state-restore callback.
+    return -1;
+  }
 }
 
 } // namespace StateFormat

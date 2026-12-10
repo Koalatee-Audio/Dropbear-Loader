@@ -4,6 +4,7 @@
 // Split out of the former monolithic UiControls.h; UiControls.h includes
 // every UI header as an umbrella.
 
+#include "IconsFontRemix.h"
 #include "UiStyle.h"
 
 class FlagButtonControl final : public IControl
@@ -14,7 +15,7 @@ public:
   : IControl(bounds, paramIdx)
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   {
     mText = textStyle;
     mText.mVAlign = EVAlign::Middle;
@@ -72,7 +73,7 @@ public:
   : IControl(bounds, paramIdx)
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   {
     mText = textStyle;
     mText.mVAlign = EVAlign::Middle;
@@ -332,7 +333,7 @@ private:
 
   IColor mOnColor;
   IColor mOffColor;
-  IColor mBorderColor = IColor(190, 12, 14, 18);
+  IColor mBorderColor = kPanelBorderColor;
   IText mText;
   IText mModeIconText;
   IText mWidenIconText;
@@ -346,18 +347,20 @@ private:
   bool mCanWiden = false;
   bool mCanEditDelay = false;
 };
-class FooterSplitMethodControl final : public IControl
+/**
+ * Shared segment strip: a label followed by a row of joined segments with
+ * rounded outer corners. Subclasses provide the labels and what a segment
+ * means; geometry, drawing and press handling live here.
+ */
+class SegmentStripControl : public IControl
 {
 public:
-  static constexpr int kAlignmentValIdx = 0;
-  static constexpr int kNumMethods = 3;
-
-  FooterSplitMethodControl(const IRECT& bounds, int alignmentIdx, const char* const* methodLabels,
-                           const IText& textStyle, const IColor& onColor, const IColor& offColor)
-  : IControl(bounds, {alignmentIdx})
+  SegmentStripControl(const IRECT& bounds, const std::initializer_list<int>& paramIdx, const IText& textStyle,
+                       const IColor& onColor, const IColor& offColor)
+  : IControl(bounds, paramIdx)
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   {
     mText = textStyle;
     mText.mAlign = EAlign::Center;
@@ -366,24 +369,20 @@ public:
     mLabelText = textStyle;
     mLabelText.mAlign = EAlign::Near;
     mLabelText.mFGColor = COLOR_WHITE;
-
-    for (int i = 0; i < kNumMethods; i++)
-      mMethodLabels[i].Set(methodLabels[i]);
   }
 
   void Draw(IGraphics& g) override
   {
     constexpr float kRadius = 4.f;
     const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
-    const int selected = GetSelectedMethod();
+    const int segments = NumSegments();
 
     UpdateSizes(g);
-    g.DrawText(mLabelText, "BAND SPLIT", LabelRect(), pBlend);
+    g.DrawText(mLabelText, StripLabel(), LabelRect(), pBlend);
 
-    for (int i = 0; i < kNumMethods; i++)
+    for (int i = 0; i < segments; i++)
     {
       const IRECT r = SegmentRect(i);
-      const bool active = i == selected;
       float tl = 0.f;
       float tr = 0.f;
       float bl = 0.f;
@@ -394,21 +393,21 @@ public:
         tl = kRadius;
         bl = kRadius;
       }
-      if (i == kNumMethods - 1)
+      if (i == segments - 1)
       {
         tr = kRadius;
         br = kRadius;
       }
 
-      g.FillRoundRect(active ? mOnColor : mOffColor, r, tl, tr, bl, br, pBlend);
+      g.FillRoundRect(IsSegmentActive(i) ? mOnColor : mOffColor, r, tl, tr, bl, br, pBlend);
 
       if (i > 0)
         g.DrawLine(mBorderColor, r.L, mRECT.T + 2.f, r.L, mRECT.B - 2.f, pBlend, 1.f);
 
-      g.DrawText(mText, mMethodLabels[i].Get(), r, pBlend);
+      g.DrawText(mText, SegmentLabel(i), r, pBlend);
     }
 
-    g.DrawRoundRect(mBorderColor, FramedButtonRect(MethodRect()), kRadius, pBlend, 1.f);
+    g.DrawRoundRect(mBorderColor, FramedButtonRect(StripRect()), kRadius, pBlend, 1.f);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -440,8 +439,7 @@ public:
       return;
     }
 
-    if (const IParam* pParam = GetParam(kAlignmentValIdx))
-      SetValueFromUserInput(pParam->ToNormalized(pressed), kAlignmentValIdx);
+    ActivateSegment(pressed);
   }
 
   void OnMouseOut() override
@@ -450,204 +448,36 @@ public:
     mPressedSegment = -1;
   }
 
-  int GetValIdxForPos(float x, float y) const override
-  {
-    return kAlignmentValIdx;
-  }
+  int GetValIdxForPos(float x, float y) const override { return ValIdxForPos(x, y); }
+
+protected:
+  virtual int NumSegments() const = 0;
+  virtual const char* StripLabel() const = 0;
+  virtual const char* SegmentLabel(int segment) const = 0;
+  virtual bool IsSegmentActive(int segment) const = 0;
+  virtual void ActivateSegment(int segment) = 0;
+  virtual int ValIdxForPos(float x, float y) const { return GetSegmentForPoint(x, y); }
 
 private:
   void UpdateSizes(IGraphics& g)
   {
-    mLabelWidth = FooterLabelWidth(g, mLabelText, "BAND SPLIT");
+    mLabelWidth = FooterLabelWidth(g, mLabelText, StripLabel());
 
     float maxLabelWidth = 0.f;
 
-    for (int i = 0; i < kNumMethods; i++)
+    for (int i = 0; i < NumSegments(); i++)
     {
       IRECT measured;
-      g.MeasureText(mText, mMethodLabels[i].Get(), measured);
+      g.MeasureText(mText, SegmentLabel(i), measured);
       maxLabelWidth = std::max(maxLabelWidth, measured.W());
     }
 
-    mStripWidth = (maxLabelWidth + kFooterSegmentTextPadding * 2.f) * kNumMethods;
+    mStripWidth = (maxLabelWidth + kFooterSegmentTextPadding * 2.f) * static_cast<float>(NumSegments());
   }
 
-  float LabelWidth() const
-  {
-    return std::min(mLabelWidth, mRECT.W() * 0.5f);
-  }
+  float LabelWidth() const { return std::min(mLabelWidth, mRECT.W() * 0.5f); }
 
-  IRECT LabelRect() const
-  {
-    return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth(), mRECT.B);
-  }
-
-  IRECT MethodRect() const
-  {
-    const float left = mRECT.L + LabelWidth();
-    return IRECT(left, mRECT.T, std::min(mRECT.R, left + mStripWidth), mRECT.B);
-  }
-
-  IRECT SegmentRect(int segment) const
-  {
-    const IRECT methods = MethodRect();
-    const float width = methods.W() / kNumMethods;
-    const float left = methods.L + static_cast<float>(segment) * width;
-    return IRECT(left, methods.T, left + width, methods.B);
-  }
-
-  int GetSegmentForPoint(float x, float y) const
-  {
-    const IRECT methods = MethodRect();
-
-    if (x < methods.L)
-      return -1;
-
-    const float width = methods.W() / kNumMethods;
-    return std::clamp(static_cast<int>((x - methods.L) / width), 0, kNumMethods - 1);
-  }
-
-  int GetSelectedMethod() const
-  {
-    const IParam* pParam = GetParam(kAlignmentValIdx);
-
-    if (pParam == nullptr)
-      return 0;
-
-    return std::clamp(static_cast<int>(std::lround(pParam->Value())), 0, kNumMethods - 1);
-  }
-
-  IColor mOnColor;
-  IColor mOffColor;
-  IColor mBorderColor;
-  IText mText;
-  IText mLabelText;
-  WDL_String mMethodLabels[kNumMethods];
-  float mLabelWidth = 0.f;
-  float mStripWidth = 0.f;
-  int mPressedSegment = -1;
-};
-class FooterMatchControl final : public IControl
-{
-public:
-  static constexpr int kNamMatchValIdx = 0;
-  static constexpr int kCabMatchValIdx = 1;
-  static constexpr int kReverbMatchValIdx = 2;
-  static constexpr int kNumSegments = 3;
-
-  FooterMatchControl(const IRECT& bounds, int namMatchIdx, int cabMatchIdx, int reverbMatchIdx,
-                     const IText& textStyle, const IColor& onColor, const IColor& offColor)
-  : IControl(bounds, {namMatchIdx, cabMatchIdx, reverbMatchIdx})
-  , mOnColor(onColor)
-  , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
-  {
-    mText = textStyle;
-    mText.mAlign = EAlign::Center;
-    mText.mVAlign = EVAlign::Middle;
-
-    mLabelText = textStyle;
-    mLabelText.mAlign = EAlign::Near;
-    mLabelText.mFGColor = COLOR_WHITE;
-  }
-
-  void Draw(IGraphics& g) override
-  {
-    constexpr float kRadius = 4.f;
-    const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
-    const char* const segmentLabels[kNumSegments] = {"NAM", "CAB", "REVERB"};
-
-    UpdateSizes(g);
-    g.DrawText(mLabelText, "OUTPUT MATCH", LabelRect(), pBlend);
-
-    for (int i = 0; i < kNumSegments; i++)
-    {
-      const IRECT r = SegmentRect(i);
-      const bool active = GetValue(i) > 0.5;
-      float tl = 0.f;
-      float tr = 0.f;
-      float bl = 0.f;
-      float br = 0.f;
-
-      if (i == 0)
-      {
-        tl = kRadius;
-        bl = kRadius;
-      }
-      if (i == kNumSegments - 1)
-      {
-        tr = kRadius;
-        br = kRadius;
-      }
-
-      g.FillRoundRect(active ? mOnColor : mOffColor, r, tl, tr, bl, br, pBlend);
-
-      if (i > 0)
-        g.DrawLine(mBorderColor, r.L, mRECT.T + 2.f, r.L, mRECT.B - 2.f, pBlend, 1.f);
-
-      g.DrawText(mText, segmentLabels[i], r, pBlend);
-    }
-
-    g.DrawRoundRect(mBorderColor, FramedButtonRect(StripRect()), kRadius, pBlend, 1.f);
-  }
-
-  void OnMouseDown(float x, float y, const IMouseMod& mod) override
-  {
-    mPressedSegment = -1;
-
-    if (!mod.L || IsDisabled() || !StripRect().Contains(x, y))
-      return;
-
-    mPressedSegment = GetSegmentForPoint(x, y);
-    SetDirty(false);
-  }
-
-  void OnMouseUp(float x, float y, const IMouseMod& mod) override
-  {
-    const int pressed = mPressedSegment;
-    mPressedSegment = -1;
-
-    if (pressed < 0)
-      return;
-
-    if (!StripRect().Contains(x, y) || IsDisabled() || GetSegmentForPoint(x, y) != pressed)
-    {
-      SetDirty(false);
-      return;
-    }
-
-    SetValueFromUserInput(GetValue(pressed) > 0.5 ? 0.0 : 1.0, pressed);
-  }
-
-  void OnMouseOut() override
-  {
-    IControl::OnMouseOut();
-    mPressedSegment = -1;
-  }
-
-  int GetValIdxForPos(float x, float y) const override
-  {
-    return GetSegmentForPoint(x, y);
-  }
-
-private:
-  void UpdateSizes(IGraphics& g)
-  {
-    const char* const segmentLabels[kNumSegments] = {"NAM", "CAB", "REVERB"};
-
-    mLabelWidth = FooterLabelWidth(g, mLabelText, "OUTPUT MATCH");
-    mStripWidth = FooterSegmentWidth(g, mText, segmentLabels, kNumSegments) * kNumSegments;
-  }
-
-  float LabelWidth() const
-  {
-    return std::min(mLabelWidth, mRECT.W() * 0.5f);
-  }
-
-  IRECT LabelRect() const
-  {
-    return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth(), mRECT.B);
-  }
+  IRECT LabelRect() const { return IRECT(mRECT.L, mRECT.T, mRECT.L + LabelWidth(), mRECT.B); }
 
   IRECT StripRect() const
   {
@@ -658,7 +488,7 @@ private:
   IRECT SegmentRect(int segment) const
   {
     const IRECT strip = StripRect();
-    const float width = strip.W() / static_cast<float>(kNumSegments);
+    const float width = strip.W() / static_cast<float>(NumSegments());
     const float left = strip.L + static_cast<float>(segment) * width;
     return IRECT(left, strip.T, left + width, strip.B);
   }
@@ -670,8 +500,8 @@ private:
     if (x < strip.L)
       return -1;
 
-    const float width = strip.W() / static_cast<float>(kNumSegments);
-    return std::clamp(static_cast<int>((x - strip.L) / width), 0, kNumSegments - 1);
+    const float width = strip.W() / static_cast<float>(NumSegments());
+    return std::clamp(static_cast<int>((x - strip.L) / width), 0, NumSegments() - 1);
   }
 
   IColor mOnColor;
@@ -682,6 +512,79 @@ private:
   float mLabelWidth = 0.f;
   float mStripWidth = 0.f;
   int mPressedSegment = -1;
+};
+
+class FooterSplitMethodControl final : public SegmentStripControl
+{
+public:
+  static constexpr int kAlignmentValIdx = 0;
+  static constexpr int kNumMethods = 3;
+
+  FooterSplitMethodControl(const IRECT& bounds, int alignmentIdx, const char* const* methodLabels,
+                           const IText& textStyle, const IColor& onColor, const IColor& offColor)
+  : SegmentStripControl(bounds, {alignmentIdx}, textStyle, onColor, offColor)
+  {
+    for (int i = 0; i < kNumMethods; i++)
+      mMethodLabels[i].Set(methodLabels[i]);
+  }
+
+protected:
+  int NumSegments() const override { return kNumMethods; }
+  const char* StripLabel() const override { return "BAND SPLIT"; }
+  const char* SegmentLabel(int segment) const override { return mMethodLabels[segment].Get(); }
+  bool IsSegmentActive(int segment) const override { return segment == GetSelectedMethod(); }
+  int ValIdxForPos(float, float) const override { return kAlignmentValIdx; }
+
+  void ActivateSegment(int segment) override
+  {
+    if (const IParam* pParam = GetParam(kAlignmentValIdx))
+      SetValueFromUserInput(pParam->ToNormalized(segment), kAlignmentValIdx);
+  }
+
+private:
+  int GetSelectedMethod() const
+  {
+    const IParam* pParam = GetParam(kAlignmentValIdx);
+
+    if (pParam == nullptr)
+      return 0;
+
+    return std::clamp(static_cast<int>(std::lround(pParam->Value())), 0, kNumMethods - 1);
+  }
+
+  WDL_String mMethodLabels[kNumMethods];
+};
+
+class FooterMatchControl final : public SegmentStripControl
+{
+public:
+  static constexpr int kNamMatchValIdx = 0;
+  static constexpr int kCabMatchValIdx = 1;
+  static constexpr int kReverbMatchValIdx = 2;
+  static constexpr int kNumSegments = 3;
+
+  FooterMatchControl(const IRECT& bounds, int namMatchIdx, int cabMatchIdx, int reverbMatchIdx,
+                     const IText& textStyle, const IColor& onColor, const IColor& offColor)
+  : SegmentStripControl(bounds, {namMatchIdx, cabMatchIdx, reverbMatchIdx}, textStyle, onColor, offColor)
+  {
+  }
+
+protected:
+  int NumSegments() const override { return kNumSegments; }
+  const char* StripLabel() const override { return "OUTPUT MATCH"; }
+
+  const char* SegmentLabel(int segment) const override
+  {
+    static const char* const labels[kNumSegments] = {"NAM", "CAB", "REVERB"};
+    return labels[std::clamp(segment, 0, kNumSegments - 1)];
+  }
+
+  bool IsSegmentActive(int segment) const override { return GetValue(segment) > 0.5; }
+
+  void ActivateSegment(int segment) override
+  {
+    SetValueFromUserInput(GetValue(segment) > 0.5 ? 0.0 : 1.0, segment);
+  }
 };
 class ActionButtonControl final : public IControl
 {
@@ -702,7 +605,7 @@ public:
                       const IText& textStyle, bool ellipsize = true, CornerStyle corners = CornerStyle::All)
   : IControl(bounds, action)
   , mColor(color)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   , mEllipsize(ellipsize)
   , mCorners(corners)
   {
@@ -842,7 +745,7 @@ public:
   : IControl(bounds, paramIdx)
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   , mSettingsFunc(std::move(settingsFunc))
   , mToggleFunc(std::move(toggleFunc))
   {
@@ -853,7 +756,13 @@ public:
     mLabel.Set(label);
   }
 
-  void SetOn(bool on) { mExternalOn = on; SetDirty(false); }
+  void SetOn(bool on)
+  {
+    if (mExternalOn == on)
+      return;
+    mExternalOn = on;
+    SetDirty(false);
+  }
   void SetOnColor(const IColor& c) { mOnColor = c; SetDirty(false); }
 
   void Draw(IGraphics& g) override

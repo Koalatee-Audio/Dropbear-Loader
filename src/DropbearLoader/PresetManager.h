@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -8,10 +9,15 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 #include "IPlugPaths.h"
 #include "IPlugStructs.h"
@@ -32,7 +38,15 @@
 namespace PresetManager
 {
 constexpr const char* kExtension = ".dlpreset";
-constexpr size_t kMaxNameLength = 255; // code points
+// Windows counts UTF-16 units, not code points: a supplementary code point
+// takes two. 255 units is the historical component cap.
+constexpr size_t kMaxNameLength = 255; // UTF-16 units
+// MAX_PATH is 260 including the terminator; atomic save appends a
+// ".tmp-<pid>-<counter>" suffix, so the preset path itself must stay short.
+constexpr size_t kMaxPathLength = 232; // UTF-16 units
+// Presets are a few hundred KB at most (a parameter block, paths and 24 chain
+// descriptions). Refuse anything absurd before handing the size to IByteChunk.
+constexpr int kMaxPresetBytes = 8 * 1024 * 1024;
 
 /** path::u8string() is char8_t in C++20; WDL and IGraphics take UTF-8 char*. */
 inline std::string ToUtf8(const std::filesystem::path& path)
@@ -216,7 +230,7 @@ inline std::string SanitizeName(const std::string& input)
 {
   std::string result;
   bool pendingSpace = false;
-  size_t codePoints = 0;
+  size_t units = 0; // UTF-16 units emitted
 
   for (size_t i = 0; i < input.size();)
   {
@@ -241,19 +255,21 @@ inline std::string SanitizeName(const std::string& input)
     if (IsReservedNameChar(codePoint))
       continue;
 
-    if (pendingSpace && codePoints < kMaxNameLength)
+    const size_t codePointUnits = codePoint >= 0x10000u ? 2u : 1u;
+
+    if (pendingSpace && units + 1 <= kMaxNameLength)
     {
       AppendUtf8(result, U' ');
-      ++codePoints;
+      ++units;
     }
 
     pendingSpace = false;
 
-    if (codePoints >= kMaxNameLength)
+    if (units + codePointUnits > kMaxNameLength)
       continue;
 
     AppendUtf8(result, codePoint);
-    ++codePoints;
+    units += codePointUnits;
   }
 
   while (!result.empty() && static_cast<unsigned char>(result.front()) == '.')
@@ -283,21 +299,11 @@ inline bool IsValidName(const std::string& input)
   if (input.empty() || !IsValidUtf8(input))
     return false;
 
-  size_t codePoints = 0;
-  for (size_t i = 0; i < input.size();)
-  {
-    char32_t codePoint = 0;
-    size_t length = 0;
-    DecodeUtf8CodePoint(input, i, codePoint, length);
-    (void) codePoint;
-    i += length;
-    ++codePoints;
+  // Count UTF-16 units, matching what the Windows filesystem enforces.
+  if (std::filesystem::u8path(input).wstring().size() > kMaxNameLength)
+    return false;
 
-    if (codePoints > kMaxNameLength)
-      return false;
-  }
-
-  return codePoints <= kMaxNameLength && SanitizeName(input) == input;
+  return SanitizeName(input) == input;
 }
 
 inline bool IsValidFolder(const std::string& folder)
@@ -346,7 +352,13 @@ inline std::filesystem::path PresetFilePath(const std::string& folder, const std
   if (!IsValidFolder(folder) || !IsValidName(name))
     return {};
 
-  return PresetDirectory(folder) / std::filesystem::u8path(name + kExtension);
+  const auto path = PresetDirectory(folder) / std::filesystem::u8path(name + kExtension);
+
+  // Leave room for the atomic-save temp suffix inside MAX_PATH.
+  if (path.empty() || path.wstring().size() > kMaxPathLength)
+    return {};
+
+  return path;
 }
 
 inline bool EnsureDirectory(const std::filesystem::path& path)
@@ -376,6 +388,98 @@ inline bool EnsureRoot()
   return EnsureDirectory(std::filesystem::u8path(root.Get() == nullptr ? "" : root.Get()));
 }
 
+// Unique per process and per write, so concurrent instances never share a temp
+// file. The Windows path also opens it with CREATE_NEW to close the race.
+inline std::filesystem::path UniqueTempPath(const std::filesystem::path& target)
+{
+  static std::atomic<unsigned> counter{0};
+#if defined(_WIN32)
+  const unsigned long processId = GetCurrentProcessId();
+#else
+  static const unsigned long processId = std::random_device{}();
+#endif
+  return std::filesystem::u8path(ToUtf8(target) + ".tmp-" + std::to_string(processId) + "-" +
+                                std::to_string(counter.fetch_add(1, std::memory_order_relaxed)));
+}
+
+// Writes the chunk to a temp file, flushes it to disk and atomically replaces
+// the target. The old preset is never deleted first: a failure leaves it intact.
+inline bool WriteAtomically(const std::filesystem::path& path, const void* data, int size)
+{
+#if defined(_WIN32)
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  std::filesystem::path tempPath;
+
+  for (int attempt = 0; attempt < 32 && handle == INVALID_HANDLE_VALUE; ++attempt)
+  {
+    tempPath = UniqueTempPath(path);
+    handle = CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  }
+
+  if (handle == INVALID_HANDLE_VALUE)
+    return false;
+
+  bool ok = true;
+  const auto* bytes = static_cast<const std::uint8_t*>(data);
+  int remaining = size;
+
+  while (ok && remaining > 0)
+  {
+    const DWORD toWrite = static_cast<DWORD>(std::min<int>(remaining, 1 << 20));
+    DWORD written = 0;
+    ok = WriteFile(handle, bytes, toWrite, &written, nullptr) != FALSE && written == toWrite;
+    bytes += written;
+    remaining -= static_cast<int>(written);
+  }
+
+  if (ok)
+    ok = FlushFileBuffers(handle) != FALSE;
+
+  CloseHandle(handle);
+
+  if (!ok || !MoveFileExW(tempPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+  {
+    std::error_code removeError;
+    std::filesystem::remove(tempPath, removeError);
+    return false;
+  }
+
+  return true;
+#else
+  const auto tempPath = UniqueTempPath(path);
+
+  {
+    std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+    if (!file.good())
+      return false;
+
+    if (size > 0)
+      file.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+
+    file.flush();
+    if (!file.good())
+    {
+      file.close();
+      std::error_code removeError;
+      std::filesystem::remove(tempPath, removeError);
+      return false;
+    }
+  }
+
+  std::error_code renameError;
+  std::filesystem::rename(tempPath, path, renameError); // POSIX replaces atomically
+  if (renameError)
+  {
+    std::error_code removeError;
+    std::filesystem::remove(tempPath, removeError);
+    return false;
+  }
+
+  return true;
+#endif
+}
+
 inline bool Write(const std::string& folder, const std::string& name, const iplug::IByteChunk& chunk)
 {
   try
@@ -397,64 +501,7 @@ inline bool Write(const std::string& folder, const std::string& name, const iplu
     if (path.empty())
       return false;
 
-    std::filesystem::path tempPath;
-    std::ofstream file;
-    const auto baseTemp = path;
-    bool opened = false;
-
-    for (int attempt = 0; attempt < 32; ++attempt)
-    {
-      tempPath = std::filesystem::u8path(ToUtf8(baseTemp) + ".tmp-" + std::to_string(attempt));
-      std::error_code existsError;
-      if (std::filesystem::exists(tempPath, existsError) && !existsError)
-        continue;
-
-      file.open(tempPath, std::ios::binary | std::ios::trunc);
-      if (file.good())
-      {
-        opened = true;
-        break;
-      }
-
-      file.clear();
-      file.close();
-    }
-
-    if (!opened)
-      return false;
-
-    const int size = chunk.Size();
-    if (size > 0)
-      file.write(reinterpret_cast<const char*>(chunk.GetData()), static_cast<std::streamsize>(size));
-
-    file.flush();
-    const bool ok = file.good();
-    file.close();
-
-    if (!ok)
-    {
-      std::error_code removeError;
-      std::filesystem::remove(tempPath, removeError);
-      return false;
-    }
-
-    std::error_code renameError;
-    std::filesystem::rename(tempPath, path, renameError);
-    if (renameError)
-    {
-      std::filesystem::remove(path, renameError);
-      renameError.clear();
-      std::filesystem::rename(tempPath, path, renameError);
-    }
-
-    if (renameError)
-    {
-      std::error_code removeError;
-      std::filesystem::remove(tempPath, removeError);
-      return false;
-    }
-
-    return true;
+    return WriteAtomically(path, chunk.GetData(), chunk.Size());
   }
   catch (...)
   {
@@ -482,11 +529,14 @@ inline bool Read(const std::string& folder, const std::string& name, iplug::IByt
 
     const std::streamoff size = file.tellg();
 
-    if (size < 0 || size > std::numeric_limits<int>::max())
+    if (size < 0 || size > kMaxPresetBytes)
       return false;
 
     file.seekg(0, std::ios::beg);
     chunk.Resize(static_cast<int>(size));
+
+    if (chunk.Size() != static_cast<int>(size))
+      return false;
 
     if (size > 0)
       file.read(reinterpret_cast<char*>(chunk.GetData()), static_cast<std::streamsize>(size));
@@ -567,6 +617,26 @@ inline bool Delete(const std::string& folder, const std::string& name)
   }
 }
 
+/**
+ * Windows file systems are case-insensitive, so a rename that only changes the
+ * case of a name is valid even though Exists() sees the old file.
+ */
+inline bool NamesEqualCaseInsensitive(const std::string& a, const std::string& b)
+{
+#if defined(_WIN32)
+  const std::wstring wa = std::filesystem::u8path(a).wstring();
+  const std::wstring wb = std::filesystem::u8path(b).wstring();
+  return CompareStringOrdinal(wa.c_str(), -1, wb.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+  if (a.size() != b.size())
+    return false;
+  for (size_t i = 0; i < a.size(); i++)
+    if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+      return false;
+  return true;
+#endif
+}
+
 inline bool Rename(const std::string& folder, const std::string& oldName, const std::string& newName)
 {
   try
@@ -583,8 +653,21 @@ inline bool Rename(const std::string& folder, const std::string& oldName, const 
     if (!std::filesystem::is_regular_file(from, error) || error)
       return false;
 
-    std::filesystem::rename(from, to, error);
+    // Re-check here: the caller's Exists() is TOCTOU and the CRT rename would
+    // happily replace the target. A case-only rename points at the same file.
+    const bool sameFile = std::filesystem::equivalent(from, to, error) && !error;
+    if (!sameFile && std::filesystem::exists(to, error) && !error)
+      return false;
+
+#if defined(_WIN32)
+    // No MOVEFILE_REPLACE_EXISTING unless we are only re-casing the same file:
+    // MoveFileExW then fails if the target appeared after the check above.
+    const DWORD flags = sameFile ? MOVEFILE_REPLACE_EXISTING : 0;
+    return MoveFileExW(from.c_str(), to.c_str(), flags) != FALSE;
+#else
+    std::filesystem::rename(from, to, error); // POSIX replaces atomically
     return !error;
+#endif
   }
   catch (...)
   {

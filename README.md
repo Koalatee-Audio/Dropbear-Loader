@@ -5,6 +5,12 @@ Dropbear Loader is a Windows VST3/standalone guitar and bass processor built on
 captures and impulse responses (`.wav`) and runs them either as parallel full-range
 amps or as a multi-band crossover chain.
 
+## An AI-native experiment
+
+Dropbear Loader is an experiment in AI-native programming. AI models write all
+of the code, and the artwork and other original assets are AI-generated as
+well. People direct the work, review the output and test the result.
+
 ## Quick start
 
 1. Open the standalone app or load the VST3 in your host.
@@ -175,8 +181,9 @@ changes add a `*` until saved.
   `%LOCALAPPDATA%\Dropbear Loader\Presets` on Windows.
 
 Preset files are `.dlpreset` state chunks. Host state stores all parameters and
-file paths, but not the preset folder or name. Presets saved by earlier versions
-load automatically; their old reverb level is converted to the new dB scale.
+file paths, but not the preset folder or name. There is no preset migration:
+presets saved by earlier versions are rejected, so re-save them from this
+build.
 
 ### Upgrading from AudioPlugin
 
@@ -255,6 +262,10 @@ The Windows x64 installer is built with [Inno Setup](https://jrsoftware.org/isin
 powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 ```
 
+Or run `build-release.cmd`, which configures, builds Release and packages the
+installer in one step. It clears `build/out` first, because Debug and Release
+share that directory and a stale Debug binary must never be packaged.
+
 The script reads the version from `src/DropbearLoader/config.h`, checks for
 `build/out/DropbearLoader.exe` and `build/out/DropbearLoader.vst3`, and writes
 `DropbearLoader-<version>-win-x64-setup.exe` to `build/installer/`.
@@ -271,12 +282,6 @@ installer and attaches it to the GitHub release.
 Dropbear Loader is released under the [MIT License](LICENSE). Third-party
 dependencies and bundled fonts remain under their own licenses; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `LICENSES/`.
-
-The Dropbear logo and app icon files (`assets/logo/`,
-`src/DropbearLoader/resources/*.ico`, and
-`src/DropbearLoader/resources/dropbear-logo*.png`) are brand assets and are not
-covered by the MIT License; see
-[assets/logo/LICENSE.txt](assets/logo/LICENSE.txt).
 
 Built on [iPlug2](https://github.com/iPlug2/iPlug2) and
 [Neural Amp Modeler Core](https://github.com/sdatkinson/NeuralAmpModelerCore).

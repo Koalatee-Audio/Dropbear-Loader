@@ -42,26 +42,13 @@ bool DropbearLoader::WriteState(IByteChunk& chunk) const
       irPaths[static_cast<size_t>(slot)] = mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
   }
 
-  // Copy only the serializable description, not the runtime DSP instances:
-  // EffectChain's copy assignment would rebuild effects (an allocation) on
-  // whichever thread the host calls SerializeState() from.
+  // Serialize the UI-owned descriptions, never the audio-owned runtime chains:
+  // the audio thread may be swapping those at any moment.
   StateFormat::ChainSet chains;
-  const auto copyDescription = [](EffectChain& dst, const EffectChain& src) {
-    dst.enabled = src.enabled;
-    dst.outputGainDb = src.outputGainDb;
-    dst.nodes = src.nodes;
-  };
-  for (int path = 0; path < 3; path++)
   {
-    copyDescription(chains.globalPre[path], mGlobalPre[path]);
-    copyDescription(chains.globalPost[path], mGlobalPost[path]);
+    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
+    chains = mFxDescriptions;
   }
-  for (int b = 0; b < 3; b++)
-    for (int path = 0; path < 3; path++)
-    {
-      copyDescription(chains.blockPre[b][path], mBlockPre[b][path]);
-      copyDescription(chains.blockPost[b][path], mBlockPost[b][path]);
-    }
 
   return StateFormat::WriteState(chunk, values.data(), modelPaths, irPaths, chains);
 }
@@ -84,27 +71,46 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   for (int i = 0; i < StateFormat::kNumParams; i++)
     GetParam(i)->Set(values[static_cast<size_t>(i)]);
 
-  // apply chains (each path owns independent DSP instances)
-  const double sr = mSampleRate.load(std::memory_order_acquire);
-  const auto applyDescription = [&](EffectChain& dst, const EffectChain& src) {
-    dst.enabled = src.enabled;
-    dst.outputGainDb = src.outputGainDb;
-    dst.nodes = src.nodes;
-    dst.SyncNodesToRuntime(sr);
-  };
-  for (int path = 0; path < 3; path++)
+  // Hand the restored chain set to the audio thread instead of mutating live
+  // chains from this (possibly non-audio) thread. The mirror update is plain
+  // data; the expensive runtime build (effect construction + IR decode) runs on
+  // the match worker.
   {
-    applyDescription(mGlobalPre[path], chains.globalPre[path]);
-    applyDescription(mGlobalPost[path], chains.globalPost[path]);
+    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
+    mFxDescriptions = chains;
+    mFxDescriptionGeneration++;
   }
-  for (int b = 0; b < 3; b++)
-    for (int path = 0; path < 3; path++)
+  mNeedsFxBoardRebind.store(true, std::memory_order_release);
+
+  // Advertise the restored paths immediately (plain strings) so the preset
+  // baseline and UI agree even though the DSP loads on the worker. The old
+  // paths stay in mPrevious* for failure recovery.
+  MatchJob restoreJob;
+  restoreJob.kind = MatchKind::Restore;
+
+  {
+    std::lock_guard<std::mutex> lock(mPathMutex);
+
+    for (int b = 0; b < kNumBands; b++)
     {
-      applyDescription(mBlockPre[b][path], chains.blockPre[b][path]);
-      applyDescription(mBlockPost[b][path], chains.blockPost[b][path]);
+      mPreviousModelPath[b].Set(mModelPaths[b].Get());
+      mPreviousModelCounter[b] = mModelLoadCounter[b];
+      mModelPaths[b].Set(modelPaths[static_cast<size_t>(b)].c_str());
+      ++mModelLoadCounter[b];
+      restoreJob.restoreModelPaths[static_cast<size_t>(b)] = modelPaths[static_cast<size_t>(b)];
+      restoreJob.restoreModelCounters[static_cast<size_t>(b)] = mModelLoadCounter[b];
     }
 
-  mNeedsConvolutionIRRefresh.store(true, std::memory_order_release);
+    for (int f = 0; f < kNumIRFiles; f++)
+    {
+      mPreviousIRPath[f].Set(mSharedIRPaths[f].Get());
+      mPreviousIRCounter[f] = mIRLoadCounter[f];
+      mSharedIRPaths[f].Set(irPaths[static_cast<size_t>(f)].c_str());
+      ++mIRLoadCounter[f];
+      restoreJob.restoreIRPaths[static_cast<size_t>(f)] = irPaths[static_cast<size_t>(f)];
+      restoreJob.restoreIRCounters[static_cast<size_t>(f)] = mIRLoadCounter[f];
+    }
+  }
 
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
@@ -122,32 +128,20 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   OnParamReset(kPresetRecall);
   mNeedsRoutingReset.store(true, std::memory_order_release);
 
-  for (int b = 0; b < kNumBands; b++)
-  {
-    ClearModel(b);
-    const std::string& pathm = modelPaths[static_cast<size_t>(b)];
-    if (!pathm.empty())
-      StageFile(b, pathm.c_str());
-  }
-
-  for (int slot = 0; slot < kNumIRFiles; slot++)
-  {
-    const std::string& pathir = irPaths[static_cast<size_t>(slot)];
-    if (slot < kNumIRSlots)
-    {
-      ClearSharedIR(slot);
-      if (!pathir.empty())
-        StageSharedIR(slot, pathir.c_str());
-    }
-    else
-    {
-      ClearReverbIR();
-      if (!pathir.empty())
-        StageReverbIR(pathir.c_str());
-    }
-  }
-
   mNeedsLabelUpdate.store(true);
+
+  // Queue the file loads only now that parameter changes have settled: the
+  // worker reads them while staging models and IRs.
+  if (!mShuttingDown.load(std::memory_order_acquire))
+  {
+    {
+      std::lock_guard<std::mutex> lock(mMatchThreadMutex);
+      // A restore supersedes any queued match for the old files.
+      mMatchThreadQueue.clear();
+      mMatchThreadQueue.push_back(std::move(restoreJob));
+    }
+    mMatchThreadCv.notify_one();
+  }
 
   {
     std::lock_guard<std::mutex> lock(mPresetStateMutex);

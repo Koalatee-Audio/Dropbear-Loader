@@ -58,8 +58,10 @@ iplug_add_plugin(DropbearLoader
     DropbearLoaderApp.cpp
     DropbearLoaderFx.cpp
     DropbearLoaderMatch.cpp
+    DropbearLoaderAutoLevel.cpp
     DropbearLoaderPresets.cpp
     DropbearLoaderState.cpp
+    DropbearLoaderUi.cpp
     DropbearLoader.h
     AutoLevel.h
     BandCompressor.h
@@ -70,8 +72,13 @@ iplug_add_plugin(DropbearLoader
     EffectChain.h
     BpmControl.h
     FxChainGainControl.h
+    FxHandoff.h
     FxPedalBoardControl.h
     FxPedalModel.h
+    FxPedalTheme.h
+    FxEffectCatalog.h
+    FxNodeParams.h
+    FxNodeParams.cpp
     MatchConstants.h
     IconsFontaudio.h
     IconsFontRemix.h
@@ -89,10 +96,16 @@ iplug_add_plugin(DropbearLoader
     UiControls.h
     UiEffectPickerPopup.h
     UiFont.h
+    UiListingCache.h
     UiMeterControl.h
+    UiModal.h
     UiPresetControls.h
     UiPresetPopups.h
+    UiPresetBrowserPopup.h
+    UiPresetSavePopup.h
+    UiPresetRenamePopups.h
     UiSettingsPopup.h
+    UiStatusControl.h
     UiStyle.h
     effects/IEffect.h
     effects/CompressorEffect.h

@@ -20,6 +20,7 @@ constexpr float kHeader = 23.f;
 constexpr float kBrand = 17.f;
 constexpr float kIcon = 16.f;
 constexpr float kArrow = 27.f;
+constexpr float kArrowCompact = 24.f; // preset nav arrows, constrained by their button
 constexpr float kSmallLabel = 13.f;
 constexpr float kSmallValue = 13.f;
 } // namespace UiFont

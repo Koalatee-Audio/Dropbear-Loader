@@ -4,19 +4,20 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "IPlugConstants.h"
 #include "IPlug_include_in_plug_hdr.h"
+#include "DspUtils.h"
+#include "FxHandoff.h"
 
 // AudioDSPTools' ResamplingContainer uses iPlug's DEFAULT_BLOCK_SIZE without
 // declaring it. Make it visible in the dsp namespace before including it.
@@ -65,8 +66,14 @@ public:
 
   void process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int numFrames) override
   {
+    // Never throw from the audio callback: an oversized block is a caller bug
+    // (the chain clamps to mMaxBlockSize), so drop it in release and trap in
+    // debug instead.
     if (numFrames > mMaxExternalBlockSize)
-      throw std::runtime_error("Band processor block size exceeded");
+    {
+      assert(false && "Band processor block size exceeded");
+      return;
+    }
 
     if (!NeedToResample())
     {
@@ -256,53 +263,164 @@ public:
     }
   }
 
+  /**
+   * Stages \p path into every chain in \p chains, parsing the file once. Each
+   * chain still receives an independent DSP instance; only the file decode is
+   * shared. Used by the UI load paths so the same model is not read N times.
+   */
+  static bool StageIntoChains(NamChain* chains, int count, const char* path, double sampleRate, int maxBlockSize,
+                              std::string& error, bool isModel, bool allowStereoIR = false,
+                              int* outChannels = nullptr, bool hasMatchGain = false, double matchGain = 1.0)
+  {
+    if (chains == nullptr || count <= 0)
+    {
+      error = "No chains to stage into";
+      return false;
+    }
+
+    if (path == nullptr || path[0] == '\0')
+    {
+      error = "No file selected";
+      return false;
+    }
+
+    try
+    {
+      const auto filePath = std::filesystem::u8path(path);
+      nam::dspData data;
+      std::unique_ptr<nam::DSP> first = nam::get_dsp(filePath, data, nam::DspLoadOptions{false});
+
+      if (first == nullptr)
+        throw std::runtime_error("Model could not be created");
+
+      const int inputChannels = first->NumInputChannels();
+      const int outputChannels = first->NumOutputChannels();
+
+      if (isModel)
+      {
+        if (inputChannels != 1 || outputChannels != 1)
+          throw std::runtime_error("Only mono models are supported");
+      }
+      else
+      {
+        const bool validIR = inputChannels == 1 && outputChannels >= 1 &&
+                             (outputChannels == 1 || (allowStereoIR && outputChannels == 2));
+
+        if (!validIR)
+          throw std::runtime_error(allowStereoIR ? "Only mono and stereo IRs are supported"
+                                                : "Only mono IRs are supported");
+
+        if (outChannels != nullptr)
+          *outChannels = outputChannels;
+      }
+
+      const double slimSize = chains[0].mSlimSize.load(std::memory_order_relaxed);
+
+      for (int i = 0; i < count; i++)
+      {
+        std::unique_ptr<nam::DSP> dsp;
+
+        if (i == 0)
+          dsp = std::move(first);
+        else
+        {
+          // get_dsp(dspData&) moves the weights out, so each extra instance
+          // gets its own copy of the already-parsed data.
+          nam::dspData copy = data;
+          dsp = nam::get_dsp(copy, nam::DspLoadOptions{false});
+        }
+
+        if (dsp == nullptr)
+          throw std::runtime_error("Model could not be created");
+
+        auto resampling = std::make_shared<ResamplingNAM>(std::move(dsp), sampleRate);
+        resampling->Reset(sampleRate, maxBlockSize);
+
+        if (isModel && slimSize < 1.0)
+          resampling->SetSlimmableSize(slimSize);
+
+        PendingCommand command;
+        command.type = isModel ? PendingCommand::Type::SetModel : PendingCommand::Type::SetIR;
+        command.dsp = std::move(resampling);
+        command.hasMatchGain = hasMatchGain;
+        command.matchGain = matchGain;
+        command.resetSmoother = hasMatchGain;
+        chains[i].PushCommand(std::move(command));
+      }
+
+      return true;
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+      return false;
+    }
+  }
+
   /** Called at the start of the audio callback: applies queued mutations in order. */
   void ApplyStaging()
   {
-    if (!mHasCommands.load(std::memory_order_acquire))
-      return;
+    PendingCommand command;
+    bool processed = false;
 
-    std::deque<PendingCommand> commands;
-
+    while (mCommands.Pop(command))
     {
-      std::lock_guard<std::mutex> lock(mCommandMutex);
-      commands.swap(mCommands);
-      mHasCommands.store(false, std::memory_order_release);
-    }
-
-    for (auto& command : commands)
-    {
+      processed = true;
       switch (command.type)
       {
         case PendingCommand::Type::SetModel:
+        {
+          std::shared_ptr<ResamplingNAM> previous = std::move(mActiveModel);
           mActiveModel = std::move(command.dsp);
+          PublishSlimModel();
+          RetireDSP(std::move(previous));
           if (command.hasMatchGain)
             PublishAppliedGain(command.matchGain, command.resetSmoother);
           break;
+        }
         case PendingCommand::Type::ClearModel:
-          mActiveModel.reset();
+        {
+          std::shared_ptr<ResamplingNAM> previous = std::move(mActiveModel);
+          PublishSlimModel();
+          RetireDSP(std::move(previous));
           break;
+        }
         case PendingCommand::Type::SetIR:
+        {
+          std::shared_ptr<ResamplingNAM> previous = std::move(mActiveIR);
           mActiveIR = std::move(command.dsp);
+          RetireDSP(std::move(previous));
           if (command.hasMatchGain)
             PublishAppliedGain(command.matchGain, command.resetSmoother);
           break;
+        }
         case PendingCommand::Type::ClearIR:
-          mActiveIR.reset();
+        {
+          std::shared_ptr<ResamplingNAM> previous = std::move(mActiveIR);
+          RetireDSP(std::move(previous));
           break;
-        case PendingCommand::Type::SetSlimSize:
-          mSlimSize.store(command.value, std::memory_order_relaxed);
-          if (mActiveModel)
-            mActiveModel->SetSlimmableSize(command.value);
-          break;
+        }
         case PendingCommand::Type::SetMatchGain:
           PublishAppliedGain(command.value, command.resetSmoother);
           break;
       }
     }
 
-    if (!commands.empty())
+    if (processed)
       PublishStatus();
+  }
+
+  /** UI thread: destroys DSP the audio thread retired. Call periodically. */
+  void DrainRetired()
+  {
+    std::shared_ptr<ResamplingNAM> retired;
+
+    while (mRetired.TryPop(retired))
+      retired.reset();
+
+    // Keep only the newest model snapshot so replaced models are not retained.
+    while (mActiveSnapshots.TryPop(retired))
+      mSlimModelSnapshot = std::move(retired);
   }
 
   /**
@@ -332,7 +450,14 @@ public:
   void SetSlimmableSize(double size)
   {
     mSlimSize.store(size, std::memory_order_relaxed);
-    PushSimpleCommand(PendingCommand::Type::SetSlimSize, size);
+
+    // The model rebuild is expensive, so it runs here on the caller, never in
+    // the audio callback. The shared snapshot keeps the model alive even if the
+    // audio thread has already retired it.
+    DrainRetired();
+
+    if (mSlimModelSnapshot)
+      mSlimModelSnapshot->SetSlimmableSize(size);
   }
 
   void Reset(double sampleRate, int maxBlockSize)
@@ -371,6 +496,7 @@ public:
     NAM_SAMPLE* outPtrs[1] = {mModelOut.data()};
 
     mActiveModel->process(inPtrs, outPtrs, nFrames);
+    SanitizeBuffer(mModelOut.data(), nFrames);
     std::copy(mModelOut.begin(), mModelOut.begin() + nFrames, buffer);
   }
 
@@ -392,6 +518,7 @@ public:
     NAM_SAMPLE* outPtrs[1] = {mIrOut.data()};
 
     mActiveIR->process(inPtrs, outPtrs, nFrames);
+    SanitizeBuffer(mIrOut.data(), nFrames);
     std::copy(mIrOut.begin(), mIrOut.begin() + nFrames, buffer);
   }
 
@@ -418,6 +545,8 @@ public:
     NAM_SAMPLE* outPtrs[2] = {outL, outR};
 
     mActiveIR->process(inPtrs, outPtrs, nFrames);
+    SanitizeBuffer(outL, nFrames);
+    SanitizeBuffer(outR, nFrames);
   }
 
   /**
@@ -443,8 +572,9 @@ public:
     ProcessIRToStereo(buffer, mStereoIRSumL.data(), mStereoIRSumR.data(), nFrames);
 
     for (int i = 0; i < nFrames; i++)
-      buffer[i] = static_cast<iplug::sample>(mStereoIRSumL[static_cast<size_t>(i)] +
-                                            mStereoIRSumR[static_cast<size_t>(i)]);
+      buffer[i] = static_cast<iplug::sample>(
+        DspUtils::SanitizeState(static_cast<double>(mStereoIRSumL[static_cast<size_t>(i)]) +
+                                static_cast<double>(mStereoIRSumR[static_cast<size_t>(i)])));
   }
 
   Status GetStatus() const
@@ -471,31 +601,58 @@ public:
   }
 
 private:
-  struct PendingCommand
+  // A non-finite sample from a model or IR would poison every downstream
+  // recursive state; replace it with silence at the source.
+  static void SanitizeBuffer(iplug::sample* buffer, int nFrames)
   {
-    enum class Type
+    if (buffer == nullptr)
+      return;
+
+    for (int i = 0; i < nFrames; i++)
+      if (!std::isfinite(static_cast<double>(buffer[i])))
+        buffer[i] = static_cast<iplug::sample>(0.0);
+  }
+
+  struct PendingCommand
+  {    enum class Type
     {
       SetModel,
       ClearModel,
       SetIR,
       ClearIR,
-      SetSlimSize,
       SetMatchGain
     };
 
     Type type = Type::SetModel;
-    std::unique_ptr<ResamplingNAM> dsp;
+    std::shared_ptr<ResamplingNAM> dsp;
     double value = 0.0;
     bool hasMatchGain = false;
     bool resetSmoother = false;
     double matchGain = 1.0;
   };
 
-  void PushCommand(PendingCommand command)
+  void PushCommand(PendingCommand command) { mCommands.Push(std::move(command)); }
+
+  // Audio thread: hands a replaced DSP to the UI-side ring. The ring is far
+  // larger than any burst; if it were ever full, releasing here is the only
+  // bounded fallback.
+  void RetireDSP(std::shared_ptr<ResamplingNAM> dsp)
   {
-    std::lock_guard<std::mutex> lock(mCommandMutex);
-    mCommands.push_back(std::move(command));
-    mHasCommands.store(true, std::memory_order_release);
+    if (!dsp)
+      return;
+
+    if (mRetired.HasSpace())
+      mRetired.TryPush(std::move(dsp));
+  }
+
+  // Audio thread: publishes the active model for UI-side slimming. A shared
+  // copy keeps it alive even after a later swap retires it.
+  void PublishSlimModel()
+  {
+    if (!mActiveSnapshots.HasSpace())
+      return;
+
+    mActiveSnapshots.TryPush(std::shared_ptr<ResamplingNAM>(mActiveModel));
   }
 
   void PushSimpleCommand(PendingCommand::Type type, double value = 0.0, bool hasMatchGain = false,
@@ -582,7 +739,7 @@ private:
       if (outChannels != nullptr)
         *outChannels = outputChannels;
 
-      auto resampling = std::make_unique<ResamplingNAM>(std::move(dsp), sampleRate);
+      auto resampling = std::make_shared<ResamplingNAM>(std::move(dsp), sampleRate);
       resampling->Reset(sampleRate, maxBlockSize);
 
       const double slimSize = mSlimSize.load(std::memory_order_relaxed);
@@ -607,13 +764,17 @@ private:
     }
   }
 
-  std::mutex mCommandMutex;
-  std::deque<PendingCommand> mCommands;
-  std::atomic<bool> mHasCommands{false};
+  // Producers (UI / host restore) are serialized inside StagedQueue; the audio
+  // thread only moves values out. Retired DSP waits for DrainRetired().
+  StagedQueue<PendingCommand, 64> mCommands;
+  SpscRing<std::shared_ptr<ResamplingNAM>, 64> mRetired;
+  // Active model snapshots for UI-side slimming; the UI keeps the latest one.
+  SpscRing<std::shared_ptr<ResamplingNAM>, 8> mActiveSnapshots;
+  std::shared_ptr<ResamplingNAM> mSlimModelSnapshot; // UI thread only
 
   // The audio thread owns these pointers. UI threads only enqueue commands.
-  std::unique_ptr<ResamplingNAM> mActiveModel;
-  std::unique_ptr<ResamplingNAM> mActiveIR;
+  std::shared_ptr<ResamplingNAM> mActiveModel;
+  std::shared_ptr<ResamplingNAM> mActiveIR;
 
   std::atomic<double> mSlimSize{1.0};
 

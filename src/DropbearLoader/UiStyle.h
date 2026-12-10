@@ -5,36 +5,84 @@
 // every UI header as an umbrella.
 
 #include <algorithm>
-#include <array>
-#include <cctype>
-#include <chrono>
-#include <cmath>
-#include <cstdlib>
-#include <functional>
-#include <string>
-#include <utility>
-#include <vector>
 
-#include "DspUtils.h"
 #include "IControls.h"
-#include "MeterMath.h"
-#include "IconsFontaudio.h"
-#include "IconsFontRemix.h"
-#include "PresetList.h"
-#include "PresetManager.h"
 #include "UiFont.h"
 
+// Shared text-entry look for iPlug's drawn text-entry control: a dark
+// panel-like surface with light text, matching the rest of the plugin.
+const IColor kTextEntryFillColor(255, 38, 41, 48);
+const IColor kTextEntryTextColor(255, 225, 228, 234);
+// Neutral button fill shared by the editor chrome and the offline match UI.
+const IColor kButtonOffColor(255, 52, 57, 66);
 // Primary accent: the same blue as the centre NAM block header. Shared by the
 // gate button and every other action or mode button that used purple.
 const IColor kPrimaryAccentColor(255, 52, 72, 96);
 const IColor kGateColor = kPrimaryAccentColor;
-// Local copies for the preset controls: the main editor's identically named
-// constants live in an anonymous namespace in DropbearLoader.cpp.
-const IColor kPresetButtonOffColor(255, 52, 57, 66);
+
+const IColor kBackgroundColor(255, 22, 24, 28);
+const IColor kPanelColor(255, 38, 41, 48);
+// Full-width footer strip: darker than the canvas so it reads as a separate
+// band without adding a raised panel or rounded corners.
+const IColor kFooterBackgroundColor(255, 10, 11, 14);
+const IColor kFooterBorderColor(255, 6, 7, 9);
+
+// Cool blue / desaturated teal / muted indigo keeps the three blocks distinct
+// without leaving the dark-blue theme.
+const IColor kBandColors[3] = {kPrimaryAccentColor, IColor(255, 44, 86, 92), IColor(255, 72, 64, 104)};
+const IColor kDisabledHeaderColor(255, 168, 168, 168);
+// Match the blue-grey used by the disabled buttons in inactive NAM blocks.
+const IColor kDisabledHeaderBackgroundColor = kButtonOffColor;
+
+const IColor kMuteColor(255, 186, 66, 66);
+const IColor kSoloColor(255, 205, 158, 48);
+// All action/mode accents now share the centre NAM header blue. The old names
+// stay in place so call sites keep describing what each button controls.
+const IColor kAutoColor = kPrimaryAccentColor;
+const IColor kPostFilterColor = kPrimaryAccentColor;
+const IColor kCompColor = kPrimaryAccentColor;
+const IColor kBypassIRColor = kPrimaryAccentColor;
+
+const IText kLabelText(UiFont::kLabel, EVAlign::Top, IColor(255, 225, 228, 234));
+const IText kValueText(UiFont::kValue, EVAlign::Bottom, kTextEntryTextColor);
+const IText kCaptionText(UiFont::kCaption, EAlign::Center, IColor(255, 178, 186, 198));
+const IText kHeaderText(UiFont::kHeader, EAlign::Center, IColor(255, 242, 244, 248));
+const IText kFlagText(UiFont::kFlag, EAlign::Center, IColor(255, 236, 238, 242));
+// Brand lockup in the top-left header strip. The wordmark is deliberately
+// all-caps so it reads as branding rather than another UI label.
+const IText kBrandText(UiFont::kBrand, IColor(255, 242, 244, 248), "SpaceGrotesk", EAlign::Near, EVAlign::Middle);
+constexpr const char* kBrandName = "DROPBEAR LOADER";
+// Slightly smaller than the flag text so a model filename fits in the button.
+const IText kModelButtonText(UiFont::kButton, EAlign::Center, IColor(255, 236, 238, 242));
+// Icon-font style for the prev/next carets. 26 px keeps a solid stroke while
+// leaving room for the taller model rows.
+const IText kArrowText(UiFont::kArrow, IColor(255, 236, 238, 242), "Fontaudio");
+// Routing glyphs use Fontaudio's dedicated mono/stereo icons.
+const IText kModeIconText(UiFont::kIcon, IColor(255, 236, 238, 242), "Fontaudio");
+// General-purpose UI glyphs (cog and modal close) come from Remix Icon.
+const IText kRemixIconText(UiFont::kIcon, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
+// Square icon buttons use a slightly larger, explicitly centered glyph so the
+// filled close-circle and cog read clearly at 26 px.
+const IText kRemixIconButtonText(UiFont::kIcon, IColor(255, 242, 244, 248), "RemixIcon", EAlign::Center, EVAlign::Middle);
+// Auto-level buttons sit beside a knob's value readout, so they are the
+// smallest squares in the UI. The magic wand reads as "normalize this".
+const IText kAutoLevelIconText(UiFont::kButton, IColor(255, 236, 238, 242), "RemixIcon", EAlign::Center, EVAlign::Middle);
+
+// The iPlug2 default indicator arc is black, which disappears on our dark
+// panels. kX1 is the knob's indicator-track color in IVStyle; we reuse it for
+// the outline-only knob face so the dial reads as a light ring.
+const IColor kKnobTrackColor(255, 116, 124, 140);
+const IColor kKnobDotColor(255, 236, 238, 242);
+
+
+// Neutral button fill for the preset controls; the same token as the editor.
+const IColor kPresetButtonOffColor = kButtonOffColor;
 // Exactly the same fill as the disabled POST COMP settings segment, used for
 // the All Presets and new-folder rows so they read as quiet list items.
 const IColor kPresetQuietRowFillColor = kPresetButtonOffColor;
-const IColor kPresetPanelBorderColor(190, 12, 14, 18);
+// Shared 1 px frame around dark panels and popups.
+const IColor kPanelBorderColor(190, 12, 14, 18);
+const IColor kPresetPanelBorderColor = kPanelBorderColor;
 // Blue is used only as a fill/border here. Text on the dark panel stays bright
 // neutral, including on selected rows, so it never has to fight a low-contrast
 // blue-on-dark foreground.
@@ -43,11 +91,6 @@ const IColor kPresetDangerFillColor(255, 104, 56, 60);
 const IColor kPresetPrimaryTextColor(255, 242, 244, 248);
 const IColor kPresetSecondaryTextColor(255, 178, 186, 198);
 const IText kPresetCloseIconText(UiFont::kIcon, kPresetPrimaryTextColor, "RemixIcon", EAlign::Center, EVAlign::Middle);
-
-// Shared text-entry look for iPlug's drawn text-entry control: a dark
-// panel-like surface with light text, matching the rest of the plugin.
-const IColor kTextEntryFillColor(255, 38, 41, 48);
-const IColor kTextEntryTextColor(255, 225, 228, 234);
 
 // Footer label/segment spacing. Segment strips stay content-sized so their
 // labels never float in extra horizontal space.
@@ -92,6 +135,32 @@ inline IText WithTextEntryColors(const IText& text, const IColor& background = k
 {
   return text.WithTEColors(background, foreground);
 }
+
+const IVStyle kControlStyle = DEFAULT_STYLE.WithLabelText(kLabelText)
+                                .WithValueText(WithTextEntryColors(kValueText))
+                                .WithDrawShadows(false)
+                                .WithColor(kX1, kKnobTrackColor);
+
+const IVStyle kSmallControlStyle = kControlStyle
+                                     .WithLabelText(IText(UiFont::kSmallLabel, EVAlign::Top,
+                                                          IColor(255, 214, 219, 228)))
+                                     .WithValueText(WithTextEntryColors(
+                                       IText(UiFont::kSmallValue, EVAlign::Bottom, kTextEntryTextColor)));
+
+// Segmented selector for the split topology. Tab labels inherit the knob value
+// style (bottom-aligned for text entry), which leaves a dead band above the
+// text inside each short button; use the centred flag style instead.
+const IVStyle kTabStyle = kControlStyle.WithShowLabel(false)
+                            .WithShowValue(false)
+                            .WithValueText(kFlagText.WithVAlign(EVAlign::Middle))
+                            .WithColor(kFG, kButtonOffColor)
+                            .WithColor(kPR, kPostFilterColor)
+                            .WithColor(kFR, kPanelBorderColor)
+                            .WithDrawFrame(true)
+                            .WithRoundness(0.4f);
+
+// Two-segment mode selector: Fontaudio glyphs only, no captions.
+const IVStyle kIconTabStyle = kTabStyle.WithValueText(kModeIconText);
 
 /** Contracts an entry rect so the edit field stays inside its button/item. */
 inline IRECT InsetTextEntryRect(const IRECT& bounds, float xInset = 2.f, float yInset = 2.f)
@@ -155,187 +224,3 @@ inline WDL_String FitPresetText(IGraphics& g, const char* value, const IText& te
 
   return best;
 }
-
-/** Tiny offsets add weight without adding a separate bold font asset. */
-inline void DrawBoldPresetText(IGraphics& g, const IText& text, const char* str, const IRECT& bounds)
-{
-  constexpr float kOffset = 0.45f;
-  g.DrawText(text, str, bounds.GetTranslated(-kOffset, 0.f));
-  g.DrawText(text, str, bounds.GetTranslated(kOffset, 0.f));
-  g.DrawText(text, str, bounds.GetTranslated(0.f, -kOffset));
-  g.DrawText(text, str, bounds.GetTranslated(0.f, kOffset));
-}
-
-/**
- * Thin scrollbar on the right edge of a fixed-height preset list. Rows reserve
- * this gutter, so the thumb never sits on top of a label or trash icon.
- */
-inline IRECT PresetScrollbarRect(const IRECT& list)
-{
-  return IRECT(list.R - 10.f, list.T + 3.f, list.R - 3.f, list.B - 3.f);
-}
-
-inline IRECT PresetScrollbarThumbRect(const IRECT& list, int first, int rows, std::size_t count)
-{
-  const IRECT track = PresetScrollbarRect(list);
-  const float height = PresetList::ThumbHeight(track.H(), rows, count);
-  const float top = PresetList::ThumbTop(track.T, track.H(), first, rows, count);
-  return IRECT(track.L, top, track.R, top + height);
-}
-
-inline void DrawPresetScrollbar(IGraphics& g, const IRECT& list, int first, int rows, std::size_t count)
-{
-  const IRECT track = PresetScrollbarRect(list);
-  g.FillRoundRect(kPresetButtonOffColor, track, 2.f);
-
-  // Keep the full-height thumb visible even when everything fits. It reads as
-  // a stable scroll area instead of a control that appears only sometimes.
-  g.FillRoundRect(kPresetSecondaryTextColor, PresetScrollbarThumbRect(list, first, rows, count), 2.f);
-}
-
-/** Maps a track click to the first item with the thumb centred on the pointer. */
-inline int FirstForScrollbarY(float y, const IRECT& list, int rows, std::size_t count)
-{
-  const IRECT track = PresetScrollbarRect(list);
-  const float thumbHeight = PresetList::ThumbHeight(track.H(), rows, count);
-  return PresetList::FirstForThumbTop(y - thumbHeight * 0.5f, track.T, track.H(), rows, count);
-}
-
-
-/** Remembers which thumb was grabbed and where, so dragging does not jump. */
-
-// Gutter reserved beside a meter for its dB scale labels.
-constexpr float kMeterScaleWidth = 30.f;
-
-// Panel-neutral meter colors: the RMS body reuses the knob-ring grey-blue and
-// the peak line reuses the knob-dot white, so the meters read as part of the
-// same flat control family. Red is reserved for actual clipping.
-const IColor kMeterRmsFillColor(255, 116, 124, 140);
-const IColor kMeterPeakColor(255, 236, 238, 242);
-const IColor kMeterClipZoneColor(60, 186, 66, 66);
-const IColor kMeterClipColor(255, 186, 66, 66);
-const IColor kMeterIdealFillColor(217, 52, 72, 96);
-const IColor kMeterIdealEdgeColor(184, 150, 168, 190);
-const IColor kMeterTargetLineColor(191, 139, 168, 201);
-const IColor kMeterMarkerColor(150, 190, 198, 210);
-const IColor kMeterZeroMarkerColor(255, 201, 210, 223);
-const IColor kMeterChannelLabelColor(160, 178, 186, 198);
-
-
-/**
- * Peak/RMS meter that highlights the gain-match reference range, shows a readable
- * sample-peak line and latches clipping per channel. Expects an
- * IPeakAvgSender<2> with a matching control tag; in mono routing the same
- * signal is sent to both channels.
- *
- * The filled bar is 5 ms RMS, the thin bright line is held sample peak, and a
- * peak at or above 0 dBFS turns the IN/OUT label background solid red for about
- * 1.5 s. The gate threshold is intentionally not drawn here: after the gate runs
- * before input gain, the meter shows the signal the model receives.
- *
- * The dB scale numbers are drawn in the gutter beside the widget, so the layout
- * must reserve kMeterScaleWidth on the requested side.
- */
-
-/** Compact parameter-bound toggle used for GATE/MUTE/SOLO/LITE. */
-
-/**
- * Parameter-bound routing toggle that swaps a Fontaudio mono/stereo glyph and a
- * short caption. Used under the INPUT and OUTPUT knobs, where a text-only flag
- * would be too wide for the compact global row.
- */
-
-/**
- * Connected OUTPUT / widening split button. It owns three linked parameters:
- * output mono/stereo, widen enable and the click-to-edit widening delay. The
- * three segments share rounded outside corners and square inner edges, like
- * the other split buttons. The delay segment takes the primary accent while
- * widening is active.
- */
-
-/**
- * Footer control for the crossover method. "BAND SPLIT" is drawn as plain white
- * text before the button strip; the strip itself only contains BW2/LR2/LR4.
- * BAND LIMIT lives in the right-hand global group, so this strip can be
- * disabled as a unit in AMP mode without dimming those other settings.
- */
-
-/**
- * Right-hand footer group: three independent global gain-match toggles.
- * "OUTPUT MATCH" is drawn as plain white text before the button strip, like the
- * BAND SPLIT group; the strip itself only contains NAM/CAB/REVERB.
- */
-
-/**
- * Flat momentary button for file actions (loading/clearing models and IRs).
- * Mirrors FlagButtonControl so action buttons and toggles share one readable
- * dark style instead of the default light-grey IVButtonControl fill.
- */
-
-/**
- * Compact enable button for an optional effect stage. The left segment is the
- * parameter-bound on/off toggle; the narrow right segment shows a settings
- * glyph from Remix Icon and asks the host UI to open that stage's settings.
- * The glyph is dimmed and inert while the stage is off, while the label stays
- * live so it can be switched on. Keeping both actions in one control avoids
- * adding another button to an already crowded panel.
- */
-
-/**
- * Modal-style settings layer shared by the compressor and NAM settings pop-ups.
- * The container covers the whole editor so a click outside the inset panel
- * dismisses it, while nested controls stay above the panel in draw order.
- * Hide() propagates to the child controls via IContainerBase.
- */
-
-/**
- * Small icon button used by the preset strip and its pop-ups. Header actions
- * use the Remix Icon font already bundled for the footer; popup plus/folder
- * marks stay vector so no new font or asset is needed.
- */
-
-
-/**
- * Small stepper split control: [<] VALUE [>], used for indexed mode/subdivision steps.
- */
-
-/**
- * Centre of the preset header. The previous arrow, single-row name and next
- * arrow are one segmented control, matching the split buttons elsewhere. The
- * name itself opens the browser popup, so there is no duplicate caret.
- */
-
-/** Free-text box used for preset/folder names. */
-
-/**
- * Preset dropdown. It is a browser with row actions: click a preset to load it
- * and close the browser, use the pencil/trash to rename or delete it, and do
- * the same on folder rows. All Presets is the first list item and the last item
- * opens a new-folder dialog. Save/Save As/Delete stay in the header strip too.
- */
-
-/**
- * Two-column effect picker, shown as an extra modal above the FX pedal board.
- * Left: every category, always present and never scrolled (empty categories
- * are dimmed). Right: the selected category's effects, scrollable. Reuses the
- * preset browser's list and scrollbar helpers so both dialogs feel the same.
- */
-
-/**
- * Compact Save As dialog: one name field, a Folder label and a pick-list of
- * existing folders whose highlighted row is the selection. Folders cannot be
- * created here, so there is no free-text folder entry. Both entry points save
- * the current settings and activate the result; the caller decides whether to
- * start from an empty name.
- */
-
-/**
- * Rename dialog opened from a pencil icon in the preset browser. It changes
- * only the name: for a preset it rewrites the file identity, and for a folder
- * it rewrites the folder stored in every contained preset. Settings stay put.
- */
-
-/**
- * Dialog opened by the last item in the folder list. It uses the same compact
- * layout as the rename dialog but asks only for the new folder name.
- */

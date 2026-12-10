@@ -190,6 +190,11 @@ public:
         mGain = 0.0;
       }
 
+      // A NaN/Inf or denormal must not latch in the detector or the gain.
+      mPeakEnvelope = DspUtils::SanitizeState(mPeakEnvelope);
+      mRmsEnvelope = DspUtils::SanitizeState(mRmsEnvelope);
+      mGain = DspUtils::SanitizeState(mGain);
+
       output[i] = static_cast<iplug::sample>(static_cast<double>(input[i]) * mGain);
     }
   }

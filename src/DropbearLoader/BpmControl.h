@@ -1,6 +1,7 @@
 #pragma once
 
 // Footer tempo (BPM) control.
+#include "UiFont.h"
 #include "FxPedalModel.h"
 
 /**
@@ -21,7 +22,7 @@ public:
   , mGetBpm(std::move(getBpm))
   , mSetBpm(std::move(setBpm))
   , mText(text)
-  , mIconText(14.f, FxBoardColors::kDimText, "Fontaudio", EAlign::Center, EVAlign::Middle)
+  , mIconText(UiFont::kFlag, FxBoardColors::kDimText, "Fontaudio", EAlign::Center, EVAlign::Middle)
   {
     mText.mAlign = EAlign::Center;
     mText.mVAlign = EVAlign::Middle;
