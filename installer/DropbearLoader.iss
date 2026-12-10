@@ -48,7 +48,6 @@ Name: "installvst3"; Description: "Install VST3 plugin"; GroupDescription: "Plug
 Source: "..\build\out\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\out\{#MyVst3Name}\*"; DestDir: "{code:GetVst3Dir}\{#MyVst3Name}"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: installvst3
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\assets\logo\LICENSE.txt"; DestDir: "{app}"; DestName: "BRAND-ASSETS-LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion recursesubdirs createallsubdirs
 
