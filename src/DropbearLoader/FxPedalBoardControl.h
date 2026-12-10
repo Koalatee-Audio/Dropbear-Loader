@@ -32,6 +32,235 @@ public:
   static constexpr float kIconPad = 8.f;    // standard spacing from a pedal edge
   static constexpr float kSplitH = 24.f;    // slim split selector height
   static constexpr float kSplitArrowW = 28.f;
+  // Geometry for the board: one source of truth shared by drawing, hit-testing
+  // and the mouse handlers. Refreshed from the control before each use.
+  struct Layout
+  {
+    IRECT bounds;
+    int nodeCount = 0;
+    float scrollX = 0.f;
+
+    void Refresh(const IRECT& r, int count, float scroll)
+    {
+      bounds = r;
+      nodeCount = count;
+      scrollX = scroll;
+    }
+    static float PedalWidthForRow(float rowWidth)
+    {
+      return std::min(kPedalMaxW, (rowWidth - kPedalGap) / 2.f);
+    }
+
+    IRECT SlotRow() const
+    {
+      // Standard spacing only: 8 px above the pedals and 8 px between the pedal
+      // bottom and the scrollbar (which sits at B-14..B-8).
+      constexpr float kPad = 8.f;
+      constexpr float kScrollZone = 22.f;
+      return IRECT(bounds.L + kPad, bounds.T + kPad, bounds.R - kPad, bounds.B - kScrollZone);
+    }
+
+    // One source of truth for the horizontal slot layout (pedal width, add-slot
+    // count, content width and scroll clamp) so Draw, hit-testing and dragging
+    // can never drift apart.
+    struct ScrollMetrics
+    {
+      int count = 0;
+      int frontSlots = 0;
+      int endSlots = 0;
+      int totalSlots = 0;
+      float pedalW = 0.f;
+      float itemW = 0.f;
+      float contentW = 0.f;
+      float maxScroll = 0.f;
+    };
+
+    ScrollMetrics ComputeScrollMetrics() const
+    {
+      ScrollMetrics m;
+      m.count = static_cast<int>(nodeCount);
+      m.pedalW = PedalWidthForRow(SlotRow().W());
+      m.itemW = m.pedalW + kPedalGap;
+      m.frontSlots = (m.count > 0 && m.count < kMaxNodes) ? 1 : 0;
+      m.endSlots = (m.count < kMaxNodes) ? 1 : 0;
+      m.totalSlots = m.count + m.frontSlots + m.endSlots;
+      m.contentW = m.totalSlots > 0 ? (static_cast<float>(m.totalSlots) * m.itemW - kPedalGap) : 0.f;
+      m.maxScroll = std::max(0.f, m.contentW - SlotRow().W());
+      return m;
+    }
+
+    // One source of truth for the horizontal scrollbar: Draw, mouse-down and
+    // drag all derive the track and thumb from here.
+    struct ScrollbarMetrics
+    {
+      IRECT track;
+      IRECT thumb;
+      bool scrollable = false;
+    };
+
+    ScrollbarMetrics ComputeScrollbarMetrics(const ScrollMetrics& metrics) const
+    {
+      constexpr float kThumbH = 6.f;
+      constexpr float kThumbMinW = 24.f;
+      const IRECT row = SlotRow();
+      const float sbY = bounds.B - 14.f;
+
+      ScrollbarMetrics sb;
+      sb.track = IRECT(row.L, sbY, row.R, sbY + kThumbH);
+      sb.scrollable = metrics.maxScroll > 0.5f;
+
+      const float thumbW =
+        sb.scrollable ? std::max(kThumbMinW, row.W() * (row.W() / (row.W() + metrics.maxScroll))) : sb.track.W();
+      const float thumbX =
+        sb.scrollable ? (sb.track.L + (sb.track.W() - thumbW) * (scrollX / metrics.maxScroll)) : sb.track.L;
+      sb.thumb = IRECT(thumbX, sbY, thumbX + thumbW, sbY + kThumbH);
+      return sb;
+    }
+
+    IRECT KnobRect(const IRECT& pedal, int index) const
+    {
+      const float cols = 2.f;
+      const float cellW = (pedal.W() - kKnobPad * 2.f) / cols;
+      const int col = index % 2;
+      const int row = index / 2;
+      return IRECT(pedal.L + kKnobPad + static_cast<float>(col) * cellW,
+                   pedal.T + kKnobTop + static_cast<float>(row) * kKnobCellH,
+                   pedal.L + kKnobPad + static_cast<float>(col) * cellW + cellW,
+                   pedal.T + kKnobTop + static_cast<float>(row) * kKnobCellH + kKnobCellH);
+    }
+
+    /**
+     * Full-width selector rows stacked above the footswitch. \p order is the
+     * selector's position among the pedal's selectors (0 = topmost), \p total the
+     * number of rows, so the last selector sits closest to the footswitch.
+     */
+    IRECT ChoiceRowRect(const IRECT& pedal, int order, int total) const
+    {
+      const IRECT foot = FootswitchRect(pedal);
+      constexpr float kRowH = 24.f;
+      constexpr float kRowGap = 6.f;
+      const float bottom = foot.T - 18.f - static_cast<float>(total - 1 - order) * (kRowH + kRowGap);
+      return IRECT(pedal.L + 10.f, bottom - kRowH, pedal.R - 10.f, bottom);
+    }
+
+    IRECT FootswitchRect(const IRECT& pedal) const
+    {
+      return IRECT(pedal.MW() - 20.f, pedal.B - 38.f, pedal.MW() + 20.f, pedal.B - 2.f);
+    }
+
+    // Slim split selector: bottom-anchored, a standard gap above the LED and
+    // footswitch group.
+    IRECT SplitRect(const IRECT& pedal) const
+    {
+      const IRECT foot = FootswitchRect(pedal);
+      return IRECT(pedal.L + 10.f, foot.T - 18.f - kSplitH, pedal.R - 10.f, foot.T - 18.f);
+    }
+
+    static IRECT SplitLeftRect(const IRECT& strip)
+    {
+      return IRECT(strip.L, strip.T, strip.L + kSplitArrowW, strip.B);
+    }
+
+    static IRECT SplitRightRect(const IRECT& strip)
+    {
+      return IRECT(strip.R - kSplitArrowW, strip.T, strip.R, strip.B);
+    }
+
+    // Position/remove controls live inside the pedal as plain clickable icons.
+    // Left/right carets flank the footswitch at the bottom; the trash icon sits
+    // in the top-right corner with a standard margin.
+    IRECT MoveLeftRect(const IRECT& pedal) const
+    {
+      const IRECT foot = FootswitchRect(pedal);
+      return IRECT(pedal.L + kIconPad, foot.MH() - 12.f, pedal.L + kIconPad + 24.f, foot.MH() + 12.f);
+    }
+
+    IRECT MoveRightRect(const IRECT& pedal) const
+    {
+      const IRECT foot = FootswitchRect(pedal);
+      return IRECT(pedal.R - kIconPad - 24.f, foot.MH() - 12.f, pedal.R - kIconPad, foot.MH() + 12.f);
+    }
+
+    IRECT RemoveRect(const IRECT& pedal) const
+    {
+      return IRECT(pedal.R - kIconPad - 16.f, pedal.T + kIconPad, pedal.R - kIconPad, pedal.T + kIconPad + 16.f);
+    }
+
+    // IR file row: a slim main-section-style strip above the footswitch.
+    IRECT IRRect(const IRECT& pedal) const
+    {
+      const IRECT foot = FootswitchRect(pedal);
+      return IRECT(pedal.L + 10.f, foot.T - 50.f, pedal.R - 10.f, foot.T - 22.f);
+    }
+
+
+
+    // Dial geometry shared by drawing and hit-testing. The dial + label + value
+    // group is centred vertically in its cell so large single-knob layouts and
+    // the standard two-column grid both look right.
+    struct DialGeom
+    {
+      float cx;
+      float cy;
+      float r;
+    };
+
+    static DialGeom DialGeometry(const IRECT& cell, float scale = 1.f)
+    {
+      const float r = kKnobRadius * scale;
+      const float groupH = 2.f * r + 31.f;
+      const float groupTop = cell.T + std::max(0.f, (cell.H() - groupH) * 0.5f);
+      return { cell.MW(), groupTop + r, r };
+    }
+
+    static IRECT ValueRect(const IRECT& cell, float scale = 1.f)
+    {
+      const DialGeom d = DialGeometry(cell, scale);
+      return IRECT(cell.L, d.cy + d.r + 16.f, cell.R, d.cy + d.r + 31.f);
+    }
+
+    // One source of truth for the reverb pedal's large dial: the circle is
+    // centred in the free area between the name and the split selector, with the
+    // label/value text right below it. Draw and hit-testing both use this.
+    struct ReverbDialGeom
+    {
+      IRECT circle;
+      IRECT label;
+      IRECT value;
+    };
+
+    ReverbDialGeom ReverbDial(const IRECT& pedal) const
+    {
+      // Rebuilt from scratch: the dial is centred in the whole pedal body (not
+      // in the leftover space above the selector), so its position is obvious
+      // and never depends on the split distance.
+      const IRECT area(pedal.L + 16.f, kKnobTop, pedal.R - 16.f, SplitRect(pedal).T - 8.f);
+      const float r = kKnobRadius * 1.6f;
+      const float cx = area.MW();
+      const float cy = pedal.MH() - 8.f;
+      return { IRECT(cx - r, cy - r, cx + r, cy + r),
+               IRECT(area.L, cy + r + 1.f, area.R, cy + r + 16.f),
+               IRECT(area.L, cy + r + 16.f, area.R, cy + r + 31.f) };
+    }
+
+    static IRECT DialBounds(const IRECT& cell, float scale = 1.f)
+    {
+      const DialGeom d = DialGeometry(cell, scale);
+      return IRECT(d.cx - d.r, d.cy - d.r, d.cx + d.r, d.cy + d.r);
+    }
+  };
+
+  // Interaction state for the board (drag, text edit and scrollbar).
+  struct Interaction
+  {
+    int dragKnob = -1;
+    int dragPedal = -1;
+    int editKnob = -1;
+    int editPedal = -1;
+    float scrollX = 0.f;
+    bool scrollDrag = false;
+    float scrollDragOffsetX = 0.f;
+  };
 
   FxPedalBoardControl(const IRECT& bounds, FxBoardCallbacks callbacks)
   : IControl(bounds)
@@ -53,8 +282,8 @@ public:
   {
     mView = initial;
     mCallbacks = std::move(callbacks);
-    mDragKnob = -1;
-    mDragPedal = -1;
+    mInteraction.dragKnob = -1;
+    mInteraction.dragPedal = -1;
     SetDirty(false);
   }
 
@@ -70,6 +299,11 @@ public:
     AddNode(effect, front);
   }
 
+  void RefreshLayout() const
+  {
+    mLayout.Refresh(mRECT, static_cast<int>(mView.nodes.size()), mInteraction.scrollX);
+  }
+
   void Draw(IGraphics& g) override
   {
     g.FillRoundRect(FxBoardColors::kBoardBack, mRECT, 6.f);
@@ -77,18 +311,22 @@ public:
     const EffectChainDescription* chain = &mView;
     const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
 
-    const IRECT row = SlotRow();
-    const ScrollMetrics metrics = ComputeScrollMetrics();
+    RefreshLayout();
+    const IRECT row = mLayout.SlotRow();
+    mInteraction.scrollX =
+      std::clamp(mInteraction.scrollX, 0.f, mLayout.ComputeScrollMetrics().maxScroll);
+    RefreshLayout();
+    const Layout::ScrollMetrics metrics = mLayout.ComputeScrollMetrics();
     const float pedalW = metrics.pedalW;
     const float itemW = metrics.itemW;
     const int frontSlots = metrics.frontSlots;
     const int endSlots = metrics.endSlots;
     const float maxScroll = metrics.maxScroll;
-    mScrollX = std::clamp(mScrollX, 0.f, maxScroll);
+    mInteraction.scrollX = std::clamp(mInteraction.scrollX, 0.f, maxScroll);
 
     const IRECT drawClip(row.L, row.T, row.R, std::min(mRECT.B - 2.f, row.B + 2.f));
     g.PathClipRegion(drawClip);
-    float x = -mScrollX;
+    float x = -mInteraction.scrollX;
     if (frontSlots > 0)
     {
       const IRECT addFrontScreen(row.L + x, row.T, row.L + x + pedalW, row.B);
@@ -108,13 +346,13 @@ public:
     }
     g.PathClipRegion();
     // Scroll indicators
-    if (mScrollX > 0.5f)
+    if (mInteraction.scrollX > 0.5f)
       g.FillRoundRect(IColor(180, 0, 0, 0), IRECT(row.L + 1.f, row.T + 1.f, row.L + 12.f, row.B - 1.f), 2.f);
-    if (maxScroll > 0.5f && mScrollX < maxScroll - 0.5f)
+    if (maxScroll > 0.5f && mInteraction.scrollX < maxScroll - 0.5f)
       g.FillRoundRect(IColor(180, 0, 0, 0), IRECT(row.R - 12.f, row.T + 1.f, row.R - 1.f, row.B - 1.f), 2.f);
     // Horizontal scrollbar (always visible)
     {
-      const ScrollbarMetrics sb = ComputeScrollbarMetrics(metrics);
+      const Layout::ScrollbarMetrics sb = mLayout.ComputeScrollbarMetrics(metrics);
       g.FillRoundRect(IColor(80, 255, 255, 255), sb.track, 3.f);
       const IColor thumbCol = sb.scrollable ? IColor(220, 255, 255, 255) : IColor(120, 200, 200, 200);
       g.FillRoundRect(thumbCol, sb.thumb, 3.f);
@@ -125,26 +363,27 @@ public:
   {
     if (!mod.L)
       return;
-    mDragPedal = -1;
-    mDragKnob = -1;
-    mScrollDrag = false;
+    RefreshLayout();
+    mInteraction.dragPedal = -1;
+    mInteraction.dragKnob = -1;
+    mInteraction.scrollDrag = false;
 
     const EffectChainDescription* chain = &mView;
-    const ScrollMetrics metrics = ComputeScrollMetrics();
-    const ScrollbarMetrics sb = ComputeScrollbarMetrics(metrics);
+    const Layout::ScrollMetrics metrics = mLayout.ComputeScrollMetrics();
+    const Layout::ScrollbarMetrics sb = mLayout.ComputeScrollbarMetrics(metrics);
     if (sb.track.Contains(x, y) && sb.scrollable)
     {
       if (sb.thumb.Contains(x, y))
       {
-        mScrollDrag = true;
-        mScrollDragOffsetX = x - sb.thumb.L;
+        mInteraction.scrollDrag = true;
+        mInteraction.scrollDragOffsetX = x - sb.thumb.L;
       }
       else
       {
         const float t = std::clamp((x - sb.track.L - sb.thumb.W() * 0.5f) / (sb.track.W() - sb.thumb.W()), 0.f, 1.f);
-        mScrollX = t * metrics.maxScroll;
-        mScrollDrag = true;
-        mScrollDragOffsetX = sb.thumb.W() * 0.5f;
+        mInteraction.scrollX = t * metrics.maxScroll;
+        mInteraction.scrollDrag = true;
+        mInteraction.scrollDragOffsetX = sb.thumb.W() * 0.5f;
       }
       SetDirty(false);
       return;
@@ -170,8 +409,8 @@ public:
           }
           else
           {
-            mDragPedal = hit.pedal;
-            mDragKnob = hit.index;
+            mInteraction.dragPedal = hit.pedal;
+            mInteraction.dragKnob = hit.index;
           }
         }
         break;
@@ -226,30 +465,32 @@ public:
 
   void OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) override
   {
-    if (mScrollDrag)
+    RefreshLayout();
+
+    if (mInteraction.scrollDrag)
     {
-      const ScrollMetrics metrics = ComputeScrollMetrics();
-      const ScrollbarMetrics sb = ComputeScrollbarMetrics(metrics);
+      const Layout::ScrollMetrics metrics = mLayout.ComputeScrollMetrics();
+      const Layout::ScrollbarMetrics sb = mLayout.ComputeScrollbarMetrics(metrics);
       if (sb.scrollable)
       {
-        const float thumbLeft = x - mScrollDragOffsetX;
+        const float thumbLeft = x - mInteraction.scrollDragOffsetX;
         const float t = std::clamp((thumbLeft - sb.track.L) / (sb.track.W() - sb.thumb.W()), 0.f, 1.f);
-        mScrollX = t * metrics.maxScroll;
+        mInteraction.scrollX = t * metrics.maxScroll;
         SetDirty(false);
       }
       return;
     }
-    if (mDragKnob < 0 || mDragPedal < 0 || !mCallbacks.commit)
+    if (mInteraction.dragKnob < 0 || mInteraction.dragPedal < 0 || !mCallbacks.commit)
       return;
     const EffectChainDescription* chain = &mView;
-    if (!chain || mDragPedal >= static_cast<int>(chain->nodes.size()))
+    if (!chain || mInteraction.dragPedal >= static_cast<int>(chain->nodes.size()))
       return;
 
-    const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(mDragPedal)]);
-    if (mDragKnob >= static_cast<int>(specs.size()))
+    const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(mInteraction.dragPedal)]);
+    if (mInteraction.dragKnob >= static_cast<int>(specs.size()))
       return;
-    const FxKnobSpec& spec = specs[static_cast<size_t>(mDragKnob)];
-    double cur = ReadKnob(chain->nodes[static_cast<size_t>(mDragPedal)], mDragKnob);
+    const FxKnobSpec& spec = specs[static_cast<size_t>(mInteraction.dragKnob)];
+    double cur = ReadKnob(chain->nodes[static_cast<size_t>(mInteraction.dragPedal)], mInteraction.dragKnob);
     double nv = cur;
     if (std::strcmp(spec.unit, "sub") == 0 || std::strcmp(spec.unit, "choice") == 0)
     {
@@ -266,7 +507,7 @@ public:
     if (std::fabs(nv - cur) > 1e-9)
     {
       EffectChainDescription edited = CopyDescription(*chain);
-      WriteKnob(edited.nodes[static_cast<size_t>(mDragPedal)], mDragKnob, nv);
+      WriteKnob(edited.nodes[static_cast<size_t>(mInteraction.dragPedal)], mInteraction.dragKnob, nv);
       CommitEdit(edited, false);
       SetDirty(false);
     }
@@ -274,9 +515,9 @@ public:
 
   void OnMouseUp(float x, float y, const IMouseMod& mod) override
   {
-    mDragKnob = -1;
-    mDragPedal = -1;
-    mScrollDrag = false;
+    mInteraction.dragKnob = -1;
+    mInteraction.dragPedal = -1;
+    mInteraction.scrollDrag = false;
     SetDirty(false);
   }
 
@@ -324,7 +565,7 @@ public:
     // Otherwise scroll the board horizontally.
     if (mRECT.Contains(x, y))
     {
-      mScrollX -= d * 30.f;
+      mInteraction.scrollX -= d * 30.f;
       SetDirty(false);
     }
   }
@@ -385,89 +626,6 @@ private:
     return src;
   }
 
-  static float PedalWidthForRow(float rowWidth)
-  {
-    return std::min(kPedalMaxW, (rowWidth - kPedalGap) / 2.f);
-  }
-
-  IRECT SlotRow() const
-  {
-    // Standard spacing only: 8 px above the pedals and 8 px between the pedal
-    // bottom and the scrollbar (which sits at B-14..B-8).
-    constexpr float kPad = 8.f;
-    constexpr float kScrollZone = 22.f;
-    return IRECT(mRECT.L + kPad, mRECT.T + kPad, mRECT.R - kPad, mRECT.B - kScrollZone);
-  }
-
-  // One source of truth for the horizontal slot layout (pedal width, add-slot
-  // count, content width and scroll clamp) so Draw, hit-testing and dragging
-  // can never drift apart.
-  struct ScrollMetrics
-  {
-    int count = 0;
-    int frontSlots = 0;
-    int endSlots = 0;
-    int totalSlots = 0;
-    float pedalW = 0.f;
-    float itemW = 0.f;
-    float contentW = 0.f;
-    float maxScroll = 0.f;
-  };
-
-  ScrollMetrics ComputeScrollMetrics() const
-  {
-    ScrollMetrics m;
-    m.count = static_cast<int>(mView.nodes.size());
-    m.pedalW = PedalWidthForRow(SlotRow().W());
-    m.itemW = m.pedalW + kPedalGap;
-    m.frontSlots = (m.count > 0 && m.count < kMaxNodes) ? 1 : 0;
-    m.endSlots = (m.count < kMaxNodes) ? 1 : 0;
-    m.totalSlots = m.count + m.frontSlots + m.endSlots;
-    m.contentW = m.totalSlots > 0 ? (static_cast<float>(m.totalSlots) * m.itemW - kPedalGap) : 0.f;
-    m.maxScroll = std::max(0.f, m.contentW - SlotRow().W());
-    return m;
-  }
-
-  // One source of truth for the horizontal scrollbar: Draw, mouse-down and
-  // drag all derive the track and thumb from here.
-  struct ScrollbarMetrics
-  {
-    IRECT track;
-    IRECT thumb;
-    bool scrollable = false;
-  };
-
-  ScrollbarMetrics ComputeScrollbarMetrics(const ScrollMetrics& metrics) const
-  {
-    constexpr float kThumbH = 6.f;
-    constexpr float kThumbMinW = 24.f;
-    const IRECT row = SlotRow();
-    const float sbY = mRECT.B - 14.f;
-
-    ScrollbarMetrics sb;
-    sb.track = IRECT(row.L, sbY, row.R, sbY + kThumbH);
-    sb.scrollable = metrics.maxScroll > 0.5f;
-
-    const float thumbW =
-      sb.scrollable ? std::max(kThumbMinW, row.W() * (row.W() / (row.W() + metrics.maxScroll))) : sb.track.W();
-    const float thumbX =
-      sb.scrollable ? (sb.track.L + (sb.track.W() - thumbW) * (mScrollX / metrics.maxScroll)) : sb.track.L;
-    sb.thumb = IRECT(thumbX, sbY, thumbX + thumbW, sbY + kThumbH);
-    return sb;
-  }
-
-  IRECT KnobRect(const IRECT& pedal, int index) const
-  {
-    const float cols = 2.f;
-    const float cellW = (pedal.W() - kKnobPad * 2.f) / cols;
-    const int col = index % 2;
-    const int row = index / 2;
-    return IRECT(pedal.L + kKnobPad + static_cast<float>(col) * cellW,
-                 pedal.T + kKnobTop + static_cast<float>(row) * kKnobCellH,
-                 pedal.L + kKnobPad + static_cast<float>(col) * cellW + cellW,
-                 pedal.T + kKnobTop + static_cast<float>(row) * kKnobCellH + kKnobCellH);
-  }
-
   /** Choice selectors draw as full-width rows instead of knob cells. */
   static bool IsChoiceSpec(const FxKnobSpec& spec)
   {
@@ -484,137 +642,19 @@ private:
     return slot;
   }
 
-  /**
-   * Full-width selector rows stacked above the footswitch. \p order is the
-   * selector's position among the pedal's selectors (0 = topmost), \p total the
-   * number of rows, so the last selector sits closest to the footswitch.
-   */
-  IRECT ChoiceRowRect(const IRECT& pedal, int order, int total) const
-  {
-    const IRECT foot = FootswitchRect(pedal);
-    constexpr float kRowH = 24.f;
-    constexpr float kRowGap = 6.f;
-    const float bottom = foot.T - 18.f - static_cast<float>(total - 1 - order) * (kRowH + kRowGap);
-    return IRECT(pedal.L + 10.f, bottom - kRowH, pedal.R - 10.f, bottom);
-  }
-
-  IRECT FootswitchRect(const IRECT& pedal) const
-  {
-    return IRECT(pedal.MW() - 20.f, pedal.B - 38.f, pedal.MW() + 20.f, pedal.B - 2.f);
-  }
-
-  // Slim split selector: bottom-anchored, a standard gap above the LED and
-  // footswitch group.
-  IRECT SplitRect(const IRECT& pedal) const
-  {
-    const IRECT foot = FootswitchRect(pedal);
-    return IRECT(pedal.L + 10.f, foot.T - 18.f - kSplitH, pedal.R - 10.f, foot.T - 18.f);
-  }
-
-  static IRECT SplitLeftRect(const IRECT& strip)
-  {
-    return IRECT(strip.L, strip.T, strip.L + kSplitArrowW, strip.B);
-  }
-
-  static IRECT SplitRightRect(const IRECT& strip)
-  {
-    return IRECT(strip.R - kSplitArrowW, strip.T, strip.R, strip.B);
-  }
-
-  // Position/remove controls live inside the pedal as plain clickable icons.
-  // Left/right carets flank the footswitch at the bottom; the trash icon sits
-  // in the top-right corner with a standard margin.
-  IRECT MoveLeftRect(const IRECT& pedal) const
-  {
-    const IRECT foot = FootswitchRect(pedal);
-    return IRECT(pedal.L + kIconPad, foot.MH() - 12.f, pedal.L + kIconPad + 24.f, foot.MH() + 12.f);
-  }
-
-  IRECT MoveRightRect(const IRECT& pedal) const
-  {
-    const IRECT foot = FootswitchRect(pedal);
-    return IRECT(pedal.R - kIconPad - 24.f, foot.MH() - 12.f, pedal.R - kIconPad, foot.MH() + 12.f);
-  }
-
-  IRECT RemoveRect(const IRECT& pedal) const
-  {
-    return IRECT(pedal.R - kIconPad - 16.f, pedal.T + kIconPad, pedal.R - kIconPad, pedal.T + kIconPad + 16.f);
-  }
-
-  // IR file row: a slim main-section-style strip above the footswitch.
-  IRECT IRRect(const IRECT& pedal) const
-  {
-    const IRECT foot = FootswitchRect(pedal);
-    return IRECT(pedal.L + 10.f, foot.T - 50.f, pedal.R - 10.f, foot.T - 22.f);
-  }
-
-
-
-  // Dial geometry shared by drawing and hit-testing. The dial + label + value
-  // group is centred vertically in its cell so large single-knob layouts and
-  // the standard two-column grid both look right.
-  struct DialGeom
-  {
-    float cx;
-    float cy;
-    float r;
-  };
-
-  static DialGeom DialGeometry(const IRECT& cell, float scale = 1.f)
-  {
-    const float r = kKnobRadius * scale;
-    const float groupH = 2.f * r + 31.f;
-    const float groupTop = cell.T + std::max(0.f, (cell.H() - groupH) * 0.5f);
-    return { cell.MW(), groupTop + r, r };
-  }
-
-  static IRECT ValueRect(const IRECT& cell, float scale = 1.f)
-  {
-    const DialGeom d = DialGeometry(cell, scale);
-    return IRECT(cell.L, d.cy + d.r + 16.f, cell.R, d.cy + d.r + 31.f);
-  }
-
-  // One source of truth for the reverb pedal's large dial: the circle is
-  // centred in the free area between the name and the split selector, with the
-  // label/value text right below it. Draw and hit-testing both use this.
-  struct ReverbDialGeom
-  {
-    IRECT circle;
-    IRECT label;
-    IRECT value;
-  };
-
-  ReverbDialGeom ReverbDial(const IRECT& pedal) const
-  {
-    // Rebuilt from scratch: the dial is centred in the whole pedal body (not
-    // in the leftover space above the selector), so its position is obvious
-    // and never depends on the split distance.
-    const IRECT area(pedal.L + 16.f, kKnobTop, pedal.R - 16.f, SplitRect(pedal).T - 8.f);
-    const float r = kKnobRadius * 1.6f;
-    const float cx = area.MW();
-    const float cy = pedal.MH() - 8.f;
-    return { IRECT(cx - r, cy - r, cx + r, cy + r),
-             IRECT(area.L, cy + r + 1.f, area.R, cy + r + 16.f),
-             IRECT(area.L, cy + r + 16.f, area.R, cy + r + 31.f) };
-  }
-
-  static IRECT DialBounds(const IRECT& cell, float scale = 1.f)
-  {
-    const DialGeom d = DialGeometry(cell, scale);
-    return IRECT(d.cx - d.r, d.cy - d.r, d.cx + d.r, d.cy + d.r);
-  }
 
   HitResult HitTest(float x, float y) const
   {
+    RefreshLayout();
     HitResult result;
     const EffectChainDescription* chain = &mView;
     const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
-    const IRECT row = SlotRow();
-    const ScrollMetrics metrics = ComputeScrollMetrics();
+    const IRECT row = mLayout.SlotRow();
+    const Layout::ScrollMetrics metrics = mLayout.ComputeScrollMetrics();
     const float pedalW = metrics.pedalW;
     const float itemW = metrics.itemW;
     const int frontSlots = metrics.frontSlots;
-    const float lx = (x - row.L) + mScrollX;
+    const float lx = (x - row.L) + mInteraction.scrollX;
     const float ly = (y - row.T);
 
     // check front add slot (in local coords)
@@ -637,20 +677,20 @@ private:
       // pedal internals: test in local coords (same space as drawing)
       const IRECT pl = pedalLocal;
       // In-pedal icon controls take precedence over knobs.
-      if (MoveLeftRect(pl).Contains(lx, ly)) { result.action = Hit::MoveLeft; return result; }
-      if (MoveRightRect(pl).Contains(lx, ly)) { result.action = Hit::MoveRight; return result; }
-      if (RemoveRect(pl).Contains(lx, ly)) { result.action = Hit::Remove; return result; }
-      const IRECT foot = FootswitchRect(pl);
+      if (mLayout.MoveLeftRect(pl).Contains(lx, ly)) { result.action = Hit::MoveLeft; return result; }
+      if (mLayout.MoveRightRect(pl).Contains(lx, ly)) { result.action = Hit::MoveRight; return result; }
+      if (mLayout.RemoveRect(pl).Contains(lx, ly)) { result.action = Hit::Remove; return result; }
+      const IRECT foot = mLayout.FootswitchRect(pl);
       if (foot.Contains(lx, ly)) { result.action = Hit::Footswitch; return result; }
       if (std::holds_alternative<ConvolutionReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
-        if (IRRect(pl).Contains(lx, ly)) { result.action = Hit::LoadIR; return result; }
+        if (mLayout.IRRect(pl).Contains(lx, ly)) { result.action = Hit::LoadIR; return result; }
       }
       const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(i)]);
       if (std::holds_alternative<BasicReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
         // Large reverb dial (top)
-        const ReverbDialGeom reverb = ReverbDial(pl);
+        const Layout::ReverbDialGeom reverb = mLayout.ReverbDial(pl);
         if (specs.size() > 1)
         {
           // Only the drawn dial and its value text are interactive; the empty
@@ -659,11 +699,11 @@ private:
           if (reverb.circle.Contains(lx, ly)) { result.action = Hit::Knob; result.index = 1; return result; }
         }
         // Split selector (bottom): only the arrows respond.
-        const IRECT strip = SplitRect(pl);
+        const IRECT strip = mLayout.SplitRect(pl);
         if (strip.Contains(lx, ly) && specs.size() > 0)
         {
-          if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 0; return result; }
-          if (SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 0; return result; }
+          if (mLayout.SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 0; return result; }
+          if (mLayout.SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 0; return result; }
           return result;
         }
       }
@@ -672,19 +712,19 @@ private:
         // top two knobs
         for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
         {
-          const IRECT kc = KnobRect(pl, k);
+          const IRECT kc = mLayout.KnobRect(pl, k);
           if (kc.Contains(lx, ly))
           {
-            if (ValueRect(kc).Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = k; return result; }
+            if (mLayout.ValueRect(kc).Contains(lx, ly)) { result.action = Hit::KnobEdit; result.index = k; return result; }
             result.action = Hit::Knob; result.index = k; return result;
           }
         }
         // Split selector (bottom): only the arrows respond.
-        const IRECT strip = SplitRect(pl);
+        const IRECT strip = mLayout.SplitRect(pl);
         if (strip.Contains(lx, ly) && specs.size() > 2)
         {
-          if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 2; return result; }
-          if (SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 2; return result; }
+          if (mLayout.SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = 2; return result; }
+          if (mLayout.SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = 2; return result; }
           return result;
         }
       }
@@ -701,12 +741,12 @@ private:
         {
           if (!IsChoiceSpec(specs[static_cast<size_t>(k)]))
             continue;
-          const IRECT row = ChoiceRowRect(pl, choiceOrder, choiceTotal);
+          const IRECT row = mLayout.ChoiceRowRect(pl, choiceOrder, choiceTotal);
           choiceOrder++;
           if (!row.Contains(lx, ly))
             continue;
-          if (SplitLeftRect(row).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
-          if (SplitRightRect(row).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
+          if (mLayout.SplitLeftRect(row).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
+          if (mLayout.SplitRightRect(row).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
           return result;
         }
 
@@ -714,18 +754,18 @@ private:
         {
           if (IsChoiceSpec(specs[static_cast<size_t>(k)]))
             continue;
-          const IRECT kc = KnobRect(pl, KnobGridSlot(specs, k));
+          const IRECT kc = mLayout.KnobRect(pl, KnobGridSlot(specs, k));
           if (!kc.Contains(lx, ly))
             continue;
           if (std::strcmp(specs[static_cast<size_t>(k)].unit, "revmode") == 0 ||
               std::strcmp(specs[static_cast<size_t>(k)].unit, "sub") == 0)
           {
             const IRECT strip(kc.L + 2.f, kc.T + 4.f, kc.R - 2.f, kc.T + 4.f + kSplitH);
-            if (SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
-            if (SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
+            if (mLayout.SplitLeftRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModePrev; result.index = k; return result; }
+            if (mLayout.SplitRightRect(strip).Contains(lx, ly)) { result.action = Hit::ReverbModeNext; result.index = k; return result; }
             return result;
           }
-          if (ValueRect(kc).Contains(lx, ly))
+          if (mLayout.ValueRect(kc).Contains(lx, ly))
           {
             result.action = Hit::KnobEdit;
             result.index = k;
@@ -783,14 +823,14 @@ private:
     {
       // Large REVERB dial on top, slim MODE split at the bottom.
       if (specs.size() > 1) DrawReverbDial(g, pedal, node, 1, specs[1], theme);
-      if (specs.size() > 0) DrawSplit(g, SplitRect(pedal), node, 0, specs[0], theme);
+      if (specs.size() > 0) DrawSplit(g, mLayout.SplitRect(pedal), node, 0, specs[0], theme);
     }
     else if (std::holds_alternative<TempoDigitalDelayParams>(node.params))
     {
       // MIX / FEEDBACK knobs on top, slim SUBDIV split at the bottom.
       for (int k = 0; k < 2 && k < static_cast<int>(specs.size()); k++)
-        DrawKnob(g, KnobRect(pedal, k), node, k, specs[static_cast<size_t>(k)], theme);
-      if (specs.size() > 2) DrawSplit(g, SplitRect(pedal), node, 2, specs[2], theme);
+        DrawKnob(g, mLayout.KnobRect(pedal, k), node, k, specs[static_cast<size_t>(k)], theme);
+      if (specs.size() > 2) DrawSplit(g, mLayout.SplitRect(pedal), node, 2, specs[2], theme);
     }
     else
     {
@@ -807,17 +847,17 @@ private:
         if (IsChoiceSpec(spec))
         {
           // Selectors take a full row above the footswitch, outside the grid.
-          DrawSplit(g, ChoiceRowRect(pedal, choiceOrder, choiceTotal), node, k, spec, theme);
+          DrawSplit(g, mLayout.ChoiceRowRect(pedal, choiceOrder, choiceTotal), node, k, spec, theme);
           choiceOrder++;
         }
         else if (std::strcmp(spec.unit, "revmode") == 0 || std::strcmp(spec.unit, "sub") == 0)
         {
-          const IRECT cell = KnobRect(pedal, gridSlot++);
+          const IRECT cell = mLayout.KnobRect(pedal, gridSlot++);
           DrawSplit(g, IRECT(cell.L + 2.f, cell.T + 4.f, cell.R - 2.f, cell.T + 4.f + kSplitH), node, k, spec, theme);
         }
         else
         {
-          DrawKnob(g, KnobRect(pedal, gridSlot++), node, k, spec, theme);
+          DrawKnob(g, mLayout.KnobRect(pedal, gridSlot++), node, k, spec, theme);
         }
       }
     }
@@ -827,7 +867,7 @@ private:
     if (isReverb)
     {
       const auto* rp = std::get_if<ConvolutionReverbParams>(&node.params);
-      const IRECT ir = IRRect(pedal);
+      const IRECT ir = mLayout.IRRect(pedal);
       g.FillRoundRect(theme.knob, ir, 4.f);
       g.DrawRoundRect(accent, ir, 4.f, nullptr, 1.f);
       WDL_String label;
@@ -846,16 +886,16 @@ private:
     }
 
     // Footswitch + LED.
-    const IRECT foot = FootswitchRect(pedal);
+    const IRECT foot = mLayout.FootswitchRect(pedal);
     const float ledR = 4.f;
     g.FillCircle(node.enabled ? theme.ledOn : theme.ledOff, pedal.MW(), foot.T - 6.f, ledR, nullptr);
     g.FillCircle(theme.knob, foot.MW(), foot.MH(), 15.f, nullptr);
     g.DrawCircle(node.enabled ? accent : theme.knobRing, foot.MW(), foot.MH(), 15.f, nullptr, 2.f);
 
     // In-pedal controls: bare clickable icons, no button plates.
-    g.DrawText(mArrowText.WithFGColor(theme.dimText), ICON_FAU_CARET_LEFT, MoveLeftRect(pedal));
-    g.DrawText(mArrowText.WithFGColor(theme.dimText), ICON_FAU_CARET_RIGHT, MoveRightRect(pedal));
-    g.DrawText(mTrashText.WithFGColor(theme.iconText), ICON_RI_DELETE_BIN_LINE, RemoveRect(pedal));
+    g.DrawText(mArrowText.WithFGColor(theme.dimText), ICON_FAU_CARET_LEFT, mLayout.MoveLeftRect(pedal));
+    g.DrawText(mArrowText.WithFGColor(theme.dimText), ICON_FAU_CARET_RIGHT, mLayout.MoveRightRect(pedal));
+    g.DrawText(mTrashText.WithFGColor(theme.iconText), ICON_RI_DELETE_BIN_LINE, mLayout.RemoveRect(pedal));
   }
 
   // Slim [<] value [>] selector, matching the preset-nav split style.
@@ -869,8 +909,8 @@ private:
     g.FillRoundRect(theme.knob, rect, 4.f);
     g.DrawRoundRect(theme.knobRing, rect, 4.f, nullptr, 1.f);
 
-    const IRECT leftBtn = SplitLeftRect(rect);
-    const IRECT rightBtn = SplitRightRect(rect);
+    const IRECT leftBtn = mLayout.SplitLeftRect(rect);
+    const IRECT rightBtn = mLayout.SplitRightRect(rect);
     g.DrawLine(theme.knobRing, leftBtn.R, rect.T + 2.f, leftBtn.R, rect.B - 2.f, nullptr, 1.f);
     g.DrawLine(theme.knobRing, rightBtn.L, rect.T + 2.f, rightBtn.L, rect.B - 2.f, nullptr, 1.f);
 
@@ -879,13 +919,13 @@ private:
     g.DrawText(mArrowText.WithFGColor(theme.text), ICON_FAU_CARET_RIGHT, rightBtn);
   }
 
-  // Large reverb dial drawn from ReverbDial(), so the visible circle, its label
+  // Large reverb dial drawn from mLayout.ReverbDial(), so the visible circle, its label
   // and value text always match what HitTest() reports.
   void DrawReverbDial(IGraphics& g, const IRECT& pedal, const EffectNode& node, int index, const FxKnobSpec& spec,
                       const FxPedalTheme& theme)
   {
     const double value = ReadKnob(node, index);
-    const ReverbDialGeom d = ReverbDial(pedal);
+    const Layout::ReverbDialGeom d = mLayout.ReverbDial(pedal);
     const float cx = d.circle.MW();
     const float cy = d.circle.MH();
     const float r = d.circle.W() * 0.5f;
@@ -911,7 +951,7 @@ private:
                 const FxPedalTheme& theme, float radiusScale = 1.0f)
   {
     const double value = ReadKnob(node, index);
-    const DialGeom d = DialGeometry(cell, radiusScale);
+    const Layout::DialGeom d = mLayout.DialGeometry(cell, radiusScale);
 
     const double norm = (spec.maxValue > spec.minValue)
                           ? std::clamp((value - spec.minValue) / (spec.maxValue - spec.minValue), 0.0, 1.0)
@@ -989,7 +1029,7 @@ private:
     edited.enabled = true;
     CommitEdit(edited, true);
     if (front)
-      mScrollX = 0.f; // show the newly added front pedal
+      mInteraction.scrollX = 0.f; // show the newly added front pedal
   }
 
   void LoadIR(int index)
@@ -1020,15 +1060,16 @@ private:
     const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(pedal)]);
     if (knob < 0 || knob >= static_cast<int>(specs.size()))
       return;
-    mEditPedal = pedal;
-    mEditKnob = knob;
+    mInteraction.editPedal = pedal;
+    mInteraction.editKnob = knob;
 
     IGraphics* g = GetUI();
     if (!g) return;
 
-    const IRECT row = SlotRow();
-    const ScrollMetrics metrics = ComputeScrollMetrics();
-    const float xPedal = row.L + static_cast<float>(metrics.frontSlots + pedal) * metrics.itemW - mScrollX;
+    RefreshLayout();
+    const IRECT row = mLayout.SlotRow();
+    const Layout::ScrollMetrics metrics = mLayout.ComputeScrollMetrics();
+    const float xPedal = row.L + static_cast<float>(metrics.frontSlots + pedal) * metrics.itemW - mInteraction.scrollX;
     const IRECT pedalRect(xPedal, row.T, xPedal + metrics.pedalW, row.B);
 
     IRECT valRect;
@@ -1040,12 +1081,12 @@ private:
     }
     if (std::holds_alternative<BasicReverbParams>(chain->nodes[static_cast<size_t>(pedal)].params))
     {
-      if (knob == 1) valRect = ReverbDial(pedalRect).value;
+      if (knob == 1) valRect = mLayout.ReverbDial(pedalRect).value;
       else return;
     }
     else
     {
-      valRect = ValueRect(KnobRect(pedalRect, KnobGridSlot(specs, knob)));
+      valRect = mLayout.ValueRect(mLayout.KnobRect(pedalRect, KnobGridSlot(specs, knob)));
     }
 
     const double v = ReadKnob(chain->nodes[static_cast<size_t>(pedal)], knob);
@@ -1076,15 +1117,15 @@ private:
 
   void OnTextEntryCompletion(const char* str, int /*valIdx*/) override
   {
-    if (!mCallbacks.commit || mEditPedal < 0 || mEditKnob < 0)
+    if (!mCallbacks.commit || mInteraction.editPedal < 0 || mInteraction.editKnob < 0)
       return;
     const EffectChainDescription* chain = &mView;
-    if (!chain || mEditPedal >= static_cast<int>(chain->nodes.size()))
+    if (!chain || mInteraction.editPedal >= static_cast<int>(chain->nodes.size()))
       return;
-    const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(mEditPedal)]);
-    if (mEditKnob >= static_cast<int>(specs.size()))
+    const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(mInteraction.editPedal)]);
+    if (mInteraction.editKnob >= static_cast<int>(specs.size()))
       return;
-    const FxKnobSpec& spec = specs[static_cast<size_t>(mEditKnob)];
+    const FxKnobSpec& spec = specs[static_cast<size_t>(mInteraction.editKnob)];
     double v = 0.0;
     if (std::strcmp(spec.unit, "sub") == 0)
     {
@@ -1103,18 +1144,13 @@ private:
     }
     v = std::clamp(v, spec.minValue, spec.maxValue);
     EffectChainDescription edited = CopyDescription(*chain);
-    WriteKnob(edited.nodes[static_cast<size_t>(mEditPedal)], mEditKnob, v);
+    WriteKnob(edited.nodes[static_cast<size_t>(mInteraction.editPedal)], mInteraction.editKnob, v);
     CommitEdit(edited, false);
-    mEditPedal = -1;
-    mEditKnob = -1;
+    mInteraction.editPedal = -1;
+    mInteraction.editKnob = -1;
     SetDirty(false);
   }
 
-  int mDragKnob = -1;
-  int mDragPedal = -1;
-  int mEditKnob = -1;
-  int mEditPedal = -1;
-  float mScrollX = 0.f;
-  bool mScrollDrag = false;
-  float mScrollDragOffsetX = 0.f;
+  mutable Layout mLayout;
+  Interaction mInteraction;
 };
