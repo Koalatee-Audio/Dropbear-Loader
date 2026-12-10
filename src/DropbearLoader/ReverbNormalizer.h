@@ -51,35 +51,13 @@ struct Result
 class Biquad final
 {
 public:
-  void SetHighShelf(double sampleRate, double frequency, double gainDb)
+  void SetCoefficients(double b0, double b1, double b2, double a1, double a2)
   {
-    const double a = std::pow(10.0, gainDb / 40.0);
-    const double w0 = 2.0 * kPi * frequency / sampleRate;
-    const double cosw = std::cos(w0);
-    const double sinw = std::sin(w0);
-    const double alpha = sinw * 0.5 * std::sqrt(2.0); // RBJ S = 1
-    const double sqrtA = std::sqrt(a);
-    const double a0 = (a + 1.0) - (a - 1.0) * cosw + 2.0 * sqrtA * alpha;
-
-    mB0 = a * ((a + 1.0) + (a - 1.0) * cosw + 2.0 * sqrtA * alpha) / a0;
-    mB1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosw) / a0;
-    mB2 = a * ((a + 1.0) + (a - 1.0) * cosw - 2.0 * sqrtA * alpha) / a0;
-    mA1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosw) / a0;
-    mA2 = ((a + 1.0) - (a - 1.0) * cosw - 2.0 * sqrtA * alpha) / a0;
-  }
-
-  void SetHighPass(double sampleRate, double frequency, double q)
-  {
-    const double w0 = 2.0 * kPi * frequency / sampleRate;
-    const double cosw = std::cos(w0);
-    const double alpha = std::sin(w0) / (2.0 * q);
-    const double a0 = 1.0 + alpha;
-
-    mB0 = (1.0 + cosw) * 0.5 / a0;
-    mB1 = -(1.0 + cosw) / a0;
-    mB2 = (1.0 + cosw) * 0.5 / a0;
-    mA1 = -2.0 * cosw / a0;
-    mA2 = (1.0 - alpha) / a0;
+    mB0 = b0;
+    mB1 = b1;
+    mB2 = b2;
+    mA1 = a1;
+    mA2 = a2;
   }
 
   void Reset() { mZ1 = mZ2 = 0.0; }
@@ -93,8 +71,6 @@ public:
   }
 
 private:
-  static constexpr double kPi = 3.14159265358979323846;
-
   double mB0 = 1.0;
   double mB1 = 0.0;
   double mB2 = 0.0;
@@ -110,8 +86,34 @@ class KWeighting final
 public:
   void Reset(double sampleRate)
   {
-    mShelf.SetHighShelf(sampleRate, kShelfHz, kShelfGainDb);
-    mHighPass.SetHighPass(sampleRate, kHighPassHz, kHighPassQ);
+    const double rate = sampleRate > 0.0 ? sampleRate : 48000.0;
+
+    // ITU-R BS.1770 analog prototype: a high shelf followed by the RLB
+    // high-pass. The bilinear transform reproduces the standard's published
+    // 48 kHz coefficients exactly and stays valid at other sample rates.
+    {
+      constexpr double f0 = 1681.974450955533;
+      constexpr double gainDb = 3.999843853973347;
+      constexpr double q = 0.7071752369554196;
+      const double k = std::tan(kPi * f0 / rate);
+      const double vh = std::pow(10.0, gainDb / 20.0);
+      const double vb = std::pow(vh, 0.4996667741545416);
+      const double a0 = 1.0 + k / q + k * k;
+
+      mShelf.SetCoefficients((vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0,
+                             (vh - vb * k / q + k * k) / a0, 2.0 * (k * k - 1.0) / a0,
+                             (1.0 - k / q + k * k) / a0);
+    }
+
+    {
+      constexpr double f0 = 38.13547087602444;
+      constexpr double q = 0.5003270373238773;
+      const double k = std::tan(kPi * f0 / rate);
+      const double a0 = 1.0 + k / q + k * k;
+
+      mHighPass.SetCoefficients(1.0, -2.0, 1.0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0);
+    }
+
     mShelf.Reset();
     mHighPass.Reset();
   }
@@ -119,10 +121,7 @@ public:
   double Process(double input) { return mHighPass.Process(mShelf.Process(input)); }
 
 private:
-  static constexpr double kShelfHz = 1681.97;
-  static constexpr double kShelfGainDb = 4.0;
-  static constexpr double kHighPassHz = 38.0;
-  static constexpr double kHighPassQ = 0.5;
+  static constexpr double kPi = 3.14159265358979323846;
 
   Biquad mShelf;
   Biquad mHighPass;

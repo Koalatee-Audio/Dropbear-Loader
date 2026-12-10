@@ -2136,10 +2136,31 @@ void TestDspSafetyAndHygiene()
   CHECK(heardEcho);
 }
 
+void TestIntegratedLoudnessReference()
+{
+  // EBU Tech 3341 test 1: a stereo 1 kHz sine at -23 dBFS peak reads
+  // -23.0 LUFS +/- 0.1 (BS.1770 K-weighting and gating).
+  constexpr double sampleRate = 48000.0;
+  constexpr int frames = static_cast<int>(sampleRate) * 5; // long enough for the K-filter to settle
+  const double amplitude = std::pow(10.0, -23.0 / 20.0);
+  std::vector<iplug::sample> left(static_cast<size_t>(frames));
+  std::vector<iplug::sample> right(static_cast<size_t>(frames));
+
+  for (int i = 0; i < frames; i++)
+  {
+    const double value =
+      amplitude * std::sin(2.0 * 3.141592653589793 * 1000.0 * static_cast<double>(i) / sampleRate);
+    left[static_cast<size_t>(i)] = right[static_cast<size_t>(i)] = static_cast<iplug::sample>(value);
+  }
+
+  double lufs = 0.0;
+  CHECK(ReverbNormalizer::IntegratedLoudness(left, right, sampleRate, lufs));
+  CHECK_CLOSE(lufs, -23.0, 0.2);
+}
+
 } // namespace
 
-void RunDspTests()
-{
+void RunDspTests(){
   TestNoiseGateDetectSmooth();
   TestNoiseGateDetectSmoothControl();
   TestNoiseGateCloseFadeControl();
@@ -2183,6 +2204,7 @@ void RunDspTests()
   TestReverbNormalizerGainAndPeak();
   TestReverbNormalizerStereoMeasurement();
   TestReverbNormalizerTailAndSilence();
+  TestIntegratedLoudnessReference();
   TestReverbSendDbGain();
   TestAutoLevelSweepRelativeDb();
   TestAutoLevelSweepStereoRelativeDb();
