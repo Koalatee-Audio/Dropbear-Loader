@@ -4,11 +4,14 @@
 // Split out of the former monolithic UiControls.h; UiControls.h includes
 // every UI header as an umbrella.
 
+#include "IconsFontRemix.h"
 #include "UiStyle.h"
 #include "UiButtons.h"
 #include "UiPresetControls.h"
+#include "UiModal.h"
+#include "PresetManager.h"
 
-class PresetManagerPopupControl final : public IContainerBase
+class PresetManagerPopupControl final : public ModalPopupControl
 {
 public:
   struct Actions
@@ -27,8 +30,7 @@ public:
   };
 
   PresetManagerPopupControl(const IRECT& bounds, const IRECT& panelBounds, Actions actions)
-  : IContainerBase(bounds)
-  , mPanelBounds(panelBounds)
+  : ModalPopupControl(bounds, panelBounds)
   , mActions(std::move(actions))
   {
     SetIgnoreMouse(false);
@@ -74,9 +76,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    g.FillRect(IColor(150, 8, 10, 14), mRECT);
-    g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
-    g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
+    DrawChrome(g);
 
     // Same title treatment as SettingsPopupControl: centred, 18 px, white.
     const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
@@ -375,7 +375,7 @@ private:
 
     // Same close control as the gate/NAM/comp popups.
     AddChildControl(new ActionButtonControl(
-      IRECT(panel.R - 36.f, panel.T + 8.f, panel.R - 12.f, panel.T + 32.f), [this](IControl*) { Hide(true); },
+      CloseButtonRect(), [this](IControl*) { Hide(true); },
       ICON_RI_CLOSE_FILL, kPresetButtonOffColor, kPresetCloseIconText, false));
   }
 
@@ -547,7 +547,6 @@ private:
     return RowAt(x, y, mPresetList, mPresetFirst, kRows, mPresets.size());
   }
 
-  IRECT mPanelBounds;
   IRECT mFolderHeader;
   IRECT mPresetHeader;
   IRECT mFolderList;
@@ -567,7 +566,7 @@ private:
   int mFolderFirst = 0;
   int mPresetFirst = 0;
 };
-class PresetSaveCopyPopupControl final : public IContainerBase
+class PresetSaveCopyPopupControl final : public ModalPopupControl
 {
 public:
   struct Actions
@@ -578,8 +577,7 @@ public:
   };
 
   PresetSaveCopyPopupControl(const IRECT& bounds, const IRECT& panelBounds, Actions actions)
-  : IContainerBase(bounds)
-  , mPanelBounds(panelBounds)
+  : ModalPopupControl(bounds, panelBounds)
   , mActions(std::move(actions))
   {
     mTitle.Set("SAVE AS");
@@ -626,9 +624,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    g.FillRect(IColor(150, 8, 10, 14), mRECT);
-    g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
-    g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
+    DrawChrome(g);
 
     const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f,
@@ -771,8 +767,14 @@ private:
       kPresetButtonOffColor, buttonText));
 
     AddChildControl(new ActionButtonControl(
-      IRECT(panel.R - 34.f, panel.T + 8.f, panel.R - 12.f, panel.T + 30.f), [this](IControl*) { Cancel(); },
+      CloseButtonRect(), [this](IControl*) { Cancel(); },
       ICON_RI_CLOSE_FILL, kPresetButtonOffColor, kPresetCloseIconText, false));
+
+    SetEscapeAction([this]() { Cancel(); });
+    SetDefaultAction([this]() {
+      if (mSaveButton && !mSaveButton->IsDisabled())
+        Save();
+    });
 
     UpdateSaveAvailability();
   }
@@ -889,7 +891,6 @@ private:
     return PresetList::RowForY(y, list.T, kRowHeight, first, kRows, count);
   }
 
-  IRECT mPanelBounds;
   IRECT mNameLabel;
   IRECT mFolderLabel;
   IRECT mFolderList;
@@ -909,7 +910,7 @@ private:
   bool mPressOutside = false;
   bool mFolderError = false;
 };
-class PresetRenamePopupControl final : public IContainerBase
+class PresetRenamePopupControl final : public ModalPopupControl
 {
 public:
   enum class Target
@@ -926,8 +927,7 @@ public:
   };
 
   PresetRenamePopupControl(const IRECT& bounds, const IRECT& panelBounds, Actions actions)
-  : IContainerBase(bounds)
-  , mPanelBounds(panelBounds)
+  : ModalPopupControl(bounds, panelBounds)
   , mActions(std::move(actions))
   {
     mFolderText.Set("Folder: All Presets");
@@ -983,9 +983,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    g.FillRect(IColor(150, 8, 10, 14), mRECT);
-    g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
-    g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
+    DrawChrome(g);
 
     const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, mTarget == Target::Folder ? "RENAME FOLDER" : "RENAME PRESET",
@@ -1052,8 +1050,14 @@ private:
       kPresetButtonOffColor, buttonText));
 
     AddChildControl(new ActionButtonControl(
-      IRECT(panel.R - 34.f, panel.T + 8.f, panel.R - 12.f, panel.T + 30.f), [this](IControl*) { Cancel(); },
+      CloseButtonRect(), [this](IControl*) { Cancel(); },
       ICON_RI_CLOSE_FILL, kPresetButtonOffColor, kPresetCloseIconText, false));
+
+    SetEscapeAction([this]() { Cancel(); });
+    SetDefaultAction([this]() {
+      if (mRenameButton && !mRenameButton->IsDisabled())
+        Rename();
+    });
 
     UpdateRenameAvailability();
   }
@@ -1100,7 +1104,6 @@ private:
     SetDirty(false);
   }
 
-  IRECT mPanelBounds;
   IRECT mNameLabel;
   IRECT mFolderLabel;
   Actions mActions;
@@ -1113,7 +1116,7 @@ private:
   Target mTarget = Target::Preset;
   bool mPressOutside = false;
 };
-class PresetCreateFolderPopupControl final : public IContainerBase
+class PresetCreateFolderPopupControl final : public ModalPopupControl
 {
 public:
   struct Actions
@@ -1123,8 +1126,7 @@ public:
   };
 
   PresetCreateFolderPopupControl(const IRECT& bounds, const IRECT& panelBounds, Actions actions)
-  : IContainerBase(bounds)
-  , mPanelBounds(panelBounds)
+  : ModalPopupControl(bounds, panelBounds)
   , mActions(std::move(actions))
   {
     SetIgnoreMouse(false);
@@ -1142,9 +1144,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    g.FillRect(IColor(150, 8, 10, 14), mRECT);
-    g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
-    g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
+    DrawChrome(g);
 
     const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, "NEW FOLDER", IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f,
@@ -1207,8 +1207,14 @@ private:
       kPresetButtonOffColor, buttonText));
 
     AddChildControl(new ActionButtonControl(
-      IRECT(panel.R - 34.f, panel.T + 8.f, panel.R - 12.f, panel.T + 30.f), [this](IControl*) { Cancel(); },
+      CloseButtonRect(), [this](IControl*) { Cancel(); },
       ICON_RI_CLOSE_FILL, kPresetButtonOffColor, kPresetCloseIconText, false));
+
+    SetEscapeAction([this]() { Cancel(); });
+    SetDefaultAction([this]() {
+      if (mCreateButton && !mCreateButton->IsDisabled())
+        Create();
+    });
 
     UpdateCreateAvailability();
   }
@@ -1253,7 +1259,6 @@ private:
     SetDirty(false);
   }
 
-  IRECT mPanelBounds;
   IRECT mNameLabel;
   Actions mActions;
   PresetTextEntryControl* mNameEntry = nullptr;

@@ -4,7 +4,46 @@
 // Split out of the former monolithic UiControls.h; UiControls.h includes
 // every UI header as an umbrella.
 
+#include "PresetList.h"
+#include "PresetManager.h"
+#include "IconsFontRemix.h"
+#include "IconsFontaudio.h"
 #include "UiStyle.h"
+
+/**
+ * Thin scrollbar on the right edge of a fixed-height preset list. Rows reserve
+ * this gutter, so the thumb never sits on top of a label or trash icon.
+ */
+inline IRECT PresetScrollbarRect(const IRECT& list)
+{
+  return IRECT(list.R - 10.f, list.T + 3.f, list.R - 3.f, list.B - 3.f);
+}
+
+inline IRECT PresetScrollbarThumbRect(const IRECT& list, int first, int rows, std::size_t count)
+{
+  const IRECT track = PresetScrollbarRect(list);
+  const float height = PresetList::ThumbHeight(track.H(), rows, count);
+  const float top = PresetList::ThumbTop(track.T, track.H(), first, rows, count);
+  return IRECT(track.L, top, track.R, top + height);
+}
+
+inline void DrawPresetScrollbar(IGraphics& g, const IRECT& list, int first, int rows, std::size_t count)
+{
+  const IRECT track = PresetScrollbarRect(list);
+  g.FillRoundRect(kPresetButtonOffColor, track, 2.f);
+
+  // Keep the full-height thumb visible even when everything fits. It reads as
+  // a stable scroll area instead of a control that appears only sometimes.
+  g.FillRoundRect(kPresetSecondaryTextColor, PresetScrollbarThumbRect(list, first, rows, count), 2.f);
+}
+
+/** Maps a track click to the first item with the thumb centred on the pointer. */
+inline int FirstForScrollbarY(float y, const IRECT& list, int rows, std::size_t count)
+{
+  const IRECT track = PresetScrollbarRect(list);
+  const float thumbHeight = PresetList::ThumbHeight(track.H(), rows, count);
+  return PresetList::FirstForThumbTop(y - thumbHeight * 0.5f, track.T, track.H(), rows, count);
+}
 
 enum class PresetScrollDragTarget
 {
@@ -51,6 +90,7 @@ struct PresetScrollDragState
     return true;
   }
 };
+
 enum class PresetIcon
 {
   Save,

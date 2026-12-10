@@ -179,6 +179,21 @@ void DropbearLoader::SetParameterValue(int paramIdx, double value)
   mApplyingForcedParam.store(false, std::memory_order_release);
 }
 
+std::vector<std::string> DropbearLoader::CachedListPresets(const std::string& folder) const
+{
+  return mPresetListCache.Get(folder, [](const std::string& key) { return PresetManager::ListPresets(key); });
+}
+
+std::vector<std::string> DropbearLoader::CachedListFolders() const
+{
+  return mPresetFolderCache.Get("", [](const std::string&) { return PresetManager::ListFolders(); });
+}
+
+std::vector<PresetItem> DropbearLoader::CachedListAllPresets() const
+{
+  return mAllPresetCache.Get("", [](const std::string&) { return PresetManager::ListAllPresets(); });
+}
+
 void DropbearLoader::RefreshPresetUi()
 {
   UpdatePresetDirtyState();
@@ -200,7 +215,7 @@ void DropbearLoader::RefreshPresetUi()
   // An unsaved New Preset can step to the first saved preset; a loaded preset
   // needs at least one sibling. A folder holding only the current preset has
   // nowhere to step, so both arrows in the grouped control stay disabled.
-  const size_t count = PresetManager::ListPresets(folder).size();
+  const size_t count = CachedListPresets(folder).size();
   const bool hasOther = count > (name.empty() ? 0u : 1u);
 
   if (mPresetNavControl)
@@ -286,7 +301,7 @@ void DropbearLoader::StepPreset(int direction)
     currentName = mPresetName;
   }
 
-  const std::vector<std::string> presets = PresetManager::ListPresets(folder);
+  const std::vector<std::string> presets = CachedListPresets(folder);
 
   if (presets.empty())
     return;
@@ -840,13 +855,13 @@ void DropbearLoader::UpdatePresetManagerLists()
 
   if (browserFolder.empty())
   {
-    presets = PresetManager::ListAllPresets();
+    presets = CachedListAllPresets();
   }
   else
   {
-    for (const std::string& name : PresetManager::ListPresets(browserFolder))
+    for (const std::string& name : CachedListPresets(browserFolder))
       presets.push_back({browserFolder, name});
   }
 
-  mPresetPopup->SetLists(PresetManager::ListFolders(), browserFolder, presets, selectedFolder, selectedName, dirty);
+  mPresetPopup->SetLists(CachedListFolders(), browserFolder, presets, selectedFolder, selectedName, dirty);
 }

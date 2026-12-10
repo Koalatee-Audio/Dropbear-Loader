@@ -4,6 +4,7 @@
 // in the themed headers below; include this header from layout code.
 
 #include "UiStyle.h"
+#include "UiModal.h"
 #include "UiMeterControl.h"
 #include "UiButtons.h"
 #include "UiSettingsPopup.h"

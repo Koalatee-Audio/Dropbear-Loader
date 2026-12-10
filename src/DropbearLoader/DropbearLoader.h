@@ -10,9 +10,11 @@
 #include "FxHandoff.h"
 #include "NamProcessor.h"
 #include "NoiseGate.h"
+#include "PresetList.h"
 #include "ReverbStage.h"
 #include "StateFormat.h"
 #include "ToneEq.h"
+#include "UiListingCache.h"
 
 #include <array>
 #include <atomic>
@@ -563,6 +565,9 @@ private:
                            const DspUtils::RoutingLayout& layout, bool outputStereo, int nChansOut);
   void UpdateBandUi();
   void RefreshFxButtonStates();
+  // Editor-wide key handling for modal popups: Escape dismisses, Return
+  // activates the modal's default action. virtualKey is an IKeyPress VK code.
+  bool HandleEditorKey(int virtualKey, bool isUp);
   void UpdateGateUi();
   void UpdateRoutingUi();
   void UpdatePopupAvailability();
@@ -608,6 +613,11 @@ private:
   int ModelFileCount(int band) const;
   int SharedIRFileCount(int slot) const;
   int ReverbIRFileCount() const;
+  // Directory listings with a short TTL, shared by every UI caller.
+  std::vector<WDL_String> CachedFilesWithExt(const char* path, const char* extension) const;
+  std::vector<std::string> CachedListPresets(const std::string& folder) const;
+  std::vector<std::string> CachedListFolders() const;
+  std::vector<PresetItem> CachedListAllPresets() const;
   double CurrentSampleRate() const;
   void UpdateHostLatency();
 
@@ -762,6 +772,13 @@ private:
   // Guards the path strings: they are written by loads (which can happen on
   // a state-restore thread) and read by the UI and state serialization.
   mutable std::mutex mPathMutex;
+
+  // Short-lived directory listings shared by the label refresh, the prev/next
+  // steppers and the preset browser. UI thread only; logically const.
+  mutable ListingCache<WDL_String> mFileListCache;
+  mutable ListingCache<std::string> mPresetListCache;
+  mutable ListingCache<std::string> mPresetFolderCache;
+  mutable ListingCache<PresetItem> mAllPresetCache;
 
   // Selected preset identity is shared with host state serialization and the
   // UI thread. An empty name is the "New Preset" state shown on open.

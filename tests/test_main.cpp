@@ -31,6 +31,7 @@
 #include "ReverbStage.h"
 #include "StateFormat.h"
 #include "ToneEq.h"
+#include "UiListingCache.h"
 
 static_assert(std::string_view(PLUG_CHANNEL_IO) == "1-1 2-2",
               "The host I/O must stay stereo at most");
@@ -2672,6 +2673,27 @@ void TestStateRejectsUnknownEnumId()
   CHECK(StateFormat::ReadState(chunk, 0, read.data(), readModels, readIRs, readChains) < 0);
 }
 
+void TestListingCache()
+{
+  ListingCache<int> cache;
+  int loads = 0;
+  const auto load = [&loads](const std::string& key) {
+    ++loads;
+    return std::vector<int>{ static_cast<int>(key.size()) };
+  };
+
+  CHECK(cache.Get("abc", load) == std::vector<int>{3});
+  CHECK(cache.Get("abc", load) == std::vector<int>{3});
+  CHECK(loads == 1); // second hit comes from the cache
+
+  CHECK(cache.Get("de", load) == std::vector<int>{2});
+  CHECK(loads == 2);
+
+  cache.Invalidate();
+  CHECK(cache.Get("abc", load) == std::vector<int>{3});
+  CHECK(loads == 3);
+}
+
 void TestPresetStorageOnTempRoot()
 {
   ScopedPresetTestRoot tempRoot;
@@ -2873,6 +2895,7 @@ int main()
   TestPresetNameSanitizing();
   TestEffectChainDescriptionHandoff();
   TestFxHandoffQueue();
+  TestListingCache();
   TestDspSafetyAndHygiene();
   TestPresetStorageOnTempRoot();
   TestPresetListScrollMapping();

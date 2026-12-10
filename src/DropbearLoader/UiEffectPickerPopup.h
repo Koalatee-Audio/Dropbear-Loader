@@ -4,10 +4,13 @@
 // Split out of the former monolithic UiControls.h; UiControls.h includes
 // every UI header as an umbrella.
 
+#include "IconsFontRemix.h"
 #include "UiStyle.h"
 #include "UiButtons.h"
+#include "UiModal.h"
+#include "UiPresetControls.h"
 
-class FxEffectPickerPopupControl final : public IContainerBase
+class FxEffectPickerPopupControl final : public ModalPopupControl
 {
 public:
   struct EffectItem
@@ -29,8 +32,7 @@ public:
   };
 
   FxEffectPickerPopupControl(const IRECT& bounds, const IRECT& panelBounds, Actions actions)
-  : IContainerBase(bounds)
-  , mPanelBounds(panelBounds)
+  : ModalPopupControl(bounds, panelBounds)
   , mActions(std::move(actions))
   {
     SetIgnoreMouse(false);
@@ -55,9 +57,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    g.FillRect(IColor(150, 8, 10, 14), mRECT);
-    g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
-    g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
+    DrawChrome(g);
 
     const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
     g.DrawText(title, "ADD EFFECT", IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f,
@@ -306,8 +306,7 @@ private:
 
     // Same close control as the presets browser.
     AddChildControl(new ActionButtonControl(
-      IRECT(panel.R - 36.f, panel.T + 8.f, panel.R - 12.f, panel.T + 32.f),
-      [this](IControl*) { Hide(true); }, ICON_RI_CLOSE_FILL, kPresetButtonOffColor,
+      CloseButtonRect(), [this](IControl*) { Hide(true); }, ICON_RI_CLOSE_FILL, kPresetButtonOffColor,
       kPresetCloseIconText, false));
   }
 
@@ -366,7 +365,6 @@ private:
     DrawPresetScrollbar(g, mEffectList, mFirst, kRows, items.size());
   }
 
-  IRECT mPanelBounds;
   IRECT mCategoryHeader;
   IRECT mEffectHeader;
   IRECT mCategoryList;

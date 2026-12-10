@@ -4,7 +4,25 @@
 // Split out of the former monolithic UiControls.h; UiControls.h includes
 // every UI header as an umbrella.
 
+#include "MeterMath.h"
 #include "UiStyle.h"
+
+// Gutter reserved beside a meter for its dB scale labels.
+constexpr float kMeterScaleWidth = 30.f;
+
+// Panel-neutral meter colors: the RMS body reuses the knob-ring grey-blue and
+// the peak line reuses the knob-dot white, so the meters read as part of the
+// same flat control family. Red is reserved for actual clipping.
+const IColor kMeterRmsFillColor(255, 116, 124, 140);
+const IColor kMeterPeakColor(255, 236, 238, 242);
+const IColor kMeterClipZoneColor(60, 186, 66, 66);
+const IColor kMeterClipColor(255, 186, 66, 66);
+const IColor kMeterIdealFillColor(217, 52, 72, 96);
+const IColor kMeterIdealEdgeColor(184, 150, 168, 190);
+const IColor kMeterTargetLineColor(191, 139, 168, 201);
+const IColor kMeterMarkerColor(150, 190, 198, 210);
+const IColor kMeterZeroMarkerColor(255, 201, 210, 223);
+const IColor kMeterChannelLabelColor(160, 178, 186, 198);
 
 enum class MeterScaleSide
 {

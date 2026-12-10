@@ -694,7 +694,7 @@ void AttachFileRow(IGraphics* pGraphics, const IRECT& prevButton, const IRECT& l
 void AddPopupCloseButton(IContainerBase* pContainer, const IRECT& panel)
 {
   auto* pClose = new ActionButtonControl(
-    IRECT(panel.R - 36.f, panel.T + 8.f, panel.R - 12.f, panel.T + 32.f),
+    ModalCloseButtonRect(panel),
     [pContainer](IControl*) { pContainer->Hide(true); }, ICON_RI_CLOSE_FILL, kButtonOffColor,
     kRemixIconButtonText, false);
   pContainer->AddChildControl(pClose);
@@ -952,6 +952,12 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // and never invalidates itself, so dark fields can stay white with white
     // text. The drawn control respects the colors passed to CreateTextEntry().
     pGraphics->AttachTextEntryControl();
+
+    // Modals get keyboard handling: Escape dismisses the topmost one, Return
+    // runs its default action (save / rename / create).
+    pGraphics->SetKeyHandlerFunc([this](const IKeyPress& key, bool isUp) {
+      return HandleEditorKey(key.VK, isUp);
+    });
     // IText styles with no explicit font use DEFAULT_FONT. Register the bundled
     // UI face under that ID before any control is attached.
     // IBM Plex Sans Medium is the app-wide UI font: open counters, clear
@@ -3662,6 +3668,31 @@ void DropbearLoader::RefreshFxButtonStates()
   if (mGlobalPostFxButton) mGlobalPostFxButton->SetOn(globalPost);
 }
 
+bool DropbearLoader::HandleEditorKey(int virtualKey, bool isUp)
+{
+  if (isUp)
+    return false;
+
+  // Topmost modal first, matching the order the popups are stacked in.
+  const auto tryPopup = [virtualKey](ModalPopupControl* popup) {
+    return popup != nullptr && !popup->IsHidden() && popup->HandleKey(IKeyPress("", virtualKey));
+  };
+
+  if (tryPopup(mFxAddPopup)) return true;
+  if (tryPopup(mFxChainPopup)) return true;
+
+  for (int b = 0; b < kNumBands; b++)
+    if (tryPopup(mNamPopups[b])) return true;
+
+  if (tryPopup(mGatePopup)) return true;
+  if (tryPopup(mRenamePopup)) return true;
+  if (tryPopup(mCreateFolderPopup)) return true;
+  if (tryPopup(mSaveCopyPopup)) return true;
+  if (tryPopup(mPresetPopup)) return true;
+
+  return false;
+}
+
 void DropbearLoader::UpdatePopupAvailability()
 {
   for (int b = 0; b < kNumBands; b++)
@@ -4045,6 +4076,19 @@ bool DropbearLoader::BandHasModel(int band) const
   return mModelPaths[band].GetLength() > 0;
 }
 
+std::vector<WDL_String> DropbearLoader::CachedFilesWithExt(const char* path, const char* extension) const
+{
+  const std::string pathCopy(path != nullptr ? path : "");
+  const std::string extensionCopy(extension != nullptr ? extension : "");
+  const std::string key = pathCopy + "|" + extensionCopy;
+
+  return mFileListCache.Get(key, [pathCopy, extensionCopy](const std::string&) {
+    std::vector<WDL_String> files;
+    CollectFilesWithExt(pathCopy.c_str(), extensionCopy.c_str(), files);
+    return files;
+  });
+}
+
 int DropbearLoader::ModelFileCount(int band) const
 {
   if (band < 0 || band >= kNumBands)
@@ -4057,9 +4101,7 @@ int DropbearLoader::ModelFileCount(int band) const
     path.Set(mModelPaths[band].Get());
   }
 
-  std::vector<WDL_String> files;
-  CollectFilesWithExt(path.Get(), ".nam", files);
-  return static_cast<int>(files.size());
+  return static_cast<int>(CachedFilesWithExt(path.Get(), ".nam").size());
 }
 
 int DropbearLoader::SharedIRFileCount(int slot) const
@@ -4074,9 +4116,7 @@ int DropbearLoader::SharedIRFileCount(int slot) const
     path.Set(mSharedIRPaths[slot].Get());
   }
 
-  std::vector<WDL_String> files;
-  CollectFilesWithExt(path.Get(), ".wav", files);
-  return static_cast<int>(files.size());
+  return static_cast<int>(CachedFilesWithExt(path.Get(), ".wav").size());
 }
 
 void DropbearLoader::StepModel(int band, int direction)
@@ -4091,8 +4131,7 @@ void DropbearLoader::StepModel(int band, int direction)
     currentPath.Set(mModelPaths[band].Get());
   }
 
-  std::vector<WDL_String> files;
-  CollectFilesWithExt(currentPath.Get(), ".nam", files);
+  const std::vector<WDL_String> files = CachedFilesWithExt(currentPath.Get(), ".nam");
 
   const int index = NextFileIndex(files, currentPath, direction);
 
@@ -4112,8 +4151,7 @@ void DropbearLoader::StepIR(int slot, int direction)
     currentPath.Set(mSharedIRPaths[slot].Get());
   }
 
-  std::vector<WDL_String> files;
-  CollectFilesWithExt(currentPath.Get(), ".wav", files);
+  const std::vector<WDL_String> files = CachedFilesWithExt(currentPath.Get(), ".wav");
 
   const int index = NextFileIndex(files, currentPath, direction);
 
@@ -4265,9 +4303,7 @@ int DropbearLoader::ReverbIRFileCount() const
     path.Set(mSharedIRPaths[kReverbIRSlot].Get());
   }
 
-  std::vector<WDL_String> files;
-  CollectFilesWithExt(path.Get(), ".wav", files);
-  return static_cast<int>(files.size());
+  return static_cast<int>(CachedFilesWithExt(path.Get(), ".wav").size());
 }
 
 void DropbearLoader::StepReverbIR(int direction)
@@ -4282,8 +4318,7 @@ void DropbearLoader::StepReverbIR(int direction)
     currentPath.Set(mSharedIRPaths[kReverbIRSlot].Get());
   }
 
-  std::vector<WDL_String> files;
-  CollectFilesWithExt(currentPath.Get(), ".wav", files);
+  const std::vector<WDL_String> files = CachedFilesWithExt(currentPath.Get(), ".wav");
 
   const int index = NextFileIndex(files, currentPath, direction);
 
