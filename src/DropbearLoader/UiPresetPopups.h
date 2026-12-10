@@ -945,7 +945,10 @@ public:
     mFolderText.Append(folder.empty() ? "All Presets" : folder.c_str());
 
     if (mNameEntry)
+    {
       mNameEntry->SetText(name.c_str());
+      mNameEntry->SetPlaceholder("Preset name");
+    }
 
     UpdateRenameAvailability();
     SetDirty(false);
@@ -961,7 +964,10 @@ public:
     mFolderText.Append(folder.c_str());
 
     if (mNameEntry)
+    {
       mNameEntry->SetText(folder.c_str());
+      mNameEntry->SetPlaceholder("Folder name");
+    }
 
     UpdateRenameAvailability();
     SetDirty(false);

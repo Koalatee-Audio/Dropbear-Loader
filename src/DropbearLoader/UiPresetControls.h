@@ -375,6 +375,12 @@ public:
     SetDirty(false);
   }
 
+  void SetPlaceholder(const char* value)
+  {
+    mPlaceholder.Set(value != nullptr ? value : "");
+    SetDirty(false);
+  }
+
   const char* GetText() const { return mValue.Get(); }
 
   void Draw(IGraphics& g) override

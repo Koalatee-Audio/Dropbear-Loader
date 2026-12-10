@@ -5,6 +5,7 @@
 #if defined(APP_API)
 #if defined(OS_WIN)
 
+#include <chrono>
 #include <dwmapi.h>
 #include <shlobj.h>
 
@@ -100,6 +101,13 @@ void DropbearLoader::ApplyStandaloneDarkMode()
 
 void DropbearLoader::CenterStandalonePreferences()
 {
+  // Called from OnIdle; poll the dialog at most four times a second instead of
+  // running FindWindowW every frame.
+  const auto now = std::chrono::steady_clock::now();
+  if (now - mLastPreferencesPoll < std::chrono::milliseconds(250))
+    return;
+  mLastPreferencesPoll = now;
+
   HWND dlg = FindWindowW(nullptr, L"Preferences");
 
   if (dlg == nullptr)

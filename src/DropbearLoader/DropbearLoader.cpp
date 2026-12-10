@@ -52,7 +52,6 @@ namespace
 {
 const IColor kBackgroundColor(255, 22, 24, 28);
 const IColor kPanelColor(255, 38, 41, 48);
-const IColor kPanelBorderColor(190, 12, 14, 18);
 // Full-width footer strip: darker than the canvas so it reads as a separate
 // band without adding a raised panel or rounded corners.
 const IColor kFooterBackgroundColor(255, 10, 11, 14);
@@ -550,7 +549,7 @@ const IVStyle kTabStyle = kControlStyle.WithShowLabel(false)
                             .WithValueText(kFlagText.WithVAlign(EVAlign::Middle))
                             .WithColor(kFG, kButtonOffColor)
                             .WithColor(kPR, kPostFilterColor)
-                            .WithColor(kFR, IColor(190, 12, 14, 18))
+                            .WithColor(kFR, kPanelBorderColor)
                             .WithDrawFrame(true)
                             .WithRoundness(0.4f);
 
@@ -1062,7 +1061,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       new PresetNavControl(presetNav, [this](IControl*) { StepPreset(-1); }, [this](IControl*) { OpenPresetManager(); },
                            [this](IControl*) { StepPreset(1); },
                            IText(UiFont::kLabel, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle),
-                           kArrowText.WithSize(24.f));
+                           kArrowText.WithSize(UiFont::kArrowCompact));
     mPresetNavControl->SetTooltip("Previous / preset name / next. Click the name to browse and load a preset.");
     pGraphics->AttachControl(mPresetNavControl, kCtrlPresetName);
 
@@ -1437,14 +1436,15 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       // the knob row) and use the full block width.
       const float fileTop = content.T + 130.f;
       const IRECT prevButton(content.L, fileTop, content.L + stepWidth, fileTop + 26.f);
-      const IRECT nextButton(content.R - stepWidth, fileTop, content.R, fileTop + 26.f);
-      const IRECT modelButton(prevButton.R, fileTop, nextButton.L, fileTop + 26.f);
+      const IRECT nextButton(content.R - stepWidth, fileTop, content.R, fileTop + kControlHeight);
+      const IRECT modelButton(prevButton.R, fileTop, nextButton.L, fileTop + kControlHeight);
 
       // Row 2 holds the unload/settings icons on the right and the status
       // caption centred under the load button.
-      const float y2 = fileTop + 26.f + buttonGap;
-      const IRECT settingsButton(content.R - iconWidth, y2, content.R, y2 + 24.f);
-      const IRECT unloadButton(settingsButton.L - buttonGap - iconWidth, y2, settingsButton.L - buttonGap, y2 + 24.f);
+      const float y2 = fileTop + kControlHeight + buttonGap;
+      const IRECT settingsButton(content.R - iconWidth, y2, content.R, y2 + kControlHeight);
+      const IRECT unloadButton(settingsButton.L - buttonGap - iconWidth, y2, settingsButton.L - buttonGap,
+                               y2 + kControlHeight);
       const IRECT modelLabel(modelButton.L, y2, modelButton.R, y2 + 16.f);
 
       AttachFileRow(pGraphics, prevButton, modelButton, nextButton, modelLabel, "LOAD NAM MODEL", "No model loaded",
@@ -1545,7 +1545,8 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       const IRECT loadButton(prevButton.R, fileRow.T, nextButton.L, fileRow.B);
       const IRECT levelRect(cabSlots.L, fileRow.B + 2.f, cabSlots.L + levelWidth, groupTop + slotGroupHeight);
       // The remove icon goes below the right arrow, matching the other rows.
-      const IRECT clearButton(cabSlots.R - clearWidth, fileRow.B + 2.f, cabSlots.R, fileRow.B + 2.f + 26.f);
+      const IRECT clearButton(cabSlots.R - clearWidth, fileRow.B + 2.f, cabSlots.R,
+                              fileRow.B + 2.f + kControlHeight);
 
       WDL_String levelLabel;
       levelLabel.SetFormatted(16, "IR %c dB", slot == 0 ? 'A' : 'B');
@@ -1648,13 +1649,13 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
                                  reverbFileRow.B);
     const IRECT reverbLoadButton(reverbPrevButton.R, reverbFileRow.T, reverbNextButton.L, reverbFileRow.B);
     const IRECT reverbClearButton(reverbFileRow.R - clearWidth, reverbFileRow.B + 2.f, reverbFileRow.R,
-                                  reverbFileRow.B + 2.f + 26.f);
+                                  reverbFileRow.B + 2.f + kControlHeight);
     // Status text is centred under the load button, bounded by the clear icon.
     const float reverbStatusMid = reverbLoadButton.MW();
     const float reverbStatusHalf =
       std::min(reverbStatusMid - roomInner.L, (reverbClearButton.L - 4.f) - reverbStatusMid);
     const IRECT reverbStatus(reverbStatusMid - reverbStatusHalf, reverbFileRow.B + 2.f,
-                             reverbStatusMid + reverbStatusHalf, reverbFileRow.B + 2.f + 26.f);
+                             reverbStatusMid + reverbStatusHalf, reverbFileRow.B + 2.f + kControlHeight);
 
     AttachFileRow(pGraphics, reverbPrevButton, reverbLoadButton, reverbNextButton, reverbStatus, "ROOM REVERB IR",
                   "No reverb IR loaded", kModelButtonText, [this](IControl*) { StepReverbIR(-1); },
@@ -3334,7 +3335,7 @@ void DropbearLoader::RecordCpuBlock(std::chrono::steady_clock::time_point blockS
   }
 }
 
-double DropbearLoader::GetDeviceLatencyMs() const
+double DropbearLoader::GetDeviceLatencyMs()
 {
 #if defined(OS_WIN)
   // iPlug2 keeps the ASIO/device buffer size in settings.ini but does not
@@ -3354,7 +3355,14 @@ double DropbearLoader::GetDeviceLatencyMs() const
     return path;
   }();
 
-  const UINT buffer = GetPrivateProfileIntA("audio", "buffer", 0, iniPath.c_str());
+  const auto now = std::chrono::steady_clock::now();
+  if (now - mDeviceBufferReadTime > std::chrono::seconds(2))
+  {
+    mDeviceBufferReadTime = now;
+    mCachedDeviceBuffer = GetPrivateProfileIntA("audio", "buffer", 0, iniPath.c_str());
+  }
+
+  const UINT buffer = mCachedDeviceBuffer;
   const double sampleRate = CurrentSampleRate();
 
   if (buffer == 0 || sampleRate <= 0.0)

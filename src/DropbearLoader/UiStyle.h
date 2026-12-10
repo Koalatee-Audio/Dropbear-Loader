@@ -28,13 +28,16 @@
 // gate button and every other action or mode button that used purple.
 const IColor kPrimaryAccentColor(255, 52, 72, 96);
 const IColor kGateColor = kPrimaryAccentColor;
-// Local copies for the preset controls: the main editor's identically named
-// constants live in an anonymous namespace in DropbearLoader.cpp.
+// Neutral button fill for the preset controls. It intentionally mirrors the
+// core editor's kButtonOffColor (DropbearLoaderInternal.h) so these UI headers
+// do not have to depend on the plugin core.
 const IColor kPresetButtonOffColor(255, 52, 57, 66);
 // Exactly the same fill as the disabled POST COMP settings segment, used for
 // the All Presets and new-folder rows so they read as quiet list items.
 const IColor kPresetQuietRowFillColor = kPresetButtonOffColor;
-const IColor kPresetPanelBorderColor(190, 12, 14, 18);
+// Shared 1 px frame around dark panels and popups.
+const IColor kPanelBorderColor(190, 12, 14, 18);
+const IColor kPresetPanelBorderColor = kPanelBorderColor;
 // Blue is used only as a fill/border here. Text on the dark panel stays bright
 // neutral, including on selected rows, so it never has to fight a low-contrast
 // blue-on-dark foreground.

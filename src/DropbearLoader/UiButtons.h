@@ -14,7 +14,7 @@ public:
   : IControl(bounds, paramIdx)
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   {
     mText = textStyle;
     mText.mVAlign = EVAlign::Middle;
@@ -72,7 +72,7 @@ public:
   : IControl(bounds, paramIdx)
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   {
     mText = textStyle;
     mText.mVAlign = EVAlign::Middle;
@@ -332,7 +332,7 @@ private:
 
   IColor mOnColor;
   IColor mOffColor;
-  IColor mBorderColor = IColor(190, 12, 14, 18);
+  IColor mBorderColor = kPanelBorderColor;
   IText mText;
   IText mModeIconText;
   IText mWidenIconText;
@@ -357,7 +357,7 @@ public:
   : IControl(bounds, {alignmentIdx})
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   {
     mText = textStyle;
     mText.mAlign = EAlign::Center;
@@ -540,7 +540,7 @@ public:
   : IControl(bounds, {namMatchIdx, cabMatchIdx, reverbMatchIdx})
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   {
     mText = textStyle;
     mText.mAlign = EAlign::Center;
@@ -702,7 +702,7 @@ public:
                       const IText& textStyle, bool ellipsize = true, CornerStyle corners = CornerStyle::All)
   : IControl(bounds, action)
   , mColor(color)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   , mEllipsize(ellipsize)
   , mCorners(corners)
   {
@@ -842,7 +842,7 @@ public:
   : IControl(bounds, paramIdx)
   , mOnColor(onColor)
   , mOffColor(offColor)
-  , mBorderColor(190, 12, 14, 18)
+  , mBorderColor(kPanelBorderColor)
   , mSettingsFunc(std::move(settingsFunc))
   , mToggleFunc(std::move(toggleFunc))
   {
@@ -853,7 +853,13 @@ public:
     mLabel.Set(label);
   }
 
-  void SetOn(bool on) { mExternalOn = on; SetDirty(false); }
+  void SetOn(bool on)
+  {
+    if (mExternalOn == on)
+      return;
+    mExternalOn = on;
+    SetDirty(false);
+  }
   void SetOnColor(const IColor& c) { mOnColor = c; SetDirty(false); }
 
   void Draw(IGraphics& g) override

@@ -233,13 +233,19 @@ private:
 
   std::size_t EffectCount() const { return SelectedEffects().size(); }
 
+  IRECT CategoryRowRect(int row) const
+  {
+    return IRECT(mCategoryList.L, mCategoryList.T + static_cast<float>(row) * kRowHeight,
+                 mCategoryList.R, mCategoryList.T + static_cast<float>(row + 1) * kRowHeight);
+  }
+
   int CategoryRowAt(float x, float y) const
   {
     if (!mCategoryList.Contains(x, y))
       return -1;
 
-    const int row = static_cast<int>((y - mCategoryList.T) / kRowHeight);
-    return (row >= 0 && row < kRows && row < static_cast<int>(mCategories.size())) ? row : -1;
+    return PresetList::RowForY(y, mCategoryList.T, kRowHeight, 0, kRows,
+                               static_cast<std::size_t>(mCategories.size()));
   }
 
   RowPress RowHitAt(float x, float y) const
@@ -314,8 +320,7 @@ private:
     for (int row = 0; row < kRows && row < static_cast<int>(mCategories.size()); row++)
     {
       const Category& category = mCategories[static_cast<size_t>(row)];
-      const IRECT cell(mCategoryList.L, mCategoryList.T + row * kRowHeight,
-                       mCategoryList.R, mCategoryList.T + (row + 1) * kRowHeight);
+      const IRECT cell = CategoryRowRect(row);
 
       if (row == mSelected)
         g.FillRoundRect(kPresetSelectedFillColor, IRECT(cell.L, cell.T + 1.f, cell.R - 2.f, cell.B - 1.f), 3.f);

@@ -280,7 +280,11 @@ private:
   // publishes a percentage; the UI thread only reads the atomic value.
   void RecordCpuBlock(std::chrono::steady_clock::time_point blockStart);
   void UpdateStatusReadout();
-  double GetDeviceLatencyMs() const;
+  double GetDeviceLatencyMs();
+  // The device buffer size lives in settings.ini; re-read it at most every two
+  // seconds instead of on every 250 ms readout tick.
+  unsigned mCachedDeviceBuffer = 0;
+  std::chrono::steady_clock::time_point mDeviceBufferReadTime{};
 
 #if defined(OS_WIN)
   // Standalone-only host actions: the menu bar is gone, so the UI posts
@@ -293,6 +297,8 @@ private:
   bool mStandaloneDarkModeApplied = false;
   bool mStandaloneIconApplied = false;
   bool mPreferencesCentered = false;
+  // FindWindowW is polled from OnIdle; throttle it instead of running it 60x/s.
+  std::chrono::steady_clock::time_point mLastPreferencesPoll{};
   HICON mStandaloneIconBig = nullptr;
   HICON mStandaloneIconSmall = nullptr;
 #endif

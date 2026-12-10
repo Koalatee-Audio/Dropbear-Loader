@@ -110,14 +110,10 @@ public:
       g.FillRoundRect(IColor(180, 0, 0, 0), IRECT(row.R - 12.f, row.T + 1.f, row.R - 1.f, row.B - 1.f), 2.f);
     // Horizontal scrollbar (always visible)
     {
-      const float sbH = 6.f;
-      const float sbY = mRECT.B - 14.f;
-      const IRECT track(row.L, sbY, row.R, sbY + sbH);
-      g.FillRoundRect(IColor(80, 255, 255, 255), track, 3.f);
-      const float thumbW = maxScroll > 0.5f ? std::max(24.f, row.W() * (row.W() / (row.W() + maxScroll))) : track.W();
-      const float thumbX = maxScroll > 0.5f ? (track.L + (track.W() - thumbW) * (mScrollX / maxScroll)) : track.L;
-      const IColor thumbCol = (maxScroll > 0.5f) ? IColor(220, 255, 255, 255) : IColor(120, 200, 200, 200);
-      g.FillRoundRect(thumbCol, IRECT(thumbX, sbY, thumbX + thumbW, sbY + sbH), 3.f);
+      const ScrollbarMetrics sb = ComputeScrollbarMetrics(metrics);
+      g.FillRoundRect(IColor(80, 255, 255, 255), sb.track, 3.f);
+      const IColor thumbCol = sb.scrollable ? IColor(220, 255, 255, 255) : IColor(120, 200, 200, 200);
+      g.FillRoundRect(thumbCol, sb.thumb, 3.f);
     }
   }
 
@@ -130,27 +126,21 @@ public:
     mScrollDrag = false;
 
     const EffectChainDescription* chain = &mView;
-    const IRECT row = SlotRow();
-    const float maxScroll = ComputeScrollMetrics().maxScroll;
-    const float sbH = 6.f;
-    const float sbY = mRECT.B - 14.f;
-    const IRECT track(row.L, sbY, row.R, sbY + sbH);
-    if (track.Contains(x, y) && maxScroll > 0.5f)
+    const ScrollMetrics metrics = ComputeScrollMetrics();
+    const ScrollbarMetrics sb = ComputeScrollbarMetrics(metrics);
+    if (sb.track.Contains(x, y) && sb.scrollable)
     {
-      const float thumbW = std::max(24.f, row.W() * (row.W() / (row.W() + maxScroll)));
-      const float thumbX = track.L + (track.W() - thumbW) * (mScrollX / maxScroll);
-      const IRECT thumbRect(thumbX, sbY, thumbX + thumbW, sbY + sbH);
-      if (thumbRect.Contains(x, y))
+      if (sb.thumb.Contains(x, y))
       {
         mScrollDrag = true;
-        mScrollDragOffsetX = x - thumbX;
+        mScrollDragOffsetX = x - sb.thumb.L;
       }
       else
       {
-        const float t = std::clamp((x - track.L - thumbW * 0.5f) / (track.W() - thumbW), 0.f, 1.f);
-        mScrollX = t * maxScroll;
+        const float t = std::clamp((x - sb.track.L - sb.thumb.W() * 0.5f) / (sb.track.W() - sb.thumb.W()), 0.f, 1.f);
+        mScrollX = t * metrics.maxScroll;
         mScrollDrag = true;
-        mScrollDragOffsetX = thumbW * 0.5f;
+        mScrollDragOffsetX = sb.thumb.W() * 0.5f;
       }
       SetDirty(false);
       return;
@@ -234,16 +224,13 @@ public:
   {
     if (mScrollDrag)
     {
-      const IRECT row = SlotRow();
-      const float maxScroll = ComputeScrollMetrics().maxScroll;
-      if (maxScroll > 0.5f)
+      const ScrollMetrics metrics = ComputeScrollMetrics();
+      const ScrollbarMetrics sb = ComputeScrollbarMetrics(metrics);
+      if (sb.scrollable)
       {
-        const float sbY = mRECT.B - 14.f;
-        const IRECT track(row.L, sbY, row.R, sbY + 6.f);
-        const float thumbW = std::max(24.f, row.W() * (row.W() / (row.W() + maxScroll)));
         const float thumbLeft = x - mScrollDragOffsetX;
-        const float t = std::clamp((thumbLeft - track.L) / (track.W() - thumbW), 0.f, 1.f);
-        mScrollX = t * maxScroll;
+        const float t = std::clamp((thumbLeft - sb.track.L) / (sb.track.W() - sb.thumb.W()), 0.f, 1.f);
+        mScrollX = t * metrics.maxScroll;
         SetDirty(false);
       }
       return;
@@ -437,26 +424,32 @@ private:
     return m;
   }
 
-  int SlotCount() const
+  // One source of truth for the horizontal scrollbar: Draw, mouse-down and
+  // drag all derive the track and thumb from here.
+  struct ScrollbarMetrics
   {
-    const EffectChainDescription* chain = &mView;
-    const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
-    return std::min(count, kMaxNodes) + 1;
-  }
+    IRECT track;
+    IRECT thumb;
+    bool scrollable = false;
+  };
 
-  float PedalWidth() const
+  ScrollbarMetrics ComputeScrollbarMetrics(const ScrollMetrics& metrics) const
   {
+    constexpr float kThumbH = 6.f;
+    constexpr float kThumbMinW = 24.f;
     const IRECT row = SlotRow();
-    const int slots = SlotCount();
-    return std::min(kPedalMaxW, (row.W() - 8.f * static_cast<float>(slots - 1)) / static_cast<float>(slots));
-  }
+    const float sbY = mRECT.B - 14.f;
 
-  IRECT PedalRect(int index) const
-  {
-    const IRECT row = SlotRow();
-    const float w = PedalWidth();
-    const float left = row.L + static_cast<float>(index) * (w + 8.f);
-    return IRECT(left, row.T, left + w, row.B);
+    ScrollbarMetrics sb;
+    sb.track = IRECT(row.L, sbY, row.R, sbY + kThumbH);
+    sb.scrollable = metrics.maxScroll > 0.5f;
+
+    const float thumbW =
+      sb.scrollable ? std::max(kThumbMinW, row.W() * (row.W() / (row.W() + metrics.maxScroll))) : sb.track.W();
+    const float thumbX =
+      sb.scrollable ? (sb.track.L + (sb.track.W() - thumbW) * (mScrollX / metrics.maxScroll)) : sb.track.L;
+    sb.thumb = IRECT(thumbX, sbY, thumbX + thumbW, sbY + kThumbH);
+    return sb;
   }
 
   IRECT KnobRect(const IRECT& pedal, int index) const
@@ -643,7 +636,7 @@ private:
       if (MoveLeftRect(pl).Contains(lx, ly)) { result.action = Hit::MoveLeft; return result; }
       if (MoveRightRect(pl).Contains(lx, ly)) { result.action = Hit::MoveRight; return result; }
       if (RemoveRect(pl).Contains(lx, ly)) { result.action = Hit::Remove; return result; }
-      const IRECT foot(pl.MW() - 20.f, pl.B - 38.f, pl.MW() + 20.f, pl.B - 2.f);
+      const IRECT foot = FootswitchRect(pl);
       if (foot.Contains(lx, ly)) { result.action = Hit::Footswitch; return result; }
       if (std::holds_alternative<ConvolutionReverbParams>(chain->nodes[static_cast<size_t>(i)].params))
       {
@@ -1030,13 +1023,9 @@ private:
     if (!g) return;
 
     const IRECT row = SlotRow();
-    const float gap = 8.f;
-    const float pedalW = PedalWidthForRow(row.W());
-    const float itemW = pedalW + gap;
-    const int cnt = static_cast<int>(chain->nodes.size());
-    const int fSlots = (cnt > 0 && cnt < kMaxNodes) ? 1 : 0;
-    const float xPedal = row.L + static_cast<float>(fSlots + pedal) * itemW - mScrollX;
-    const IRECT pedalRect(xPedal, row.T, xPedal + pedalW, row.B);
+    const ScrollMetrics metrics = ComputeScrollMetrics();
+    const float xPedal = row.L + static_cast<float>(metrics.frontSlots + pedal) * metrics.itemW - mScrollX;
+    const IRECT pedalRect(xPedal, row.T, xPedal + metrics.pedalW, row.B);
 
     IRECT valRect;
     const FxKnobSpec& spec = specs[static_cast<size_t>(knob)];
