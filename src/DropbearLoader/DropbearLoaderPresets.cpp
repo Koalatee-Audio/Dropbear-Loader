@@ -400,7 +400,9 @@ void DropbearLoader::RenamePreset(const std::string& folder,
   if (safeName == oldName)
     return;
 
-  if (PresetManager::Exists(folder, safeName))
+  const bool caseOnlyRename = PresetManager::NamesEqualCaseInsensitive(oldName, safeName);
+
+  if (!caseOnlyRename && PresetManager::Exists(folder, safeName))
   {
     ReportLoadError("Could not rename preset",
                     "A preset named \"" + safeName + "\" already exists in " +

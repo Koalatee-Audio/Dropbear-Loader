@@ -113,6 +113,9 @@ inline bool ReadInt(iplug::IByteChunk& chunk, int& pos, int& value)
   return true;
 }
 
+/** Enum ids are validated, never clamped into a different effect. */
+inline bool IsEnumId(int value, int count) { return value >= 0 && value < count; }
+
 inline bool WriteBool(iplug::IByteChunk& chunk, bool value)
 {
   int v = value ? 1 : 0;
@@ -371,8 +374,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
     {
       TempoDigitalDelayParams tp;
       int sub = 0;
-      if (!ReadInt(chunk, pos, sub)) return false;
-      tp.subdivision = static_cast<DelaySubdivision>(std::clamp(sub, 0, 4));
+      if (!ReadInt(chunk, pos, sub) || !IsEnumId(sub, 5)) return false;
+      tp.subdivision = static_cast<DelaySubdivision>(sub);
       if (!ReadDouble(chunk, pos, tp.feedback)) return false;
       if (!ReadDouble(chunk, pos, tp.level)) return false;
       chain.nodes.push_back(MakeEffectNode(tp, en));
@@ -381,8 +384,7 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
     {
       BasicReverbParams brp;
       int mode = 0;
-      if (!ReadInt(chunk, pos, mode)) return false;
-      mode = std::clamp(mode, 0, 4);
+      if (!ReadInt(chunk, pos, mode) || !IsEnumId(mode, 5)) return false;
       brp.mode = static_cast<BasicReverbMode>(mode);
       if (!ReadDouble(chunk, pos, brp.reverb)) return false;
       brp.reverb = std::clamp(brp.reverb, 0.0, 1.0);
@@ -431,8 +433,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
       if (!ReadDouble(chunk, pos, p.mix)) return false;
       if (!ReadDouble(chunk, pos, p.level)) return false;
       int model = 0;
-      if (!ReadInt(chunk, pos, model)) return false;
-      p.model = static_cast<SaturationModel>(std::clamp(model, 0, 3));
+      if (!ReadInt(chunk, pos, model) || !IsEnumId(model, 4)) return false;
+      p.model = static_cast<SaturationModel>(model);
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else if (t == static_cast<int>(EffectType::BassSaturation))
@@ -461,8 +463,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
       if (!ReadDouble(chunk, pos, p.feedback)) return false;
       if (!ReadDouble(chunk, pos, p.mix)) return false;
       int stages = 1;
-      if (!ReadInt(chunk, pos, stages)) return false;
-      p.stages = static_cast<double>(std::clamp(stages, 0, 3));
+      if (!ReadInt(chunk, pos, stages) || !IsEnumId(stages, 4)) return false;
+      p.stages = static_cast<double>(stages);
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else if (t == static_cast<int>(EffectType::Tremolo))
@@ -472,10 +474,10 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
       if (!ReadDouble(chunk, pos, p.depth)) return false;
       int shape = 0;
       int stereo = 0;
-      if (!ReadInt(chunk, pos, shape)) return false;
-      if (!ReadInt(chunk, pos, stereo)) return false;
-      p.shape = static_cast<double>(std::clamp(shape, 0, 2));
-      p.stereo = static_cast<double>(std::clamp(stereo, 0, 1));
+      if (!ReadInt(chunk, pos, shape) || !IsEnumId(shape, 3)) return false;
+      if (!ReadInt(chunk, pos, stereo) || !IsEnumId(stereo, 2)) return false;
+      p.shape = static_cast<double>(shape);
+      p.stereo = static_cast<double>(stereo);
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else if (t == static_cast<int>(EffectType::EnvelopeFilter))
@@ -485,8 +487,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
       if (!ReadDouble(chunk, pos, p.q)) return false;
       if (!ReadDouble(chunk, pos, p.range)) return false;
       int direction = 0;
-      if (!ReadInt(chunk, pos, direction)) return false;
-      p.direction = static_cast<double>(std::clamp(direction, 0, 1));
+      if (!ReadInt(chunk, pos, direction) || !IsEnumId(direction, 2)) return false;
+      p.direction = static_cast<double>(direction);
       chain.nodes.push_back(MakeEffectNode(p, en));
     }
     else if (t == static_cast<int>(EffectType::AnalogDelay))
@@ -558,8 +560,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
       if (!ReadDouble(chunk, pos, p.attackMs)) return false;
       if (!ReadDouble(chunk, pos, p.releaseMs)) return false;
       int ratio = 0;
-      if (!ReadInt(chunk, pos, ratio)) return false;
-      p.ratio = static_cast<double>(std::clamp(ratio, 0, 3));
+      if (!ReadInt(chunk, pos, ratio) || !IsEnumId(ratio, 4)) return false;
+      p.ratio = static_cast<double>(ratio);
       if (!ReadDouble(chunk, pos, p.mix)) return false;
       chain.nodes.push_back(MakeEffectNode(p, en));
     }

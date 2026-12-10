@@ -2644,6 +2644,34 @@ void TestDspSafetyAndHygiene()
   CHECK(heardEcho);
 }
 
+void TestStateRejectsUnknownEnumId()
+{
+  // A syntactically valid chunk with an out-of-range enum id must be rejected,
+  // not clamped into a different effect.
+  iplug::IByteChunk chunk;
+  CHECK(StateFormat::WriteHeader(chunk));
+  for (int i = 0; i < StateFormat::kNumParams; i++)
+    CHECK(StateFormat::WriteDouble(chunk, 0.0));
+  for (int i = 0; i < StateFormat::kNumModelPaths; i++)
+    CHECK(StateFormat::WriteString(chunk, std::string()));
+  for (int i = 0; i < StateFormat::kNumIRPaths; i++)
+    CHECK(StateFormat::WriteString(chunk, std::string()));
+
+  CHECK(StateFormat::WriteBool(chunk, true));
+  CHECK(StateFormat::WriteDouble(chunk, 0.0));
+  CHECK(StateFormat::WriteInt(chunk, 1)); // one node
+  CHECK(StateFormat::WriteInt(chunk, static_cast<int>(EffectType::BasicReverb)));
+  CHECK(StateFormat::WriteBool(chunk, true));
+  CHECK(StateFormat::WriteInt(chunk, 99)); // invalid mode id
+  CHECK(StateFormat::WriteDouble(chunk, 0.5));
+
+  std::array<double, StateFormat::kNumParams> read{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet readChains;
+  CHECK(StateFormat::ReadState(chunk, 0, read.data(), readModels, readIRs, readChains) < 0);
+}
+
 void TestPresetStorageOnTempRoot()
 {
   ScopedPresetTestRoot tempRoot;
@@ -2708,6 +2736,36 @@ void TestPresetStorageOnTempRoot()
   CHECK(raw.Size() == chunk.Size() - 1);
   for (int i = 0; i < StateFormat::kNumParams; i++) read[static_cast<size_t>(i)] = -1.0;
   CHECK(StateFormat::ReadState(raw, 0, read.data(), readModels, readIRs, readChains) < 0);
+
+  // Files larger than the preset cap are refused before allocating.
+  const auto oversizedPath = PresetManager::PresetFilePath("", "Oversized");
+  CHECK(!oversizedPath.empty());
+  {
+    std::ofstream file(oversizedPath, std::ios::binary | std::ios::trunc);
+    const std::vector<char> zeros(1024 * 1024, 0);
+    for (int i = 0; i <= PresetManager::kMaxPresetBytes / static_cast<int>(zeros.size()); i++)
+      file.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+    CHECK(file.good());
+  }
+  iplug::IByteChunk oversized;
+  CHECK(!PresetManager::Read("", "Oversized", oversized));
+
+  // Rename refuses to overwrite another preset, but a case-only rename of the
+  // same file is allowed.
+  CHECK(PresetManager::Write("", "Other", chunk));
+  CHECK(!PresetManager::Rename("", "Root Preset", "Other"));
+  CHECK(PresetManager::Exists("", "Root Preset"));
+  CHECK(PresetManager::Rename("", "Other", "other"));
+  {
+    const auto names = PresetManager::ListPresets("");
+    CHECK(std::find(names.begin(), names.end(), "other") != names.end());
+  }
+
+  // Windows path limits: the component cap counts UTF-16 units and the whole
+  // path must leave room for the atomic-save temp suffix.
+  CHECK(PresetManager::IsValidName(std::string(255, 'a')));
+  CHECK(!PresetManager::IsValidName(std::string(256, 'a')));
+  CHECK(PresetManager::PresetFilePath("", std::string(255, 'a')).empty());
 
   // Renames are filesystem-only: no identity bytes are rewritten.
   CHECK(PresetManager::Rename("", "Root Preset", "Renamed Root"));
@@ -2821,6 +2879,7 @@ int main()
   TestStateRejectsWrongMagicAndVersion();
   TestStateRejectsTruncatedChunk();
   TestStateRejectsHostilePayloads();
+  TestStateRejectsUnknownEnumId();
 
   if (gFailures > 0)
   {
