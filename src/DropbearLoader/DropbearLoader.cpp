@@ -32,22 +32,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(APP_API) && defined(OS_WIN)
-// The standalone host stores its audio settings in settings.ini but keeps the
-// RtAudio stream private, so the plug-in reads the same file to estimate the
-// device buffer latency. SHGetSpecialFolderPathUTF8 comes from WDL (used by
-// iPlug2 itself), so no iPlug2 changes are needed.
-#include <dwmapi.h>
-#include <shlobj.h>
-#include "resources/resource.h" // ID_PREFERENCES
-#include "win32_utf8.h"
-
-// Older bundled SDKs may not expose the Windows 10 dark-mode attribute value.
-#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
-#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
-#endif
-#endif
-
 namespace
 {
 const IColor kBackgroundColor(255, 22, 24, 28);
@@ -291,54 +275,6 @@ public:
 private:
   IColor mFillColor;
   IColor mBorderColor;
-};
-
-// Standalone status uses Remix's CPU and timer glyphs followed by compact
-// numbers, left aligned in the footer instead of centred in a left column.
-class StatusIconsControl final : public IControl
-{
-public:
-  StatusIconsControl(const IRECT& bounds)
-  : IControl(bounds)
-  , mIconText(UiFont::kIcon, IColor(255, 178, 186, 198), "RemixIcon", EAlign::Near, EVAlign::Middle)
-  , mValueText(UiFont::kFlag, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle)
-  {
-    mIgnoreMouse = true;
-    mCpuText.Set("--");
-    mLatencyText.Set("-- ms");
-  }
-
-  void Draw(IGraphics& g) override
-  {
-    constexpr float iconWidth = 18.f;
-    constexpr float gap = 5.f;
-    constexpr float groupGap = 7.f;
-    constexpr float cpuValueWidth = 40.f;
-    constexpr float latencyValueWidth = 66.f;
-
-    const IRECT cpuIcon(mRECT.L, mRECT.T, mRECT.L + iconWidth, mRECT.B);
-    const IRECT cpuValue(cpuIcon.R + gap, mRECT.T, cpuIcon.R + gap + cpuValueWidth, mRECT.B);
-    const IRECT timerIcon(cpuValue.R + groupGap, mRECT.T, cpuValue.R + groupGap + iconWidth, mRECT.B);
-    const IRECT timerValue(timerIcon.R + gap, mRECT.T, timerIcon.R + gap + latencyValueWidth, mRECT.B);
-
-    g.DrawText(mIconText, ICON_RI_CPU_LINE, cpuIcon, &mBlend);
-    g.DrawText(mValueText, mCpuText.Get(), cpuValue, &mBlend);
-    g.DrawText(mIconText, ICON_RI_TIMER_LINE, timerIcon, &mBlend);
-    g.DrawText(mValueText, mLatencyText.Get(), timerValue, &mBlend);
-  }
-
-  void SetStatus(double cpuPercent, double latencyMs)
-  {
-    mCpuText.SetFormatted(16, "%.0f%%", cpuPercent);
-    mLatencyText.SetFormatted(24, "%.1f ms", latencyMs);
-    SetDirty(false);
-  }
-
-private:
-  IText mIconText;
-  IText mValueText;
-  WDL_String mCpuText;
-  WDL_String mLatencyText;
 };
 
 // ITextControl keeps its background colour protected, so block headers use a
@@ -1051,17 +987,10 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     pPresetDelete->SetTooltip("Delete the loaded preset");
     pGraphics->AttachControl(pPresetDelete, kCtrlPresetDelete);
 
-#if defined(APP_API) && defined(OS_WIN)
-    // Standalone audio settings live at the far right of the header, using the
-    // same borderless Remix glyph styling as the preset actions. The preset
-    // group stays centred because this button is anchored to the header edge.
+    // Standalone audio settings live at the far right of the header.
     const IRECT appSettings(presetHeader.R - kFooterSidePadding - iconSize, iconTop,
                             presetHeader.R - kFooterSidePadding, iconBottom);
-    auto* pAppSettings = new PresetIconButtonControl(appSettings, [this](IControl*) { OpenStandaloneAudioSettings(); },
-                                                     PresetIcon::Settings);
-    pAppSettings->SetTooltip("Open audio settings (ASIO device, buffer size, sample rate)");
-    pGraphics->AttachControl(pAppSettings, kCtrlAppSettings);
-#endif
+    AttachStandaloneSettingsButton(pGraphics, appSettings);
 
     mPresetNavControl =
       new PresetNavControl(presetNav, [this](IControl*) { StepPreset(-1); }, [this](IControl*) { OpenPresetManager(); },
@@ -1709,15 +1638,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     const IRECT footerRight(matchRight - matchWidth, footerButtonTop, matchRight, footerButtonBottom);
 
     auto* pStatus = new StatusIconsControl(footerStatus);
-#if defined(APP_API)
-    pStatus->SetTooltip("The processor icon reports this plugin's share of audio-callback time. The timer icon "
-                        "reports model/IR resampler delay plus the estimated device buffer round trip from "
-                        "settings.ini (input + output).");
-    pGraphics->AttachControl(pStatus, kCtrlStatusReadout);
-#else
-    pStatus->SetTooltip("CPU and latency are reported by the standalone app only.");
-    pGraphics->AttachControl(pStatus);
-#endif
+    AttachStatusControl(pGraphics, pStatus);
 
     auto* pMatchControl = new FooterMatchControl(footerRight, kNamGainMatch, kIRGainMatch, kReverbMatchEnable,
                                                  kFlagText, kPostFilterColor, kButtonOffColor);
@@ -1814,12 +1735,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     // builds let you edit kBpm by clicking the box.
     {
       const IRECT bpmRect = footerBpm;
-      const bool editable =
-#if defined(APP_API)
-        true;
-#else
-        false;
-#endif
+      const bool editable = BpmIsEditable();
       mBpmControl = new BpmControl(bpmRect, editable,
         [this]() { return CurrentBpm(); },
         [this](double bpm) { SetParameterValue(kBpm, bpm); },
@@ -2117,18 +2033,7 @@ DropbearLoader::~DropbearLoader()
   }
   DrainFxTrash();
 
-#if defined(APP_API) && defined(OS_WIN)
-  if (mStandaloneIconBig != nullptr)
-  {
-    DestroyIcon(mStandaloneIconBig);
-    mStandaloneIconBig = nullptr;
-  }
-  if (mStandaloneIconSmall != nullptr)
-  {
-    DestroyIcon(mStandaloneIconSmall);
-    mStandaloneIconSmall = nullptr;
-  }
-#endif
+  DestroyStandaloneChrome();
 }
 
 #if IPLUG_DSP
@@ -2137,14 +2042,7 @@ void DropbearLoader::OnReset()
   const double sampleRate = GetSampleRate() > 0.0 ? GetSampleRate() : 48000.0;
   mSampleRate.store(sampleRate, std::memory_order_release);
 
-#if defined(APP_API)
-  // A reset means the audio callback was restarted; old block timings would
-  // produce a meaningless CPU reading until they expire.
-  mCpuProcessSeconds = 0.0;
-  mCpuElapsedSeconds = 0.0;
-  mCpuTimingStarted = false;
-  mCpuLoadPercent.store(0.0, std::memory_order_release);
-#endif
+  ResetCpuBlockTiming();
 
   PrepareAudioState(sampleRate);
 }
@@ -2576,12 +2474,7 @@ void DropbearLoader::PublishBlockTempo()
 {
   // Publish the tempo once per block so time-based effects can read a stable
   // value. Plugin builds follow the DAW; standalone uses the editable kBpm.
-#if defined(APP_API)
-  const double blockBpm = GetParam(kBpm)->Value();
-#else
-  const double hostBpm = GetTempo();
-  const double blockBpm = hostBpm > 0.0 ? hostBpm : 120.0;
-#endif
+  const double blockBpm = BlockTempo();
   mCurrentBpm.store(blockBpm, std::memory_order_release);
 
   // Push tempo into all chains (for tempo-synced delays)
@@ -2859,9 +2752,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
   if (nChansOut == 0)
     return;
 
-#if defined(APP_API)
-  const auto cpuBlockStart = std::chrono::steady_clock::now();
-#endif
+  const auto cpuBlockStart = BeginCpuBlock();
 
   ResetRoutingStateIfNeeded();
   ApplyStagedEffectGains();
@@ -3251,9 +3142,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     FoldAndWriteOutputs(outputs, offset, numFrames, layout, outputStereo, nChansOut);
   }
 
-#if defined(APP_API)
-  RecordCpuBlock(cpuBlockStart);
-#endif
+  EndCpuBlock(cpuBlockStart);
 }
 
 #endif // IPLUG_DSP
@@ -3283,14 +3172,9 @@ void DropbearLoader::ApplyPendingWindowResize()
 
   mPendingWindowResize = false;
 
-#if defined(APP_API)
-  // Standalone: iPlug2's platform resize adjusts the plug window from inside
-  // this callback, which feeds back on itself and the window runs away no
-  // matter which scale we divide by. Until a dedicated standalone scaling path
-  // exists, ignore the resize here: the native window can be dragged, the
-  // content stays stable and nothing explodes.
-  return;
-#else
+  if (IgnoreHostWindowResize())
+    return;
+
   // Must match the scale iPlug2's platform resize uses (GetScreenScale);
   // dividing by a different scale multiplies the window size on every cycle.
   const float windowScale = pGraphics->GetScreenScale();
@@ -3302,114 +3186,8 @@ void DropbearLoader::ApplyPendingWindowResize()
   // Draw at 1:1 logical pixels and rebuild the layout for the new bounds so
   // the editor reflows to fill the host window.
   LayoutUI(pGraphics);
-#endif
 }
 
-#if defined(APP_API)
-void DropbearLoader::RecordCpuBlock(std::chrono::steady_clock::time_point blockStart)
-{
-  const auto blockEnd = std::chrono::steady_clock::now();
-
-  // The wall time between block starts is the audio callback period, so the
-  // ratio is the share of callback time spent in this plugin's DSP. Publish a
-  // smoothed value about four times a second to keep the display readable.
-  // Host pauses can produce enormous gaps; ignore those instead of diluting the
-  // reading with time in which the audio thread did no work.
-  const double gapSeconds = std::chrono::duration<double>(blockStart - mCpuLastBlockStart).count();
-  const double processSeconds = std::chrono::duration<double>(blockEnd - blockStart).count();
-
-  if (mCpuTimingStarted && gapSeconds > 0.0 && gapSeconds < 1.0)
-  {
-    mCpuElapsedSeconds += gapSeconds;
-    mCpuProcessSeconds += std::clamp(processSeconds, 0.0, gapSeconds);
-  }
-  else if (gapSeconds >= 1.0)
-  {
-    mCpuProcessSeconds = 0.0;
-    mCpuElapsedSeconds = 0.0;
-  }
-
-  mCpuLastBlockStart = blockStart;
-  mCpuTimingStarted = true;
-
-  if (mCpuElapsedSeconds >= 0.25)
-  {
-    mCpuLoadPercent.store(std::clamp(100.0 * mCpuProcessSeconds / mCpuElapsedSeconds, 0.0, 100.0),
-                          std::memory_order_release);
-    mCpuProcessSeconds = 0.0;
-    mCpuElapsedSeconds = 0.0;
-  }
-}
-
-double DropbearLoader::GetDeviceLatencyMs()
-{
-#if defined(OS_WIN)
-  // iPlug2 keeps the ASIO/device buffer size in settings.ini but does not
-  // expose the RtAudio stream to plug-in code, so RtAudio::getStreamLatency()
-  // is unreachable without patching iPlug2. Read the same file instead: ASIO
-  // reports roughly one buffer for the input and one for the output, which is
-  // what getStreamLatency() sums, so the round trip is about two buffers.
-  static const std::string iniPath = []
-  {
-    char folder[512] = {};
-    SHGetSpecialFolderPathUTF8(nullptr, folder, static_cast<int>(sizeof(folder)), CSIDL_LOCAL_APPDATA, FALSE);
-
-    std::string path(folder);
-    path += "\\";
-    path += BUNDLE_NAME;
-    path += "\\settings.ini";
-    return path;
-  }();
-
-  const auto now = std::chrono::steady_clock::now();
-  if (now - mDeviceBufferReadTime > std::chrono::seconds(2))
-  {
-    mDeviceBufferReadTime = now;
-    mCachedDeviceBuffer = GetPrivateProfileIntA("audio", "buffer", 0, iniPath.c_str());
-  }
-
-  const UINT buffer = mCachedDeviceBuffer;
-  const double sampleRate = CurrentSampleRate();
-
-  if (buffer == 0 || sampleRate <= 0.0)
-    return 0.0;
-
-  return 2000.0 * static_cast<double>(buffer) / sampleRate;
-#else
-  return 0.0;
-#endif
-}
-
-void DropbearLoader::UpdateStatusReadout()
-{
-  auto* pUI = GetUI();
-
-  if (pUI == nullptr)
-    return;
-
-  const auto now = std::chrono::steady_clock::now();
-
-  if (now - mLastStatusUpdate < std::chrono::milliseconds(250))
-    return;
-
-  mLastStatusUpdate = now;
-
-  // Each active model can resample to the device rate, and the shared/final IRs
-  // add their own resampler delay. Report the maximum active delay; blocks are
-  // not delayed to match each other.
-  int bandLatency = 0;
-  int irLatency = 0;
-  GetActiveDspLatencySamples(bandLatency, irLatency);
-
-  const double sampleRate = CurrentSampleRate();
-  const double dspLatencyMs = sampleRate > 0.0 ? 1000.0 * (bandLatency + irLatency) / sampleRate : 0.0;
-  const double latencyMs = dspLatencyMs + GetDeviceLatencyMs();
-
-  if (auto* pControl = dynamic_cast<StatusIconsControl*>(pUI->GetControlWithTag(kCtrlStatusReadout)))
-    pControl->SetStatus(mCpuLoadPercent.load(std::memory_order_acquire), latencyMs);
-}
-
-#endif // APP_API
 
 void DropbearLoader::GetActiveDspLatencySamples(int& bandLatency, int& irLatency) const
 {
@@ -3789,14 +3567,7 @@ void DropbearLoader::OnIdle()
   mInputMeterSender.TransmitData(*this);
   mOutputMeterSender.TransmitData(*this);
 
-#if defined(APP_API)
-  UpdateStatusReadout();
-#if defined(OS_WIN)
-  ApplyStandaloneIcon();
-  ApplyStandaloneDarkMode();
-  CenterStandalonePreferences();
-#endif
-#endif
+  UpdateStandaloneChrome();
 
   FlushPendingError();
 }

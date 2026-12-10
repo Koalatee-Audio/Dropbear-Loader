@@ -57,6 +57,7 @@ class PresetRenamePopupControl;
 class PresetSaveCopyPopupControl;
 class SettingsPopupControl;
 class SplitButtonControl;
+class StatusIconsControl;
 
 const int kNumPresets = 1;
 
@@ -276,6 +277,19 @@ private:
   // The third IR path is the final reverb slot, kept in the same state array.
   static constexpr int kReverbIRSlot = 2;
   static constexpr int kNumIRFiles = 3;
+
+  // Standalone hooks live in DropbearLoaderApp.cpp; plugin builds get host
+  // defaults or no-ops, so the core translation unit has no APP_API branches.
+  std::chrono::steady_clock::time_point BeginCpuBlock();
+  void EndCpuBlock(std::chrono::steady_clock::time_point blockStart);
+  void ResetCpuBlockTiming();
+  void UpdateStandaloneChrome();
+  void DestroyStandaloneChrome();
+  double BlockTempo() const;
+  bool BpmIsEditable() const;
+  void AttachStatusControl(IGraphics* pGraphics, StatusIconsControl* pStatus);
+  void AttachStandaloneSettingsButton(IGraphics* pGraphics, const IRECT& buttonRect);
+  bool IgnoreHostWindowResize() const;
 
 #if defined(APP_API)
   // DSP load measurement. The audio thread accumulates block timings and
