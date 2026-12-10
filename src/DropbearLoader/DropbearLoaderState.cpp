@@ -85,6 +85,7 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
     mFxCommands.Push(std::move(command));
     mFxDescriptionGeneration++;
   }
+  mNeedsFxBoardRebind.store(true, std::memory_order_release);
 
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);

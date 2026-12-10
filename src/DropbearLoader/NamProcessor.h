@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -15,6 +16,7 @@
 
 #include "IPlugConstants.h"
 #include "IPlug_include_in_plug_hdr.h"
+#include "DspUtils.h"
 #include "FxHandoff.h"
 
 // AudioDSPTools' ResamplingContainer uses iPlug's DEFAULT_BLOCK_SIZE without
@@ -64,8 +66,14 @@ public:
 
   void process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int numFrames) override
   {
+    // Never throw from the audio callback: an oversized block is a caller bug
+    // (the chain clamps to mMaxBlockSize), so drop it in release and trap in
+    // debug instead.
     if (numFrames > mMaxExternalBlockSize)
-      throw std::runtime_error("Band processor block size exceeded");
+    {
+      assert(false && "Band processor block size exceeded");
+      return;
+    }
 
     if (!NeedToResample())
     {
@@ -255,6 +263,100 @@ public:
     }
   }
 
+  /**
+   * Stages \p path into every chain in \p chains, parsing the file once. Each
+   * chain still receives an independent DSP instance; only the file decode is
+   * shared. Used by the UI load paths so the same model is not read N times.
+   */
+  static bool StageIntoChains(NamChain* chains, int count, const char* path, double sampleRate, int maxBlockSize,
+                              std::string& error, bool isModel, bool allowStereoIR = false,
+                              int* outChannels = nullptr, bool hasMatchGain = false, double matchGain = 1.0)
+  {
+    if (chains == nullptr || count <= 0)
+    {
+      error = "No chains to stage into";
+      return false;
+    }
+
+    if (path == nullptr || path[0] == '\0')
+    {
+      error = "No file selected";
+      return false;
+    }
+
+    try
+    {
+      const auto filePath = std::filesystem::u8path(path);
+      nam::dspData data;
+      std::unique_ptr<nam::DSP> first = nam::get_dsp(filePath, data, nam::DspLoadOptions{false});
+
+      if (first == nullptr)
+        throw std::runtime_error("Model could not be created");
+
+      const int inputChannels = first->NumInputChannels();
+      const int outputChannels = first->NumOutputChannels();
+
+      if (isModel)
+      {
+        if (inputChannels != 1 || outputChannels != 1)
+          throw std::runtime_error("Only mono models are supported");
+      }
+      else
+      {
+        const bool validIR = inputChannels == 1 && outputChannels >= 1 &&
+                             (outputChannels == 1 || (allowStereoIR && outputChannels == 2));
+
+        if (!validIR)
+          throw std::runtime_error(allowStereoIR ? "Only mono and stereo IRs are supported"
+                                                : "Only mono IRs are supported");
+
+        if (outChannels != nullptr)
+          *outChannels = outputChannels;
+      }
+
+      const double slimSize = chains[0].mSlimSize.load(std::memory_order_relaxed);
+
+      for (int i = 0; i < count; i++)
+      {
+        std::unique_ptr<nam::DSP> dsp;
+
+        if (i == 0)
+          dsp = std::move(first);
+        else
+        {
+          // get_dsp(dspData&) moves the weights out, so each extra instance
+          // gets its own copy of the already-parsed data.
+          nam::dspData copy = data;
+          dsp = nam::get_dsp(copy, nam::DspLoadOptions{false});
+        }
+
+        if (dsp == nullptr)
+          throw std::runtime_error("Model could not be created");
+
+        auto resampling = std::make_shared<ResamplingNAM>(std::move(dsp), sampleRate);
+        resampling->Reset(sampleRate, maxBlockSize);
+
+        if (isModel && slimSize < 1.0)
+          resampling->SetSlimmableSize(slimSize);
+
+        PendingCommand command;
+        command.type = isModel ? PendingCommand::Type::SetModel : PendingCommand::Type::SetIR;
+        command.dsp = std::move(resampling);
+        command.hasMatchGain = hasMatchGain;
+        command.matchGain = matchGain;
+        command.resetSmoother = hasMatchGain;
+        chains[i].PushCommand(std::move(command));
+      }
+
+      return true;
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+      return false;
+    }
+  }
+
   /** Called at the start of the audio callback: applies queued mutations in order. */
   void ApplyStaging()
   {
@@ -394,6 +496,7 @@ public:
     NAM_SAMPLE* outPtrs[1] = {mModelOut.data()};
 
     mActiveModel->process(inPtrs, outPtrs, nFrames);
+    SanitizeBuffer(mModelOut.data(), nFrames);
     std::copy(mModelOut.begin(), mModelOut.begin() + nFrames, buffer);
   }
 
@@ -415,6 +518,7 @@ public:
     NAM_SAMPLE* outPtrs[1] = {mIrOut.data()};
 
     mActiveIR->process(inPtrs, outPtrs, nFrames);
+    SanitizeBuffer(mIrOut.data(), nFrames);
     std::copy(mIrOut.begin(), mIrOut.begin() + nFrames, buffer);
   }
 
@@ -441,6 +545,8 @@ public:
     NAM_SAMPLE* outPtrs[2] = {outL, outR};
 
     mActiveIR->process(inPtrs, outPtrs, nFrames);
+    SanitizeBuffer(outL, nFrames);
+    SanitizeBuffer(outR, nFrames);
   }
 
   /**
@@ -466,8 +572,9 @@ public:
     ProcessIRToStereo(buffer, mStereoIRSumL.data(), mStereoIRSumR.data(), nFrames);
 
     for (int i = 0; i < nFrames; i++)
-      buffer[i] = static_cast<iplug::sample>(mStereoIRSumL[static_cast<size_t>(i)] +
-                                            mStereoIRSumR[static_cast<size_t>(i)]);
+      buffer[i] = static_cast<iplug::sample>(
+        DspUtils::SanitizeState(static_cast<double>(mStereoIRSumL[static_cast<size_t>(i)]) +
+                                static_cast<double>(mStereoIRSumR[static_cast<size_t>(i)])));
   }
 
   Status GetStatus() const
@@ -494,9 +601,20 @@ public:
   }
 
 private:
-  struct PendingCommand
+  // A non-finite sample from a model or IR would poison every downstream
+  // recursive state; replace it with silence at the source.
+  static void SanitizeBuffer(iplug::sample* buffer, int nFrames)
   {
-    enum class Type
+    if (buffer == nullptr)
+      return;
+
+    for (int i = 0; i < nFrames; i++)
+      if (!std::isfinite(static_cast<double>(buffer[i])))
+        buffer[i] = static_cast<iplug::sample>(0.0);
+  }
+
+  struct PendingCommand
+  {    enum class Type
     {
       SetModel,
       ClearModel,

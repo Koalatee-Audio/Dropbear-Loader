@@ -34,7 +34,12 @@ public:
         filter.SetSampleRate(mSampleRate);
   }
 
-  void Flush() override {}
+  void Flush() override
+  {
+    for (auto& perBuffer : mFilters)
+      for (auto& filter : perBuffer)
+        filter.Reset();
+  }
 
   void SetParams(const GraphicEqParams& p) { mParams = p; }
   const GraphicEqParams& Params() const { return mParams; }

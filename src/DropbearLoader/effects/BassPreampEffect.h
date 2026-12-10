@@ -44,7 +44,12 @@ public:
       filter.SetSampleRate(mSampleRate);
   }
 
-  void Flush() override {}
+  void Flush() override
+  {
+    for (auto& filter : mBass) filter.Reset();
+    for (auto& filter : mMid) filter.Reset();
+    for (auto& filter : mTreble) filter.Reset();
+  }
 
   void SetParams(const BassPreampParams& p) { mParams = p; }
   const BassPreampParams& Params() const { return mParams; }

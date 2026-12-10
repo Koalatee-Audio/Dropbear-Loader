@@ -46,6 +46,10 @@ public:
   static constexpr const char* DisplayName = "STD IR Reverb";
 
   static constexpr int kMaxIRTaps = 8192;
+  // Two signals is the plugin's stereo maximum; history is pre-sized for both
+  // so Process() never allocates.
+  static constexpr int kMaxChannels = 2;
+  static constexpr double kMaxPreDelayMs = 250.0;
 
   explicit ConvolutionReverbEffect(const ConvolutionReverbParams& p) : mParams(p) {}
 
@@ -54,7 +58,8 @@ public:
   void Reset(double sampleRate, int /*maxBlockSize*/) override
   {
     mSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
-    RebuildEffectiveIR();
+    mMaxPreDelaySamples = static_cast<int>(std::lround(kMaxPreDelayMs * 0.001 * mSampleRate));
+    PrepareHistory();
     Flush();
   }
 
@@ -66,25 +71,24 @@ public:
   }
 
   // Non-destructive parameter update (safe to call on every audio block). The
-  // effective IR only depends on pre-delay, so avoid rebuilding it when just
-  // mix/enabled changed - this keeps a per-block param sync cheap. The IR path
-  // is assigned only when it really changed (a structural edit), so the common
-  // path never touches the string's storage.
+  // pre-delay is a read offset, so changing it never rebuilds the IR. The IR
+  // path is assigned only when it really changed (a structural edit), which
+  // keeps the common path off the string's storage.
   void SetParams(const ConvolutionReverbParams& p)
   {
-    const bool preDelayChanged = (p.preDelayMs != mParams.preDelayMs);
     mParams.mix = p.mix;
     mParams.preDelayMs = p.preDelayMs;
     if (p.irPath != mParams.irPath)
       mParams.irPath = p.irPath;
-    if (preDelayChanged)
-      RebuildEffectiveIR();
   }
 
   /**
    * Supply an impulse response already at the host sample rate. Multi-channel
    * IRs are down-mixed to mono. Passing a null pointer or zero frames clears
    * the IR, which makes the effect transparent (dry signal untouched).
+   *
+   * Sizes the convolution history here, off the audio thread; Process() only
+   * indexes existing storage.
    */
   void SetIR(const float* samples, int numFrames, int numChannels)
   {
@@ -101,7 +105,7 @@ public:
         mRawIR[static_cast<size_t>(i)] = v / static_cast<double>(numChannels);
       }
     }
-    RebuildEffectiveIR();
+    PrepareHistory();
     Flush();
   }
 
@@ -109,17 +113,26 @@ public:
   {
     if (buffers == nullptr || numBuffers <= 0 || nFrames <= 0)
       return;
-    const int length = static_cast<int>(mIR.size());
+    const int length = static_cast<int>(mRawIR.size());
     if (length == 0) // no IR loaded: fully transparent, no level change
       return;
     const double mix = std::clamp(mParams.mix, 0.0, 1.0);
     if (mix <= 0.0)
       return;
 
-    EnsureHistory(numBuffers, length);
+    // History was sized in Reset()/SetIR(); if it is missing, stay transparent
+    // rather than allocating in the callback.
+    if (mHistory.empty() || static_cast<int>(mHistory[0].size()) <= length)
+      return;
+
+    const int capacity = static_cast<int>(mHistory[0].size());
+    const int preDelay = std::clamp(
+      static_cast<int>(std::lround(std::clamp(mParams.preDelayMs, 0.0, kMaxPreDelayMs) * 0.001 * mSampleRate)),
+      0, mMaxPreDelaySamples);
+    const int numSignals = std::min(numBuffers, kMaxChannels);
     const double dryGain = 1.0 - mix;
 
-    for (int s = 0; s < numBuffers; s++)
+    for (int s = 0; s < numSignals; s++)
     {
       iplug::sample* buffer = buffers[s];
       if (buffer == nullptr)
@@ -130,57 +143,41 @@ public:
       {
         const double x = static_cast<double>(buffer[i]);
         history[static_cast<size_t>(write)] = x;
+
+        // Pre-delay and IR length together never exceed the ring, so the
+        // backwards walk cannot collide with the sample just written.
+        int idx = write - preDelay;
+        if (idx < 0) idx += capacity;
         double wet = 0.0;
-        int idx = write;
         for (int k = 0; k < length; k++)
         {
-          wet += mIR[static_cast<size_t>(k)] * history[static_cast<size_t>(idx)];
-          if (--idx < 0) idx = length - 1;
+          wet += mRawIR[static_cast<size_t>(k)] * history[static_cast<size_t>(idx)];
+          if (--idx < 0) idx = capacity - 1;
         }
         buffer[i] = static_cast<iplug::sample>(dryGain * x + mix * wet);
-        if (++write >= length) write = 0;
+        if (++write >= capacity) write = 0;
       }
     }
   }
 
 private:
-  void RebuildEffectiveIR()
+  void PrepareHistory()
   {
-    if (mRawIR.empty())
-    {
-      mIR.clear();
-      return;
-    }
-    const int preDelay = static_cast<int>(std::lround(
-      std::clamp(mParams.preDelayMs, 0.0, 250.0) * mSampleRate / 1000.0));
-    const int total = std::min(preDelay + static_cast<int>(mRawIR.size()), kMaxIRTaps);
-    mIR.assign(static_cast<size_t>(total), 0.0);
-    const int copyCount = std::min(static_cast<int>(mRawIR.size()), total - preDelay);
-    for (int i = 0; i < copyCount; i++)
-      mIR[static_cast<size_t>(preDelay + i)] = mRawIR[static_cast<size_t>(i)];
-  }
-
-  void EnsureHistory(int numBuffers, int length)
-  {
-    if (static_cast<int>(mHistory.size()) < numBuffers)
-    {
-      mHistory.resize(static_cast<size_t>(numBuffers));
-      mWritePos.resize(static_cast<size_t>(numBuffers), 0);
-    }
-    for (int s = 0; s < numBuffers; s++)
-    {
-      if (static_cast<int>(mHistory[static_cast<size_t>(s)].size()) != length)
-      {
-        mHistory[static_cast<size_t>(s)].assign(static_cast<size_t>(length), 0.0);
-        mWritePos[static_cast<size_t>(s)] = 0;
-      }
-    }
+    if (mSampleRate <= 0.0)
+      mSampleRate = 48000.0;
+    mMaxPreDelaySamples = static_cast<int>(std::lround(kMaxPreDelayMs * 0.001 * mSampleRate));
+    const int length = static_cast<int>(mRawIR.size());
+    const int capacity = std::max(1, length + mMaxPreDelaySamples + 1);
+    mHistory.resize(kMaxChannels);
+    mWritePos.assign(kMaxChannels, 0);
+    for (auto& history : mHistory)
+      history.assign(static_cast<size_t>(capacity), 0.0);
   }
 
   ConvolutionReverbParams mParams;
   double mSampleRate = 48000.0;
+  int mMaxPreDelaySamples = 0;
   std::vector<double> mRawIR;                 // mono, host-rate impulse response
-  std::vector<double> mIR;                    // pre-delay zeros + raw IR
   std::vector<std::vector<double>> mHistory;  // per-signal ring buffers
   std::vector<int> mWritePos;                 // per-signal write cursor
 };

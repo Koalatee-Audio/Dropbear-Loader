@@ -204,6 +204,18 @@ inline bool IntegratedLoudness(const std::vector<iplug::sample>& left,
   leftWeight.Reset(sampleRate);
   rightWeight.Reset(sampleRate);
 
+  // Filter the signal once. Running the K-weighting inside the sliding window
+  // loop would filter overlapping samples repeatedly and advance the filter
+  // state by a block per hop, biasing the integrated loudness.
+  std::vector<double> weightedLeft(left.size());
+  std::vector<double> weightedRight(right.size());
+
+  for (size_t i = 0; i < left.size(); i++)
+  {
+    weightedLeft[i] = leftWeight.Process(static_cast<double>(left[i]));
+    weightedRight[i] = rightWeight.Process(static_cast<double>(right[i]));
+  }
+
   const int blockFrames = std::max(1, static_cast<int>(std::lround(sampleRate * 0.4)));
   const int hopFrames = std::max(1, static_cast<int>(std::lround(sampleRate * 0.1)));
   const int frameCount = static_cast<int>(left.size());
@@ -217,8 +229,8 @@ inline bool IntegratedLoudness(const std::vector<iplug::sample>& left,
 
     for (int i = start; i < start + blockFrames; i++)
     {
-      const double l = leftWeight.Process(static_cast<double>(left[static_cast<size_t>(i)]));
-      const double r = rightWeight.Process(static_cast<double>(right[static_cast<size_t>(i)]));
+      const double l = weightedLeft[static_cast<size_t>(i)];
+      const double r = weightedRight[static_cast<size_t>(i)];
       sum += l * l + r * r;
     }
 

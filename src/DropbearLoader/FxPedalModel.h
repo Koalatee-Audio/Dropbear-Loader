@@ -182,9 +182,9 @@ struct FxBoardCallbacks
   // true for add/remove/reorder (runtime must be rebuilt), false for a knob or
   // footswitch tweak (parameter refresh only).
   std::function<void(const EffectChainDescription& edited, bool structural)> commit;
-  // Open a WAV IR picker for a Convolution Reverb node; call onChosen(path)
-  // with the chosen path ("" = cancelled).
-  std::function<void(int nodeIndex, std::function<void(const char*)> onChosen)> chooseIR;
+  // Open a WAV IR picker for a Convolution Reverb node. The plugin applies the
+  // result itself, so the callback carries no control lifetime.
+  std::function<void(int nodeIndex)> chooseIR;
   // Open the ADD EFFECT picker; front=true inserts at the front, false appends.
   // The board itself no longer draws a menu - it is a separate modal popup.
   std::function<void(bool front)> openAddEffect;

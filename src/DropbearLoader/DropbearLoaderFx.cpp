@@ -104,8 +104,8 @@ FxBoardCallbacks DropbearLoader::MakeFxBoardCallbacks(FxChainScope scope, int ba
   cb.commit = [this, scope, band](const EffectChainDescription& edited, bool structural) {
     ApplyFxChainEdit(scope, band, edited, structural);
   };
-  cb.chooseIR = [this, scope, band](int nodeIndex, std::function<void(const char*)> onChosen) {
-    ChooseConvolutionIR(scope, band, nodeIndex, onChosen);
+  cb.chooseIR = [this, scope, band](int nodeIndex) {
+    ChooseConvolutionIR(scope, band, nodeIndex);
   };
   cb.openAddEffect = [this](bool front) {
     if (mFxAddPopup) mFxAddPopup->Open(front);
@@ -313,16 +313,16 @@ void DropbearLoader::DrainFxTrash()
   }
 }
 
-void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex,
-                                         const std::function<void(const char*)>& onChosen)
+void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex)
 {
   IGraphics* pGraphics = GetUI();
   if (pGraphics == nullptr)
     return;
 
+  const int b = std::clamp(band, 0, kNumBands - 1);
   WDL_String fileName;
   WDL_String initialDir;
-  const EffectChainDescription chain = FxChainFor(scope, band);
+  const EffectChainDescription chain = FxChainFor(scope, b);
   if (nodeIndex >= 0 && nodeIndex < static_cast<int>(chain.nodes.size()))
   {
     if (const auto* rp = std::get_if<ConvolutionReverbParams>(&chain.nodes[static_cast<size_t>(nodeIndex)].params))
@@ -335,12 +335,25 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
     }
   }
 
+  // The plugin owns the result. The board that asked for the dialog may be
+  // destroyed by an editor rebuild while the modal dialog is open, so nothing
+  // here captures it; the board is rebound from the mirror instead.
   pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "wav",
-    [this, onChosen](const WDL_String& chosenFile, const WDL_String&) {
-      if (!mShuttingDown.load(std::memory_order_acquire) && chosenFile.GetLength() > 0)
-        onChosen(chosenFile.Get());
-      else
-        onChosen("");
+    [this, scope, b, nodeIndex](const WDL_String& chosenFile, const WDL_String&) {
+      if (mShuttingDown.load(std::memory_order_acquire) || chosenFile.GetLength() == 0)
+        return;
+
+      EffectChainDescription edited = FxChainFor(scope, b);
+      if (nodeIndex < 0 || nodeIndex >= static_cast<int>(edited.nodes.size()))
+        return;
+
+      auto* rp = std::get_if<ConvolutionReverbParams>(&edited.nodes[static_cast<size_t>(nodeIndex)].params);
+      if (rp == nullptr)
+        return;
+
+      rp->irPath = chosenFile.Get();
+      ApplyFxChainEdit(scope, b, edited, true);
+      mNeedsFxBoardRebind.store(true, std::memory_order_release);
     });
 }
 

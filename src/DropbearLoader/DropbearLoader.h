@@ -542,7 +542,9 @@ private:
   /** Longest resampler delay among the paths that are actually rendering. */
   void GetActiveDspLatencySamples(int& bandLatency, int& irLatency) const;
   void ApplyAmpMixDefaultsIfNeeded();
-  void ResetAudioState(double sampleRate);
+  void ResetGainSmoothers(double sampleRate);
+  void ResetAudioStateNoAlloc(double sampleRate);
+  void PrepareAudioState(double sampleRate);
   void ApplyReverbStage(iplug::sample* left, iplug::sample* right, int nFrames);
   // Named stages of ProcessBlock, in call order. Each one is a straight slice
   // of the original body, so behaviour is unchanged.
@@ -552,8 +554,7 @@ private:
   void BuildInputPaths(iplug::sample** inputs, int offset, int nChansIn, int numFrames, bool inputStereo,
                        const DspUtils::RoutingLayout& layout);
   void FoldAndWriteOutputs(iplug::sample** outputs, int offset, int numFrames,
-                           const DspUtils::RoutingLayout& layout, bool outputStereo, int nChansOut,
-                           iplug::sample outputGain);
+                           const DspUtils::RoutingLayout& layout, bool outputStereo, int nChansOut);
   void UpdateBandUi();
   void RefreshFxButtonStates();
   void UpdateGateUi();
@@ -590,8 +591,7 @@ private:
   void RebuildFxRuntimeFromDescriptions();
   // Pure builder: no plugin state is touched, so it can run without the lock.
   std::unique_ptr<FxRuntimeSet> BuildFxRuntime(const FxChainSet& descriptions) const;
-  void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex,
-                           const std::function<void(const char*)>& onChosen);
+  void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex);
   void RefreshConvolutionIRs();
   double CurrentBpm() const;
   void OpenNamPopup(int band);
@@ -664,9 +664,19 @@ private:
 
   ToneEq mModelEq[kNumBands][kNumPaths];
   bool mPostFilterEnabled = true;
+  // Last block count seen by ProcessBlock; inactive blocks are flushed once on
+  // the active -> inactive transition instead of every block.
+  int mLastActiveBlocks = 0;
   DspUtils::ExpSmoother mNamMatchSmoother[kNumBands][kNumPaths];
   DspUtils::ExpSmoother mDriveSmoother[kNumBands][kNumPaths];
   DspUtils::ExpSmoother mIRMatchSmoother[kNumIRFiles][kNumPaths];
+  // Per-block gain stages that used to be raw multiplications; smoothing them
+  // removes zipper noise while their dials move.
+  DspUtils::ExpSmoother mInputGainSmoother[kNumPaths];
+  DspUtils::ExpSmoother mOutputGainSmoother[kNumPaths];
+  DspUtils::ExpSmoother mBlockOutSmoother[kNumBands][kNumPaths];
+  DspUtils::ExpSmoother mIRInSmoother[kNumPaths];
+  DspUtils::ExpSmoother mIROutSmoother[kNumPaths];
   // A matched swap jumps the smoother to the measured gain instead of ramping
   // from the previous model/IR's correction.
   std::atomic<bool> mResetNamMatchSmoother[kNumBands];
@@ -881,6 +891,9 @@ private:
   // Set from the audio thread / state load; serviced on the UI thread in OnIdle
   // because decoding WAV IRs is not realtime-safe.
   std::atomic<bool> mNeedsConvolutionIRRefresh{false};
+  // A preset/host restore replaced the chain descriptions; the pedal board (if
+  // open) must be rebound on the UI thread instead of committing its old copy.
+  std::atomic<bool> mNeedsFxBoardRebind{false};
 
   SplitButtonControl* mBlockPreFxButtons[kNumBands] = {nullptr, nullptr, nullptr};
   SplitButtonControl* mBlockPostFxButtons[kNumBands] = {nullptr, nullptr, nullptr};

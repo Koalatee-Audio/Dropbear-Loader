@@ -291,39 +291,49 @@ public:
 
   void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override
   {
-    // Scroll horizontally if over board
+    const HitResult hit = HitTest(x, y);
+
+    // Over a knob the wheel edits the value; it must not scroll the board too.
+    if ((hit.action == Hit::Knob || hit.action == Hit::KnobEdit) && mCallbacks.commit)
+    {
+      const EffectChainDescription* chain = &mView;
+      if (chain && hit.pedal >= 0 && hit.pedal < static_cast<int>(chain->nodes.size()))
+      {
+        const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(hit.pedal)]);
+        if (hit.index < static_cast<int>(specs.size()))
+        {
+          const FxKnobSpec& spec = specs[static_cast<size_t>(hit.index)];
+          const double curv = ReadKnob(chain->nodes[static_cast<size_t>(hit.pedal)], hit.index);
+          double nv = curv;
+
+          if (std::strcmp(spec.unit, "sub") == 0 || std::strcmp(spec.unit, "choice") == 0)
+          {
+            const int step = (d > 0 ? 1 : -1);
+            nv = static_cast<double>(std::clamp(
+              static_cast<int>(std::lround(curv)) + step, static_cast<int>(spec.minValue), static_cast<int>(spec.maxValue)));
+          }
+          else
+          {
+            const double step = (spec.maxValue - spec.minValue) * 0.02 * (d > 0 ? 1.0 : -1.0);
+            nv = curv + step;
+          }
+
+          if (std::fabs(nv - curv) > 1e-9)
+          {
+            EffectChainDescription edited = CopyDescription(*chain);
+            WriteKnob(edited.nodes[static_cast<size_t>(hit.pedal)], hit.index, nv);
+            CommitEdit(edited, false);
+            SetDirty(false);
+          }
+        }
+      }
+      return;
+    }
+
+    // Otherwise scroll the board horizontally.
     if (mRECT.Contains(x, y))
     {
       mScrollX -= d * 30.f;
-      SetDirty(false);
-    }
-    HitResult hit = HitTest(x, y);
-    if ((hit.action != Hit::Knob && hit.action != Hit::KnobEdit) || !mCallbacks.commit)
-      return;
-    const EffectChainDescription* chain = &mView;
-    if (!chain || hit.pedal < 0 || hit.pedal >= static_cast<int>(chain->nodes.size()))
-      return;
-    const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(hit.pedal)]);
-    if (hit.index >= static_cast<int>(specs.size()))
-      return;
-    const FxKnobSpec& spec = specs[static_cast<size_t>(hit.index)];
-    double curv = ReadKnob(chain->nodes[static_cast<size_t>(hit.pedal)], hit.index);
-    double nv = curv;
-    if (std::strcmp(spec.unit, "sub") == 0 || std::strcmp(spec.unit, "choice") == 0)
-    {
-      const int step = (d > 0 ? 1 : -1);
-      nv = static_cast<double>(std::clamp(static_cast<int>(std::lround(curv)) + step, static_cast<int>(spec.minValue), static_cast<int>(spec.maxValue)));
-    }
-    else
-    {
-      const double step = (spec.maxValue - spec.minValue) * 0.02 * (d > 0 ? 1.0 : -1.0);
-      nv = curv + step;
-    }
-    if (std::fabs(nv - curv) > 1e-9)
-    {
-      EffectChainDescription edited = CopyDescription(*chain);
-      WriteKnob(edited.nodes[static_cast<size_t>(hit.pedal)], hit.index, nv);
-      CommitEdit(edited, false);
       SetDirty(false);
     }
   }
@@ -990,22 +1000,9 @@ private:
     if (!mCallbacks.commit || !mCallbacks.chooseIR) return;
     const EffectChainDescription* chain = &mView;
     if (!chain || index < 0 || index >= static_cast<int>(chain->nodes.size())) return;
-    mCallbacks.chooseIR(index, [this, index](const char* path) {
-      if (path == nullptr || path[0] == '\0' || !mCallbacks.commit)
-        return;
-      const EffectChainDescription* chain = &mView;
-      if (!chain || index < 0 || index >= static_cast<int>(chain->nodes.size()))
-        return;
-      EffectChainDescription edited = CopyDescription(*chain);
-      if (auto* rp = std::get_if<ConvolutionReverbParams>(&edited.nodes[static_cast<size_t>(index)].params))
-      {
-        rp->irPath = path;
-        // Structural: the runtime ConvolutionReverbEffect must be rebuilt so the
-        // newly decoded IR is applied.
-        CommitEdit(edited, true);
-        SetDirty(false);
-      }
-    });
+    // The plugin owns the dialog result: the board may be destroyed by an
+    // editor rebuild while the modal dialog is open.
+    mCallbacks.chooseIR(index);
   }
 
   FxBoardCallbacks mCallbacks;

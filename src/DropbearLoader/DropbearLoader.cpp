@@ -931,9 +931,9 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
 
 #if IPLUG_EDITOR
-  // The editor is bounds-driven and re-lays out on window/host resize, so it
-  // may scale up and down instead of being locked to the design size.
-  SetSizeConstraints(480, 3840, 360, 2160);
+  // The layout is fixed-pixel and designed for PLUG_WIDTH x PLUG_HEIGHT, so
+  // that is the minimum: below it panels and popups overlap. It can still grow.
+  SetSizeConstraints(PLUG_WIDTH, 3840, PLUG_HEIGHT, 2160);
 
   mMakeGraphicsFunc = [&]() {
     return MakeGraphics(*this, PLUG_WIDTH, PLUG_HEIGHT, PLUG_FPS, GetScaleForScreen(PLUG_WIDTH, PLUG_HEIGHT));
@@ -1790,6 +1790,10 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
           const IRECT board(panel.L + 12.f, panel.T + 46.f, panel.R - 12.f, panel.B - 12.f);
           mFxBoard = new FxPedalBoardControl(board, MakeFxBoardCallbacks(FxChainScope::BlockPost, 0));
+          // The board is rebound when the popup opens; a scope/band left over
+          // from the previous editor generation must not drive auto-level.
+          mFxChainScope = FxChainScope::BlockPost;
+          mFxChainBand = 0;
           pContainer->AddChildControl(mFxBoard);
         });
       pPopup->SetTitleRightInset(200.f);
@@ -2057,6 +2061,9 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     UpdateBandUi();
     UpdateGateUi();
     UpdateRoutingUi();
+    // The rebuild replaced the preset controls; restore their dynamic labels
+    // and disabled states on the next idle pass.
+    mNeedsPresetUiUpdate.store(true, std::memory_order_release);
   };
 #endif
 
@@ -2132,7 +2139,7 @@ void DropbearLoader::OnReset()
   mCpuLoadPercent.store(0.0, std::memory_order_release);
 #endif
 
-  ResetAudioState(sampleRate);
+  PrepareAudioState(sampleRate);
 }
 
 DspUtils::RoutingLayout DropbearLoader::GetRoutingLayout() const
@@ -2174,8 +2181,40 @@ void DropbearLoader::ApplyAmpMixDefaultsIfNeeded()
   mNeedsLabelUpdate.store(true);
 }
 
-void DropbearLoader::ResetAudioState(double sampleRate)
+void DropbearLoader::ResetGainSmoothers(double sampleRate)
 {
+  // 10 ms ramp: short enough to feel immediate, long enough to remove zipper.
+  const double coeff = DspUtils::ExpCoeffSeconds(0.01, sampleRate);
+  const double bandOut[kNumBands] = {
+    DBToAmp(GetParam(kLowLevel)->Value()),
+    DBToAmp(GetParam(kMidLevel)->Value()),
+    DBToAmp(GetParam(kHighLevel)->Value()),
+  };
+
+  for (int path = 0; path < kNumPaths; path++)
+  {
+    mInputGainSmoother[path].Reset(DBToAmp(GetParam(kInputGain)->Value()));
+    mInputGainSmoother[path].SetCoeff(coeff);
+    mOutputGainSmoother[path].Reset(DBToAmp(GetParam(kOutputGain)->Value()));
+    mOutputGainSmoother[path].SetCoeff(coeff);
+    mIRInSmoother[path].Reset(DBToAmp(GetParam(kSharedIRIn)->Value()));
+    mIRInSmoother[path].SetCoeff(coeff);
+    mIROutSmoother[path].Reset(DBToAmp(GetParam(kSharedIROut)->Value()));
+    mIROutSmoother[path].SetCoeff(coeff);
+
+    for (int b = 0; b < kNumBands; b++)
+    {
+      mBlockOutSmoother[b][path].Reset(bandOut[b]);
+      mBlockOutSmoother[b][path].SetCoeff(coeff);
+    }
+  }
+}
+
+void DropbearLoader::PrepareAudioState(double sampleRate)
+{
+  // Runs on setup (OnReset) or off-thread: this is the only audio-state reset
+  // allowed to allocate, prewarm models or resize scratch buffers. Routing
+  // changes use ResetAudioStateNoAlloc() instead.
   // Both sides are reset even when only one is active, so a routing switch can
   // start from clean filter/detector/convolution state without another reset.
   for (int side = 0; side < kNumPaths; side++)
@@ -2314,7 +2353,93 @@ void DropbearLoader::ResetAudioState(double sampleRate)
   mInputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
   mOutputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
 
+  ResetGainSmoothers(sampleRate);
   mNeedsSlimUpdate.store(true);
+}
+
+void DropbearLoader::ResetAudioStateNoAlloc(double sampleRate)
+{
+  // A routing change reuses the existing runtime graph, scratch buffers and
+  // meters; only filter/detector/convolution state is cleared. Everything here
+  // must stay allocation-free because it runs in the audio callback.
+  const double reverbHighPassHz = GetParam(kReverbIRHighPassHz)->Value();
+  const double reverbLowPassHz = GetParam(kReverbIRLowPassHz)->Value();
+  const double matchCoeff = DspUtils::ExpCoeffSeconds(kMatchSmoothSeconds, sampleRate);
+  const double fadeCoeff = DspUtils::ExpCoeffSeconds(0.008, sampleRate); // ~8 ms mute/solo fade
+
+  for (int side = 0; side < kNumPaths; side++)
+  {
+    mSplitters[side].Reset(sampleRate);
+    mSplitters[side].SetAlignment(
+      std::clamp(static_cast<int>(std::lround(GetParam(kCrossoverAlign)->Value())), 0, 2));
+    mSplitters[side].SetCrossovers(GetParam(kLowSplit)->Value(), GetParam(kHighSplit)->Value(), true);
+    mGates[side].Reset(sampleRate);
+
+    mGlobalPre[side].Flush();
+    mGlobalPost[side].Flush();
+
+    for (int b = 0; b < kNumBands; b++)
+    {
+      mBlockPre[b][side].Flush();
+      mBlockPost[b][side].Flush();
+    }
+
+    mReverbFilters[side].SetFrequencies(reverbHighPassHz, reverbLowPassHz);
+    mReverbFilters[side].Reset(sampleRate);
+  }
+
+  // NAM model/IR state is left untouched: resetting a model re-runs its
+  // (allocating) setup and prewarm, which belongs to PrepareAudioState().
+  for (int pass = 0; pass < 2; pass++)
+  {
+    for (int out = 0; out < 2; out++)
+    {
+      mReverbStereoFilters[pass][out].SetFrequencies(reverbHighPassHz, reverbLowPassHz);
+      mReverbStereoFilters[pass][out].Reset(sampleRate);
+    }
+  }
+
+  for (int b = 0; b < kNumBands; b++)
+  {
+    for (int side = 0; side < kNumPaths; side++)
+    {
+      mModelEq[b][side].Reset(sampleRate);
+      mModelEq[b][side].SetGains(GetParam(kEqParams[b][0])->Value(), GetParam(kEqParams[b][1])->Value(),
+                                GetParam(kEqParams[b][2])->Value(), true);
+
+      mNamMatchSmoother[b][side].Reset(mNamMatchedGain[b].load());
+      mNamMatchSmoother[b][side].SetCoeff(matchCoeff);
+      mDriveSmoother[b][side].Reset(DBToAmp(GetParam(kDriveParams[b])->Value()));
+      mDriveSmoother[b][side].SetCoeff(matchCoeff);
+      mBandFadeSmoother[b][side].Reset(1.0);
+      mBandFadeSmoother[b][side].SetCoeff(fadeCoeff);
+    }
+  }
+
+  for (int slot = 0; slot < kNumIRFiles; slot++)
+  {
+    for (int side = 0; side < kNumPaths; side++)
+    {
+      mIRMatchSmoother[slot][side].Reset(mIRMatchedGain[slot].load());
+      mIRMatchSmoother[slot][side].SetCoeff(matchCoeff);
+    }
+  }
+
+  const bool reverbMatch = GetParam(kReverbMatchEnable)->Value() > 0.5;
+  const double reverbMatchGain = reverbMatch ? mIRMatchedGain[kReverbIRSlot].load() : 1.0;
+
+  for (int side = 0; side < kNumPaths; side++)
+  {
+    mIRMatchSmoother[kReverbIRSlot][side].Reset(reverbMatchGain);
+    mIRMatchSmoother[kReverbIRSlot][side].SetCoeff(matchCoeff);
+    mReverbLevelSmoother[side].Reset(DBToAmp(GetParam(kReverbLevelDb)->Value()));
+    mReverbLevelSmoother[side].SetCoeff(matchCoeff);
+    mReverbTrimSmoother[side].Reset(DBToAmp(GetParam(kReverbTrimDb)->Value()));
+    mReverbTrimSmoother[side].SetCoeff(matchCoeff);
+  }
+
+  mPostFilterEnabled = GetParam(kPostFilter)->Value() > 0.5;
+  ResetGainSmoothers(sampleRate);
 }
 
 /**
@@ -2472,7 +2597,7 @@ void DropbearLoader::ResetRoutingStateIfNeeded()
   // safe reset (avoids stale filter/detector/convolution state) but may be
   // audible as a brief drop; routing toggles are not expected to be automated.
   if (mNeedsRoutingReset.exchange(false, std::memory_order_acq_rel))
-    ResetAudioState(CurrentSampleRate());
+    ResetAudioStateNoAlloc(CurrentSampleRate());
 }
 
 void DropbearLoader::ApplyStagedEffectGains()
@@ -2604,9 +2729,14 @@ void DropbearLoader::BuildInputPaths(iplug::sample** inputs, int offset, int nCh
 
 void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, int numFrames,
                                          const DspUtils::RoutingLayout& layout, bool outputStereo,
-                                         int nChansOut, iplug::sample outputGain)
+                                         int nChansOut)
 {
   const int activePaths = layout.activePaths;
+
+  // OUTPUT gain is ramped per path instead of multiplying each block raw.
+  for (int path = 0; path < activePaths; path++)
+    ApplySmoothedGain(mMix[path].data(), numFrames, mOutputGainSmoother[path],
+                      DBToAmp(GetParam(kOutputGain)->Value()));
 
   iplug::sample* outL = mOutputMeterBuffer.data();
   iplug::sample* outR = outL + BandSplitter::kMaxBlockSize;
@@ -2617,7 +2747,7 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     {
       for (int i = 0; i < numFrames; i++)
       {
-        const sample out = outputGain * mMix[0][i];
+        const sample out = mMix[0][i];
         mMix[0][i] = out;
         outL[i] = outR[i] = out;
       }
@@ -2626,8 +2756,8 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     {
       for (int i = 0; i < numFrames; i++)
       {
-        const sample left = outputGain * mMix[0][i];
-        const sample right = outputGain * mMix[1][i];
+        const sample left = mMix[0][i];
+        const sample right = mMix[1][i];
 
         mMix[0][i] = left;
         mMix[1][i] = right;
@@ -2641,7 +2771,7 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
       // a centred signal keeps its level.
       for (int i = 0; i < numFrames; i++)
       {
-        const sample out = outputGain * ((mMix[0][i] + mMix[1][i]) * static_cast<sample>(0.5));
+        const sample out = (mMix[0][i] + mMix[1][i]) * static_cast<sample>(0.5);
 
         outL[i] = outR[i] = out;
       }
@@ -2652,8 +2782,8 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     // Two amps are always stereo: amp 1 to output 1, amp 2 to output 2.
     for (int i = 0; i < numFrames; i++)
     {
-      const sample left = outputGain * mMix[0][i];
-      const sample right = outputGain * mMix[1][i];
+      const sample left = mMix[0][i];
+      const sample right = mMix[1][i];
 
       mMix[0][i] = left;
       mMix[1][i] = right;
@@ -2670,9 +2800,9 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
 
     for (int i = 0; i < numFrames; i++)
     {
-      const sample left = outputGain * mMix[0][i];
-      const sample center = outputGain * mMix[1][i];
-      const sample right = outputGain * mMix[2][i];
+      const sample left = mMix[0][i];
+      const sample center = mMix[1][i];
+      const sample right = mMix[2][i];
       const sample foldedLeft = left + center * centerGain;
       const sample foldedRight = right + center * centerGain;
 
@@ -2749,8 +2879,6 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
                                                             widenSampleRate);
   }
 
-  const sample inputGain = static_cast<sample>(DBToAmp(GetParam(kInputGain)->Value()));
-  const sample outputGain = static_cast<sample>(DBToAmp(GetParam(kOutputGain)->Value()));
   const sample blockGain[kNumBands] = {
     static_cast<sample>(DBToAmp(GetParam(kLowLevel)->Value())),
     static_cast<sample>(DBToAmp(GetParam(kMidLevel)->Value())),
@@ -2785,8 +2913,6 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     GetParam(kHighIRBypass)->Value() > 0.5,
   };
 
-  const sample sharedIRInGain = static_cast<sample>(DBToAmp(GetParam(kSharedIRIn)->Value()));
-  const sample sharedIROutGain = static_cast<sample>(DBToAmp(GetParam(kSharedIROut)->Value()));
   const double irSlotLevel[kNumIRSlots] = {DBToAmp(GetParam(kIRALevel)->Value()),
                                            DBToAmp(GetParam(kIRBLevel)->Value())};
 
@@ -2817,6 +2943,17 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     const bool soloed = GetParam(kSoloParams[b])->Value() > 0.5;
     blockTarget[b] = (!muted && (!anySolo || soloed)) ? 1.0 : 0.0;
   }
+
+  // Inactive blocks receive no detector input. Flush them once when the
+  // topology shrinks (not every block) so switching back to a wider topology
+  // cannot resume from a stale envelope.
+  if (activeBlocks < mLastActiveBlocks)
+  {
+    for (int path = 0; path < kNumPaths; path++)
+      for (int b = activeBlocks; b < mLastActiveBlocks; b++)
+        mBlockPost[b][path].Flush();
+  }
+  mLastActiveBlocks = activeBlocks;
 
   // Gate, splitter and EQ settings are block constant; their state is
   // per path so parallel chains cannot share a detector or filter memory.
@@ -2856,11 +2993,6 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       mModelEq[b][path].SetGains(GetParam(kEqParams[b][0])->Value(), GetParam(kEqParams[b][1])->Value(),
                                  GetParam(kEqParams[b][2])->Value());
     }
-
-    // Inactive blocks receive no detector input. Flush them so switching back to
-    // a wider topology cannot resume from a stale envelope.
-    for (int b = activeBlocks; b < kNumBands; b++)
-      mBlockPost[b][path].Flush();
   }
 
   // Each active block is processed once. In split mode every path owns all its
@@ -2892,8 +3024,10 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     // Per-block Post FX (contains the Compressor effect)
     mBlockPost[block][path].Process(blockBuffer, numFrames);
 
+    ApplySmoothedGain(blockBuffer, numFrames, mBlockOutSmoother[block][path], blockGain[block]);
+
     for (int i = 0; i < numFrames; i++)
-      blockBuffer[i] *= blockGain[block] * static_cast<sample>(mBandFadeSmoother[block][path].Step(blockTarget[block]));
+      blockBuffer[i] *= static_cast<sample>(mBandFadeSmoother[block][path].Step(blockTarget[block]));
   };
 
   for (int offset = 0; offset < nFrames; offset += BandSplitter::kMaxBlockSize)
@@ -2921,8 +3055,8 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     // opens and the IN meter shows the same level the models receive.
     for (int path = 0; path < activePaths; path++)
     {
-      for (int i = 0; i < numFrames; i++)
-        mInput[path][i] *= inputGain;
+      ApplySmoothedGain(mInput[path].data(), numFrames, mInputGainSmoother[path],
+                        DBToAmp(GetParam(kInputGain)->Value()));
     }
 
     // Meter the post-gain, post-gate model input (before Global Pre). Three-amp mode meters the
@@ -3055,7 +3189,8 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       if (!anyIR)
         continue;
 
-      ScaleBlock(mMix[path].data(), numFrames, sharedIRInGain);
+      ApplySmoothedGain(mMix[path].data(), numFrames, mIRInSmoother[path],
+                        DBToAmp(GetParam(kSharedIRIn)->Value()));
 
       bool processed[kNumIRSlots] = {false, false};
 
@@ -3095,7 +3230,8 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         mMix[path][i] = sum;
       }
 
-      ScaleBlock(mMix[path].data(), numFrames, sharedIROutGain);
+      ApplySmoothedGain(mMix[path].data(), numFrames, mIROutSmoother[path],
+                        DBToAmp(GetParam(kSharedIROut)->Value()));
     }
 
     // Bypassed blocks join the IR-processed mix here, after the IR trims.
@@ -3105,7 +3241,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         mMix[path][i] += mDry[path][i];
     }
 
-    FoldAndWriteOutputs(outputs, offset, numFrames, layout, outputStereo, nChansOut, outputGain);
+    FoldAndWriteOutputs(outputs, offset, numFrames, layout, outputStereo, nChansOut);
   }
 
 #if defined(APP_API)
@@ -3598,6 +3734,13 @@ void DropbearLoader::OnIdle()
     UpdateRoutingUi();
 
   RefreshFxButtonStates();
+
+  // A restore replaced the chain descriptions; rebind an open board so its
+  // next edit cannot commit the pre-restore copy over the restored chain.
+  if (mNeedsFxBoardRebind.exchange(false, std::memory_order_acq_rel) && mFxBoard && mFxChainPopup &&
+      !mFxChainPopup->IsHidden())
+    OpenFxChainPopup(mFxChainScope, mFxChainBand);
+
   if (mBpmControl) mBpmControl->Tick();
   if (mNeedsConvolutionIRRefresh.exchange(false, std::memory_order_acq_rel))
     RefreshConvolutionIRs();
@@ -3858,18 +4001,11 @@ void DropbearLoader::StageFile(int band, const char* path)
   mPendingModelApply[band].store(false, std::memory_order_release);
 
   std::string error;
-  bool loaded = true;
-
-  // The same model is staged into every path so either routing mode is ready
-  // immediately. A failure clears all paths rather than leaving them unequal.
-  for (int side = 0; side < kNumPaths; side++)
-  {
-    if (!mBands[band][side].StageModel(path, sampleRate, BandSplitter::kMaxBlockSize, error, true, 1.0))
-    {
-      loaded = false;
-      break;
-    }
-  }
+  // Parse the model once, then give every path its own instance so either
+  // routing mode is ready immediately. A failure clears all paths rather than
+  // leaving them unequal.
+  const bool loaded = NamChain::StageIntoChains(mBands[band], kNumPaths, path, sampleRate,
+                                                BandSplitter::kMaxBlockSize, error, true, false, nullptr, true, 1.0);
 
   if (loaded)
   {
@@ -4014,18 +4150,10 @@ void DropbearLoader::StageSharedIR(int slot, const char* path)
   mPendingIRApply[slot].store(false, std::memory_order_release);
 
   std::string error;
-  bool loaded = true;
-
-  // All paths use the same IR file; per-path MIX knobs choose the balance.
-  for (int side = 0; side < kNumPaths; side++)
-  {
-    if (!mSharedIRChains[slot][side].StageIR(path, sampleRate, BandSplitter::kMaxBlockSize, error, false, nullptr,
-                                             true, 1.0))
-    {
-      loaded = false;
-      break;
-    }
-  }
+  // All paths use the same IR file; decode it once and stage an independent
+  // convolution instance per path. Per-path MIX knobs choose the balance.
+  const bool loaded = NamChain::StageIntoChains(mSharedIRChains[slot], kNumPaths, path, sampleRate,
+                                                BandSplitter::kMaxBlockSize, error, false, false, nullptr, true, 1.0);
 
   if (loaded)
   {

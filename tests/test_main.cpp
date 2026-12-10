@@ -528,6 +528,21 @@ void TestConvolutionReverbEffectDsp()
     CHECK_CLOSE(right[i], expectedR, 1e-9);
   }
 
+  // Pre-delay is a read offset, not an IR rebuild: with the same 4-tap IR at a
+  // 1 kHz rate, 10 ms shifts the wet impulse by 10 samples on top of the tap's
+  // own 3-sample delay.
+  fx.Reset(1000.0, 32);
+  fx.SetIR(ir, 4, 1);
+  ConvolutionReverbParams delayed = p;
+  delayed.preDelayMs = 10.0;
+  fx.SetParams(delayed);
+  std::vector<iplug::sample> preDelayed(32, 0.0);
+  preDelayed[0] = 1.0;
+  iplug::sample* preDelayedBuf[1] = {preDelayed.data()};
+  fx.Process(preDelayedBuf, 1, 32);
+  for (int i = 0; i < 32; i++)
+    CHECK_CLOSE(preDelayed[i], i == 13 ? 1.0 : 0.0, 1e-9);
+
   // Clearing the IR makes it transparent again.
   fx.SetIR(nullptr, 0, 0);
   std::vector<iplug::sample> again(16, static_cast<iplug::sample>(0.7));
@@ -2536,6 +2551,99 @@ void TestFxHandoffQueue()
   CHECK(!ring.TryPop(value));
 }
 
+void TestDspSafetyAndHygiene()
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+
+  // Recursive states recover from non-finite input instead of latching.
+  DspUtils::OnePole pole;
+  pole.Reset();
+  CHECK(std::isfinite(pole.LowPass(nan, 0.1)));
+  CHECK(std::isfinite(pole.LowPass(inf, 0.1)));
+  CHECK(std::isfinite(pole.LowPass(1.0, 0.1)));
+
+  NoiseGate gate;
+  gate.Reset(48000.0);
+  gate.SetEnabled(true);
+  gate.SetThresholdDb(-30.0);
+  std::vector<iplug::sample> gateIn(64, 0.0);
+  std::vector<iplug::sample> gateOut(64, 0.0);
+  gateIn[0] = static_cast<iplug::sample>(nan);
+  gate.Process(gateIn.data(), gateOut.data(), 64);
+  CHECK(std::isfinite(gate.GetEnvelope()));
+  CHECK(std::isfinite(gate.GetRmsEnvelope()));
+  CHECK(std::isfinite(gate.GetGain()));
+
+  // A reverb mode change reconfigures the comb lengths; without that the
+  // first echo would stay at the Hall position.
+  const auto firstEcho = [](BasicReverbEffect& verb, std::vector<iplug::sample>& buffer) {
+    std::fill(buffer.begin(), buffer.end(), 0.0);
+    buffer[0] = 1.0;
+    iplug::sample* ptrs[1] = {buffer.data()};
+    verb.Process(ptrs, 1, static_cast<int>(buffer.size()));
+    for (int i = 1; i < static_cast<int>(buffer.size()); i++)
+      if (std::abs(buffer[static_cast<size_t>(i)]) > 1e-12)
+        return i;
+    return -1;
+  };
+
+  BasicReverbParams reverbParams;
+  reverbParams.mode = BasicReverbMode::Hall;
+  reverbParams.reverb = 1.0;
+  BasicReverbEffect reverb(reverbParams);
+  reverb.Reset(48000.0, 512);
+  std::vector<iplug::sample> reverbBuffer(9600, 0.0);
+  const int hallEcho = firstEcho(reverb, reverbBuffer);
+  reverbParams.mode = BasicReverbMode::Spring;
+  reverb.SetParams(reverbParams);
+  reverb.Flush();
+  const int springEcho = firstEcho(reverb, reverbBuffer);
+  CHECK(hallEcho > 0);
+  CHECK(springEcho > 0);
+  CHECK(springEcho < hallEcho);
+
+  // Flush() clears the EQ filter state (it used to be a no-op).
+  const auto flushClears = [](IEffect& effect) {
+    effect.Reset(48000.0, 64);
+    std::vector<iplug::sample> buffer(64, 0.5);
+    iplug::sample* ptrs[1] = {buffer.data()};
+    effect.Process(ptrs, 1, 64);
+    effect.Flush();
+    std::fill(buffer.begin(), buffer.end(), 0.0);
+    effect.Process(ptrs, 1, 64);
+    for (const auto value : buffer)
+      if (std::abs(value) > 1e-9)
+        return false;
+    return true;
+  };
+
+  GraphicEqParams eqParams;
+  eqParams.bands = {100.0, 100.0, 100.0, 100.0, 100.0};
+  GraphicEqEffect eq(eqParams);
+  CHECK(flushClears(eq));
+
+  BassPreampParams preampParams;
+  preampParams.bass = 100.0;
+  preampParams.mid = 100.0;
+  preampParams.treble = 100.0;
+  BassPreampEffect preamp(preampParams);
+  CHECK(flushClears(preamp));
+
+  // Delay lines keep their preallocated rings across Reset/Flush, so Process
+  // never has to grow them.
+  SimpleDelayLine delay;
+  delay.Reset(48000.0);
+  std::vector<iplug::sample> delayBuffer(64, 0.0);
+  delayBuffer[0] = 1.0;
+  iplug::sample* delayPtrs[1] = {delayBuffer.data()};
+  delay.Process(delayPtrs, 1, 64, 0.1, 0.0, 1.0);
+  bool heardEcho = false;
+  for (const auto value : delayBuffer)
+    heardEcho = heardEcho || std::abs(value) > 1e-6;
+  CHECK(heardEcho);
+}
+
 void TestPresetStorageOnTempRoot()
 {
   ScopedPresetTestRoot tempRoot;
@@ -2707,6 +2815,7 @@ int main()
   TestPresetNameSanitizing();
   TestEffectChainDescriptionHandoff();
   TestFxHandoffQueue();
+  TestDspSafetyAndHygiene();
   TestPresetStorageOnTempRoot();
   TestPresetListScrollMapping();
   TestStateRejectsWrongMagicAndVersion();
