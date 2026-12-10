@@ -2184,7 +2184,7 @@ void DropbearLoader::LoadSharedIR(int slot)
                            });
 }
 
-void DropbearLoader::StageFile(int band, const char* path)
+void DropbearLoader::StageFile(int band, const char* path, bool preservePrevious)
 {
   if (band < 0 || band >= kNumBands || path == nullptr)
     return;
@@ -2197,7 +2197,8 @@ void DropbearLoader::StageFile(int band, const char* path)
 
   // A deferred load keeps the previous DSP audible. Remember its path/counter
   // so a failure can put them back instead of advertising the failed file.
-  if (!mPendingModelApply[band].load(std::memory_order_acquire))
+  // A restore already captured them before advertising the new path.
+  if (!preservePrevious && !mPendingModelApply[band].load(std::memory_order_acquire))
   {
     std::lock_guard<std::mutex> lock(mPathMutex);
     mPreviousModelPath[band].Set(mModelPaths[band].Get());
@@ -2344,7 +2345,7 @@ void DropbearLoader::StepIR(int slot, int direction)
     StageSharedIR(slot, files[static_cast<size_t>(index)].Get());
 }
 
-void DropbearLoader::StageSharedIR(int slot, const char* path)
+void DropbearLoader::StageSharedIR(int slot, const char* path, bool preservePrevious)
 {
   if (slot < 0 || slot >= kNumIRSlots || path == nullptr)
     return;
@@ -2355,7 +2356,7 @@ void DropbearLoader::StageSharedIR(int slot, const char* path)
 
   // As with models, a deferred IR load leaves the old IR playing until the
   // measurement finishes, so keep its identity for failure recovery.
-  if (!mPendingIRApply[slot].load(std::memory_order_acquire))
+  if (!preservePrevious && !mPendingIRApply[slot].load(std::memory_order_acquire))
   {
     std::lock_guard<std::mutex> lock(mPathMutex);
     mPreviousIRPath[slot].Set(mSharedIRPaths[slot].Get());
@@ -2511,7 +2512,7 @@ void DropbearLoader::StepReverbIR(int direction)
     StageReverbIR(files[static_cast<size_t>(index)].Get());
 }
 
-void DropbearLoader::StageReverbIR(const char* path)
+void DropbearLoader::StageReverbIR(const char* path, bool preservePrevious)
 {
   if (path == nullptr)
     return;
@@ -2520,7 +2521,7 @@ void DropbearLoader::StageReverbIR(const char* path)
 
   CancelIRMatch(kReverbIRSlot);
 
-  if (!mPendingIRApply[kReverbIRSlot].load(std::memory_order_acquire))
+  if (!preservePrevious && !mPendingIRApply[kReverbIRSlot].load(std::memory_order_acquire))
   {
     std::lock_guard<std::mutex> lock(mPathMutex);
     mPreviousIRPath[kReverbIRSlot].Set(mSharedIRPaths[kReverbIRSlot].Get());
@@ -2573,6 +2574,59 @@ void DropbearLoader::ClearReverbIR()
   // The audio thread settles the mix smoother to zero once the staged clear
   // lands; do not touch that state from the UI thread.
   mNeedsLabelUpdate.store(true);
+}
+
+void DropbearLoader::RunRestore(const MatchJob& job)
+{
+  // Build the restored FX runtime off the host's state-restore thread and hand
+  // it to the audio thread. Retries internally if the description mirror moved.
+  RebuildFxRuntimeFromDescriptions();
+
+  // The restore's own loads must not mark the freshly restored preset dirty.
+  const PresetDirtySuppression suppress(*this);
+
+  for (int b = 0; b < kNumBands; b++)
+  {
+    {
+      std::lock_guard<std::mutex> lock(mPathMutex);
+      // A user load after the restore request wins.
+      if (mModelLoadCounter[b] != job.restoreModelCounters[static_cast<size_t>(b)])
+        continue;
+    }
+
+    const std::string& path = job.restoreModelPaths[static_cast<size_t>(b)];
+
+    if (path.empty())
+      ClearModel(b);
+    else
+      StageFile(b, path.c_str(), /*preservePrevious=*/true);
+  }
+
+  for (int f = 0; f < kNumIRFiles; f++)
+  {
+    {
+      std::lock_guard<std::mutex> lock(mPathMutex);
+      if (mIRLoadCounter[f] != job.restoreIRCounters[static_cast<size_t>(f)])
+        continue;
+    }
+
+    const std::string& path = job.restoreIRPaths[static_cast<size_t>(f)];
+
+    if (f < kNumIRSlots)
+    {
+      if (path.empty())
+        ClearSharedIR(f);
+      else
+        StageSharedIR(f, path.c_str(), /*preservePrevious=*/true);
+    }
+    else
+    {
+      if (path.empty())
+        ClearReverbIR();
+      else
+        StageReverbIR(path.c_str(), /*preservePrevious=*/true);
+    }
+  }
 }
 
 

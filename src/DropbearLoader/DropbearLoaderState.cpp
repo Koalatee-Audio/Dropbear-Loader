@@ -82,15 +82,34 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   }
   mNeedsFxBoardRebind.store(true, std::memory_order_release);
 
-  if (!mShuttingDown.load(std::memory_order_acquire))
+  // Advertise the restored paths immediately (plain strings) so the preset
+  // baseline and UI agree even though the DSP loads on the worker. The old
+  // paths stay in mPrevious* for failure recovery.
+  MatchJob restoreJob;
+  restoreJob.kind = MatchKind::Restore;
+
   {
+    std::lock_guard<std::mutex> lock(mPathMutex);
+
+    for (int b = 0; b < kNumBands; b++)
     {
-      std::lock_guard<std::mutex> lock(mMatchThreadMutex);
-      MatchJob job;
-      job.kind = MatchKind::Restore;
-      mMatchThreadQueue.push_back(std::move(job));
+      mPreviousModelPath[b].Set(mModelPaths[b].Get());
+      mPreviousModelCounter[b] = mModelLoadCounter[b];
+      mModelPaths[b].Set(modelPaths[static_cast<size_t>(b)].c_str());
+      ++mModelLoadCounter[b];
+      restoreJob.restoreModelPaths[static_cast<size_t>(b)] = modelPaths[static_cast<size_t>(b)];
+      restoreJob.restoreModelCounters[static_cast<size_t>(b)] = mModelLoadCounter[b];
     }
-    mMatchThreadCv.notify_one();
+
+    for (int f = 0; f < kNumIRFiles; f++)
+    {
+      mPreviousIRPath[f].Set(mSharedIRPaths[f].Get());
+      mPreviousIRCounter[f] = mIRLoadCounter[f];
+      mSharedIRPaths[f].Set(irPaths[static_cast<size_t>(f)].c_str());
+      ++mIRLoadCounter[f];
+      restoreJob.restoreIRPaths[static_cast<size_t>(f)] = irPaths[static_cast<size_t>(f)];
+      restoreJob.restoreIRCounters[static_cast<size_t>(f)] = mIRLoadCounter[f];
+    }
   }
 
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
@@ -109,32 +128,20 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   OnParamReset(kPresetRecall);
   mNeedsRoutingReset.store(true, std::memory_order_release);
 
-  for (int b = 0; b < kNumBands; b++)
-  {
-    ClearModel(b);
-    const std::string& pathm = modelPaths[static_cast<size_t>(b)];
-    if (!pathm.empty())
-      StageFile(b, pathm.c_str());
-  }
-
-  for (int slot = 0; slot < kNumIRFiles; slot++)
-  {
-    const std::string& pathir = irPaths[static_cast<size_t>(slot)];
-    if (slot < kNumIRSlots)
-    {
-      ClearSharedIR(slot);
-      if (!pathir.empty())
-        StageSharedIR(slot, pathir.c_str());
-    }
-    else
-    {
-      ClearReverbIR();
-      if (!pathir.empty())
-        StageReverbIR(pathir.c_str());
-    }
-  }
-
   mNeedsLabelUpdate.store(true);
+
+  // Queue the file loads only now that parameter changes have settled: the
+  // worker reads them while staging models and IRs.
+  if (!mShuttingDown.load(std::memory_order_acquire))
+  {
+    {
+      std::lock_guard<std::mutex> lock(mMatchThreadMutex);
+      // A restore supersedes any queued match for the old files.
+      mMatchThreadQueue.clear();
+      mMatchThreadQueue.push_back(std::move(restoreJob));
+    }
+    mMatchThreadCv.notify_one();
+  }
 
   {
     std::lock_guard<std::mutex> lock(mPresetStateMutex);

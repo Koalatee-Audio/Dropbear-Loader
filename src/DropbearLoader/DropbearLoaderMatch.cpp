@@ -332,8 +332,8 @@ void DropbearLoader::MatchThreadFn()
     else if (job.kind == MatchKind::Restore)
     {
       // Builds the replacement chains off the host's state-restore thread and
-      // hands them to the audio thread; retries if the mirror changed meanwhile.
-      RebuildFxRuntimeFromDescriptions();
+      // reloads the restored model/IR files on this worker.
+      RunRestore(job);
     }
     else
     {

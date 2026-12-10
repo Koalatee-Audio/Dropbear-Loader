@@ -117,6 +117,12 @@
     int autoSlot = 0;
     int autoBand = 0;
     std::unique_ptr<AutoLevelSnapshot> autoSnapshot;
+    // Restore only: paths and load counters captured by UnserializeState().
+    // The counters let the worker skip a target a newer user load replaced.
+    std::array<std::string, Dropbear::kNumBands> restoreModelPaths;
+    std::array<std::string, Dropbear::kNumIRFiles> restoreIRPaths;
+    std::array<int, Dropbear::kNumBands> restoreModelCounters{};
+    std::array<int, Dropbear::kNumIRFiles> restoreIRCounters{};
   };
 
 struct NamMatchState

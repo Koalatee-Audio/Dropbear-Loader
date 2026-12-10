@@ -337,13 +337,13 @@ private:
   void StepModel(int band, int direction);
   void LoadSharedIR(int slot);
   void StepIR(int slot, int direction);
-  void StageFile(int band, const char* path);
-  void StageSharedIR(int slot, const char* path);
+  void StageFile(int band, const char* path, bool preservePrevious = false);
+  void StageSharedIR(int slot, const char* path, bool preservePrevious = false);
   void ClearModel(int band);
   void ClearSharedIR(int slot);
   void LoadReverbIR();
   void StepReverbIR(int direction);
-  void StageReverbIR(const char* path);
+  void StageReverbIR(const char* path, bool preservePrevious = false);
   void ClearReverbIR();
   void ReportLoadError(const char* title, const std::string& message);
   void FlushPendingError();
@@ -539,6 +539,9 @@ private:
   bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain);
   void MatchThreadFn();
   void RunModelMatch(const MatchJob& job);
+  // Restore job: rebuild the FX runtime and reload the restored files on the
+  // worker, skipping any target superseded by a newer user load.
+  void RunRestore(const MatchJob& job);
   void RunIRMatch(const MatchJob& job);
   void RunReverbMatch(const MatchJob& job);
 
