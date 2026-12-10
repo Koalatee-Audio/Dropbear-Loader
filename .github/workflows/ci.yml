@@ -38,3 +38,28 @@ jobs:
       - name: Test
         shell: pwsh
         run: ./build/tests/Release/dropbear_loader_tests.exe
+
+  windows-x64-asan:
+    name: Windows x64 ASan (VS 2026)
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Initialize dependencies
+        shell: pwsh
+        run: ./scripts/setup.ps1
+
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset windows-x64-asan
+
+      - name: Build tests
+        shell: pwsh
+        run: cmake --build --preset asan --target dropbear_loader_tests
+
+      - name: Test
+        shell: pwsh
+        run: ./build-asan/tests/Debug/dropbear_loader_tests.exe

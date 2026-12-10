@@ -1,7 +1,7 @@
 #define PLUG_NAME "Dropbear Loader"
 #define PLUG_MFR "Koalatee Audio"
-#define PLUG_VERSION_HEX 0x00050001
-#define PLUG_VERSION_STR "0.5.1"
+#define PLUG_VERSION_HEX 0x00050009
+#define PLUG_VERSION_STR "0.5.9"
 #define PLUG_UNIQUE_ID 'DBLR'
 #define PLUG_MFR_ID 'KAUD'
 #define PLUG_URL_STR "https://github.com/Koalatee-Audio/Dropbear-Loader"
@@ -28,11 +28,14 @@
 #define PLUG_DOES_MPE 0
 #define PLUG_DOES_STATE_CHUNKS 1
 #define PLUG_HAS_UI 1
-#define PLUG_WIDTH 960
-#define PLUG_HEIGHT 796
+#define PLUG_WIDTH 1080
+// Height includes a clear gap between the CAB / ROOM row and the footer.
+#define PLUG_HEIGHT 848
 #define PLUG_FPS 60
 #define PLUG_SHARED_RESOURCES 0
-#define PLUG_HOST_RESIZE 0
+// Let the host resize/scale the editor (VST3 view resize in DAWs such as
+// Reaper). The layout is computed from the graphics bounds, so it adapts.
+#define PLUG_HOST_RESIZE 1
 
 #define VST3_SUBCATEGORY "Fx"
 #define VST3_TUID_COMPATIBILITY 0
@@ -47,13 +50,14 @@
 #define APP_SIGNAL_VECTOR_SIZE 64
 
 // IText uses DEFAULT_FONT for every style that does not name an icon font.
-// Bind that neutral ID to the bundled Space Mono Regular file in mLayoutFunc
+// Bind that neutral ID to the bundled IBM Plex Sans Medium file in mLayoutFunc
 // instead of relying on iPlug2's "Roboto-Regular" default, which has no
 // bundled font.
 #define DEFAULT_FONT "DropbearLoaderUIFont"
 
 #define SPACEMONO_FN "space-mono-regular.ttf"
 #define SPACEGROTESK_FN "space-grotesk-medium.ttf"
+#define IBMPLEXSANS_FN "ibm-plex-sans-medium.ttf"
 #define FONTAUDIO_FN "fontaudio.ttf"
 #define REMIXICON_FN "remixicon.ttf"
 #define DROPBEAR_LOGO_FN "dropbear-logo.png"

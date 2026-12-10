@@ -117,7 +117,7 @@ END
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
-IDI_ICON1               ICON                    "dropbear.ico"
+IDI_ICON1               ICON                    "dropbear-badge.ico"
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -125,8 +125,8 @@ IDI_ICON1               ICON                    "dropbear.ico"
 //
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,5,1,0
-PRODUCTVERSION 0,5,1,0
+FILEVERSION 0,5,9,0
+PRODUCTVERSION 0,5,9,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -141,8 +141,8 @@ BEGIN
     BEGIN
         BLOCK "040004e4"
         BEGIN
-            VALUE "FileVersion", "0.5.1"
-            VALUE "ProductVersion", "0.5.1"
+            VALUE "FileVersion", "0.5.9"
+            VALUE "ProductVersion", "0.5.9"
             VALUE "FileDescription", "Dropbear Loader"
             VALUE "InternalName", "DropbearLoader"
             VALUE "ProductName", "Dropbear Loader"
@@ -168,6 +168,7 @@ END
 #include "..\config.h"
 SPACEMONO_FN TTF SPACEMONO_FN
 SPACEGROTESK_FN TTF SPACEGROTESK_FN
+IBMPLEXSANS_FN TTF IBMPLEXSANS_FN
 FONTAUDIO_FN TTF FONTAUDIO_FN
 REMIXICON_FN TTF REMIXICON_FN
 DROPBEAR_LOGO_FN PNG DROPBEAR_LOGO_FN

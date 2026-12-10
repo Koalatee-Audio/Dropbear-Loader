@@ -8,18 +8,18 @@ Implementation and behavior notes for maintainers. The user-facing guide is in
 ### SPLIT
 
 ```text
-input -> gate -> input gain -> split mode (BW2 / LR2 / LR4)
-  +-- LP(low)  -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+
-  +-- HP(low) -> LP(high) -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+-> mix -> widen tap -> IR A/B blend -> trim -> output gain -> fold
-  +-- HP(low) -> HP(high) -> drive -> NAM -> match -> EQ -> band limit -> comp -> out level --+
+input -> gate -> input gain -> [after input gain, after IN meter: Global Pre FX] -> split mode (BW2 / LR2 / LR4)
+  +-- LP(low)  -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> band limit -> [Block Post FX] -> out level --+
+  +-- HP(low) -> LP(high) -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> band limit -> [Block Post FX] -> out level --+-> mix -> widen tap -> [Global Post FX, wet-only] -> IR A/B blend -> trim -> output gain -> fold
+  +-- HP(low) -> HP(high) -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> band limit -> [Block Post FX] -> out level --+
 ```
 
 ### AMP
 
 ```text
-input -> gate -> input gain -> +-> LEFT   -> drive -> NAM -> match -> EQ -> comp -> out level -> widen 1/2 -> IR -> OUT 1 / L
-                              +-> CENTER -> drive -> NAM -> match -> EQ -> comp -> out level -> no widen -> IR -> folded into L/R x0.5 (3 amps)
-                              +-> RIGHT  -> drive -> NAM -> match -> EQ -> comp -> out level -> widen full -> IR -> OUT 2 / R
+input -> gate -> input gain -> [Global Pre FX] -> +-> LEFT   -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> [Block Post FX] -> out level -> widen 1/2 -> [Global Post FX, wet-only] -> IR -> OUT 1 / L
+                              +-> CENTER -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> [Block Post FX] -> out level -> no widen -> [Global Post FX, wet-only] -> IR -> folded into L/R x0.5 (3 amps)
+                              +-> RIGHT  -> [Block Pre FX] -> drive -> NAM -> match -> EQ -> [Block Post FX] -> out level -> widen full -> [Global Post FX, wet-only] -> IR -> OUT 2 / R
   1 amp uses a single block copied to L/R; 2 amps use LEFT/RIGHT; 3 amps fold CENTER into both sides.
   Final stage (both topologies): folded L/R -> reverb IR (mono per side or true-stereo 2x2) -> HP/LP -> REVERB MATCH gain (or unity) -> IR TRIM -> dB send -> dry + wet -> OUT 1/2
 ```
@@ -31,6 +31,9 @@ output toggle decides whether the two processed sides reach outputs 1 and 2
 separately. Stereo input locks output to stereo. With both toggles off,
 connected inputs are summed and the single result is copied to every output,
 as in the original mono path.
+
+The full processing order is drawn in
+[`signal-chain.svg`](signal-chain.svg).
 
 ## Topology and panel behavior
 
@@ -83,33 +86,52 @@ as plugin delay compensation because one path always stays undelayed.
 
 ## Preset system
 
-The preset strip is in the top header and has the same height as the footer;
-the old main heading is gone. A new instance opens as **New Preset** with a
+The preset strip is in the top header (42 px) and sits slightly taller than the
+32 px footer; the old main heading is gone. A new instance opens as **New Preset** with a
 clean flag: loading or restoring state does not mark it changed, and `*` only
 appears for real edits. The flag clears when a value returns to its saved state.
 
 The previous arrow, single-row browser button and next arrow form one grouped
-segmented control centred on the editor, with blue enabled arrows and an
-uppercase bold name. Plain **save / save-as / trash** icons sit immediately to
-its right. They use Remix Icon's `save-3`, `file-copy` and `delete-bin` glyphs at
-the same 18 px size as the footer status icons, and grey out when disabled.
+segmented control centred on the editor, with blue enabled arrows and a
+regular-weight name. Plain **new / save / save-as** icons sit immediately to its
+left and **reset / rename / trash** to its right, each group with the same 10 px
+gutter and 3 px spacing, so the selector stays centred. They use Remix Icon's
+`file-add`, `save-3`, `file-copy`, `arrow-go-back`, `pencil` and `delete-bin`
+glyphs in 20 px square icon buttons that grey out when disabled.
 
 - Clicking the name opens the browser popup. Clicking a preset row loads it
-  immediately; double-clicking loads and closes the popup. There is no separate
-  highlight-then-load step.
+  immediately and closes the popup; clicking outside the panel closes it too.
+  The browser closes before the discard-changes confirmation, so cancelling
+  leaves the editor visible and the browser can be reopened. There is no
+  separate highlight-then-load step.
 - **Save** overwrites the loaded preset. For **New Preset** it opens the same
   naming dialog used by Save As, but starts with an empty name.
 - The copy icon is **Save As**. It writes current, possibly edited settings
-  under a new name in an existing folder and makes that preset active. It does
-  not create folders; use the folder-add row first. Names may be up to 255
-  Unicode code points. Invalid names are rejected inline and the dialog stays
-  open. An existing target name asks before being overwritten.
+  under a new name in an existing folder and makes that preset active. The
+  dialog has a preset-name field, a **Folder** label and a pick-list of existing
+  folders; the highlighted row is the selection. There is no free-text folder
+  entry, so a non-existent folder cannot be entered. The root is labelled
+  **All Presets**, matching the browser, and is always the default selection.
+  It does not create folders; use the folder-add row first. Names may be up to
+  255 Unicode code points. Invalid names are rejected inline and the dialog
+  stays open. An existing target name asks before being overwritten.
+- The header **New** starts a factory-fresh, unnamed preset: every parameter
+  returns to its default, all models and IRs are unloaded, the loaded identity
+  is cleared and the preset is clean. It replays a state chunk captured at
+  construction, before any host restore. With unsaved changes it asks the same
+  discard confirmation as switching presets, and is disabled at a clean,
+  unmodified **New Preset**.
+- The header **Reset** discards unsaved edits by reloading the loaded preset's
+  `.dlpreset` file. It is enabled only while the preset is modified (`*`) and
+  asks the same discard confirmation. The header **Rename** pencil opens the
+  same rename dialog as a browser row for the loaded preset; it is disabled for
+  **New Preset**.
 - The pencil on a preset row opens a rename dialog. It moves the preset to a new
   name in the same folder and updates the loaded identity without touching
-  settings or state. The pencil and trash on a folder row rename or delete that
-  folder; renaming moves its preset files, and deleting removes everything in
-  it. A preset's folder and name come from its file path, not from data stored
-  inside the `.dlpreset` file.
+  settings or state. The dialog labels the root folder **All Presets**. The
+  pencil and trash on a folder row rename or delete that folder; renaming moves
+  its preset files, and deleting removes everything in it. A preset's folder and
+  name come from its file path, not from data stored inside the `.dlpreset` file.
 - Each preset row has a trash icon that deletes the preset after confirmation,
   and the header **Trash** deletes the loaded preset. Confirmation warns when
   the target is the loaded preset with unsaved changes.
@@ -122,8 +144,8 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 - Presets are shared by APP and VST3 in `%LOCALAPPDATA%\Dropbear Loader\Presets`
   on Windows, with one `.dlpreset` file per preset. The arrows step only through
   the loaded preset's folder and are disabled when it has no sibling.
-  Confirmation dialogs guard leaving a changed preset, deleting a preset and
-  deleting a folder.
+  Confirmation dialogs guard leaving a changed preset, starting a new preset,
+  resetting a changed preset, deleting a preset and deleting a folder.
 
 ## Model loading and gain matching
 
@@ -133,10 +155,12 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 - The **<** and **>** buttons load the previous or next `.nam` file in the
   loaded model's folder, wrapping around. They are disabled when the band is
   inactive, has no model, or the folder has only one `.nam` file.
-- The close-circle icon between the strip and the settings cog unloads the
-  model. The cog opens that model's settings once a model is loaded. The status
-  line under the button shows gain-match status plus **LITE** and **NO IR** as
-  applicable.
+- The trashcan icon between the strip and the settings cog unloads the
+  model. The cog opens that model's settings once a model is loaded; the
+  per-block **FULL/LITE** selector is gone. Model size is one global switch
+  (**NAM MODE** **FULL/LITE** in the footer) shared by all three blocks, so a
+  preset can never be partly LITE. The status line under the button shows gain-match
+  status plus **LITE** and **NO IR** as applicable.
 - NAM capture-level metadata is not used. Input level is staged with each
   band's **Drive** and **Out Level**; use the footer's **NAM** output match
   switch with the gain and output controls to set the final level.
@@ -169,11 +193,11 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   mode it applies low-pass and high-pass at the low crossover. One-band mode
   applies no filter. Compensation bells restore the chosen alignment's summed
   response as described above.
-- Per-band **POST COMP** sits directly under **BYPASS IR** in the right-hand
-  button column. Clicking the label enables/disables the stage; the small cog
-  opens **Amount**, **Attack**, **Release**, **Ratio** and **Mix**. The cog is
-  dimmed while the compressor is off. Keeping those dials in the pop-up saves a
-  full strip of panel height.
+- The compressor is now the **Compressor** effect, a node you add to a block's
+  **POST FX** (or any other) chain from the FX pedal board (see "Effect chains").
+  There is no separate POST COMP button, parameter or dialog any more; the
+  controls live on the pedal. Chains start empty and disabled, so no compressor
+  runs until you add one.
 - The compressor sits after the model, match, EQ and band limit, but before the
   band level and sum, so each band can be tamed independently before the shared
   IR. The detector is a 10 ms RMS follower with dB-domain attack/release
@@ -182,10 +206,10 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   down to -36 dB and raises makeup gain to hold a -18 dBFS RMS signal within
   roughly 0.7 dB across the sweep. It behaves the same at any **Mix** setting.
   Makeup is limited to +18 dB and only applied to the wet path.
-- Defaults are 4:1, 3 ms attack, 600 ms release and 100 % wet. **Amount**
+- Pedal defaults are 4:1, 3 ms attack, 600 ms release and 100 % wet. **Amount**
   defaults to 60 %, putting the threshold near -24 dB with about +4.5 dB
   makeup, a useful starting point for tightening the low end of a five-string
-  bass. Every band's compressor starts off.
+  bass.
 
 ## Shared IRs and final reverb
 
@@ -199,7 +223,7 @@ the same 18 px size as the footer status icons, and grey out when disabled.
 - Slot buttons turn blue and show the loaded filename, or stay dark with **LOAD
   IR A** / **LOAD IR B**. The arrow buttons load the previous or next `.wav` in
   the same folder, wrapping around, and are disabled until the slot has an IR
-  and the folder has more than one `.wav`. The close-circle unloads the slot.
+  and the folder has more than one `.wav`. The trashcan unloads the slot.
   Clicking a loaded slot's button opens the file dialog in that IR's folder.
 - With only one slot loaded, that IR runs at full level regardless of the mix.
   Both loaded IRs keep processing while a mix moves, so convolution state stays
@@ -212,15 +236,22 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   and its gain are swapped in together. The label shows `gain matching...`, then
   the measured correction (for example `match -4.2 dB`). It applies only to IR
   A/B, not to the reverb IR.
-- The separate **REVERB** block sits directly under the IR block and runs
-  after the output fold, so it sees the finished stereo pair just before the
-  host outputs and output meter. Load a mono or stereo `.wav` with **LOAD REVERB
-  IR**; the filename turns blue when loaded.
+- **CAB** and **ROOM** now share one row: the cabinet IR panel takes the left
+  two thirds (dials on the left, the two stacked IR loaders on the right) and the
+  final **ROOM** reverb takes the right third (a 2×2 dial grid above one IR row).
+  The **ROOM** block still runs after the output fold, so it sees the finished
+  stereo pair just before the host outputs and output meter. Load a mono or
+  stereo `.wav` with **ROOM REVERB IR**; the filename turns blue when loaded.
+- The IR A/B mix dials share one centred three-slot span inside the CAB panel:
+  **MIX** alone in mono routing, a centred **L MIX** / **R MIX** pair in stereo
+  or two-amp routing, and **L MIX** / **C MIX** / **R MIX** in three-amp routing.
+  A single loaded IR always runs at full level, so the dials are disabled until
+  both slots hold an IR.
 - A mono reverb IR runs independently on L and R. A stereo IR is a true stereo
   2×2 reverb: each final input feeds both IR outputs through its own convolution
   state, and matching outputs are summed. The status line marks stereo files
   with `STEREO`. Arrows step through other `.wav` files in the same folder and
-  the close-circle unloads it. The file is staged to every internal path.
+  the trashcan unloads it. The file is staged to every internal path.
 - **REVERB** is a separate toggle in the footer's **OUTPUT MATCH** group, on by
   default. It measures the reverb IR even while off, so switching it back on is
   immediate. ON applies the measured gain; OFF uses raw unity gain. **IR TRIM**
@@ -230,7 +261,7 @@ the same 18 px size as the footer status icons, and grey out when disabled.
   decorrelated L/R pink-noise-like references at -12 dBFS RMS for 3 s, plus a
   fixed 8 s of silence so the full tail is always included. Mono IRs process L
   and R independently; stereo IRs use the full true-stereo 2×2 matrix. The
-  measurement uses BS.1770-style K-weighted, gated loudness; stereo channels
+  measurement uses ITU-R BS.1770 K-weighted, gated loudness; stereo channels
   are combined as power (`L² + R²`), never a sample sum that could cancel. The
   target is the reference loudness minus 12 LU, with the correction clamped to
   ±24 dB and reduced further when a 4× interpolated
@@ -266,11 +297,13 @@ compose with the footer's **OUTPUT MATCH** switches: matches normalise each
 loaded file once, auto level re-normalises the knob tweaks on top.
 
 - Buttons: one per block next to **OUT LEVEL**, one next to **IR OUT**, one
-  next to **REVERB OUT** and one next to the main **OUTPUT**. A running
-  measurement lights the button blue and disables it until the result lands.
+  next to **REVERB OUT**, one next to the main **OUTPUT** and one beside the
+  **FX OUT** readout in the pedal-board popup header. A running measurement
+  lights the button blue and disables it until the result lands.
   A band button is disabled while its panel is inactive; the IR button waits
-  for pending A/B matches, the reverb button for a pending reverb match, and
-  the OUTPUT button for any pending model/IR match.
+  for pending A/B matches, the reverb button for a pending reverb match, the
+  OUTPUT button for any pending model/IR match, and the FX-chain button is only
+  available while its popup is open.
 - Clicks capture a frozen `AutoLevelSnapshot` (routing, every dial, loaded
   paths and published match gains) and queue a job on the existing match
   thread. A second click supersedes the running job via a per-slot generation
@@ -278,7 +311,8 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   value is applied on the UI thread from `OnIdle()` through
   `SetParameterValue()` and marks the preset dirty.
 - **OUT LEVEL**: renders the training sweep twice through a private copy of
-  the block (drive, model, NAM match gain, NAM EQ, band limit, post comp),
+  the block (drive, model, NAM match gain, NAM EQ, band limit; effect-chain
+  nodes are intentionally not modelled offline),
   once with the current settings and once with the block defaults (Drive 0 dB,
   flat EQ, comp off but its parameters kept, exactly like the audio path's
   disabled state). OUT LEVEL lands on the absolute value that restores the
@@ -324,13 +358,25 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   and EQ. This target is absolute, not relative to the current dial; the gate
   sits before INPUT and is not part of the measurement. Snapped to the dial
   grid and clamped to the ±48 dB dial range.
+- **FX OUT**: renders the decorrelated stereo pink-noise reference plus the
+  fixed 8 s tail twice through a private copy of the pedal board's effect chain
+  - once with the chain running and once with it bypassed (dry) - and sets the
+  chain's output gain from the gated-loudness difference, so a chain that adds
+  energy lands at a negative dB value and an unchanged chain snaps back to
+  0.0 dB. The long tail means time-based effects (delays, reverbs) are counted
+  in full instead of being cut off, and gated loudness keeps a long decay from
+  inflating the measured level. Unlike the other renders this one does model
+  the FX nodes offline; IR Reverb nodes are transparent because no WAV is
+  decoded into the private copy. The result is applied to the chain
+  description (no `EParam`) via `SetFxChainOutputGain()`, snapped to the 0.1 dB
+  grid and clamped to ±24 dB.
 - Band and IR measurements use the same mono sweep and 0.25 s tail as
   `DspUtils::MeasureSweepGain`; NAM and CAB matching remain mono by nature.
-  Reverb auto level and matching use decorrelated stereo pink references and
-  gated loudness, while the whole-chain measurement uses that stereo reference
-  with broadband power so it follows the meters' RMS reference. Failures (a
-  model or IR that cannot be re-loaded, an ungated loudness) show the shared
-  error dialog and leave the dial untouched.
+  Reverb and FX-chain auto level use the decorrelated stereo pink reference
+  with gated loudness, while the whole-chain measurement uses that stereo
+  reference with broadband power so it follows the meters' RMS reference.
+  Failures (a model or IR that cannot be re-loaded, an ungated loudness) show
+  the shared error dialog and leave the dial untouched.
 
 ## Meters and gate
 
@@ -363,30 +409,37 @@ loaded file once, auto level re-normalises the knob tweaks on top.
 
 ## State format and compatibility
 
-- Model/IR paths and all parameters are saved in plugin state. The chunk is
-  `DBLR` version 2: a magic value, version, exactly one double per current
-  parameter (81 params), three model paths and three IR paths (A, B and final
-  reverb).
-- This includes stereo routing/mix params, per-path L/C/R mixes, per-IR
-  `IR A dB` / `IR B dB` trims, the reverb dB send, `IR TRIM`, the `REVERB MATCH`
-  flag, reverb filter corners, crossover alignment selector, SPLIT/AMP mode, amp
-  count, first-entry amp-mix flag and mono-input widening enable/delay.
+- Plugin state is a `DBLR`-magic chunk at **version 3** - a clean pre-release
+  baseline with **no migration**. It stores a fixed 62-double parameter block,
+  three model paths and three IR paths (A, B and the final reverb), followed by
+  all 24 effect chains (Global Pre/Post per path and Block Pre/Post per band/path).
+- The 62-double block is every `EParams` value, including `kBpm`. The old
+  per-band compressor controls were removed entirely (the compressor is now a
+  `Compressor` effect node), and effect-chain node parameters are stored inside
+  the chain bytes, not in the parameter block.
+- Because the project is pre-release with a single user, all earlier development
+  chunks (the previous v1–v4 formats) are **rejected**, not migrated. Presets
+  must be re-saved from this build; a one-off backup of the old presets lives
+  under `.agent/temp/effect-integration/`. Adding or reordering effect types,
+  or changing the parameter block, requires a `kStateVersion` bump.
+- Only an exact `kStateVersion` match is accepted.
+  Wrong magic, unsupported version, wrong parameter count, unknown
+  effect type or truncated chunk is ignored: current plugin state is retained
+  rather than reset to defaults. `APLG` state and stored preset folder/name
+  strings are rejected. Measured reverb gains are never stored and are
+  recomputed on load.
+- The payload ends with an optional layout tag (`LAYO` magic, parameter count,
+  24-chain count). This build writes it and verifies it when present, so a
+  mismatched build is rejected instead of silently reinterpreting the chain
+  bytes; older v3 chunks and host payloads with trailing data still load.
+  Effect type ids and enum ids are validated, never clamped into a different
+  effect.
+- Preset files are capped at 8 MB on read. Names count UTF-16 units (255 max)
+  and the full preset path must leave room for the atomic-save temp suffix
+  inside Windows' `MAX_PATH`.
 - Preset folder/name are not stored in state or `.dlpreset` files. Host state
   restores a plain **New Preset** identity; a loaded preset gets its identity
   from the file path.
-- The `EParams` numeric order is fixed by the current state format; changing it
-  requires a `kStateVersion` bump. `kReverbLevelDb` deliberately keeps the old
-  `kReverbIRMix` slot (index 76); `IR TRIM` and `REVERB MATCH` append at 79 and
-  80.
-- v1 chunks (79 params) are migrated on read: the old 0–100 % reverb level maps
-  linearly to -60…0 dB below 50 % and 0…+12 dB above it, so 0 % becomes -60 dB,
-  50 % becomes 0 dB and 100 % becomes +12 dB. `IR TRIM` becomes 0 dB and
-  `REVERB MATCH` becomes on. All other params and paths carry over unchanged.
-  Measured reverb gains are never stored and are recomputed on load.
-- `kMinMigratableVersion == 1`. Older development chunks, `APLG` state and
-  stored preset folder/name strings are deliberately rejected.
-- A wrong magic, unsupported version, wrong parameter count or truncated chunk
-  is ignored: current plugin state is retained rather than reset to defaults.
 - User-facing name and plugin IDs are **Dropbear Loader**, `DBLR` and `KAUD`.
   The state magic matches the plugin ID (`DBLR`), and preset files use
   `.dlpreset` instead of the old AudioPlugin `.apreset`.
@@ -406,6 +459,16 @@ loaded file once, auto level re-normalises the knob tweaks on top.
 - Cabinet IRs are parsed on the UI thread when CAB output matching is off, or by
   the matching thread when it is on. The reverb IR is always handled by the
   matching thread. The audio thread never blocks waiting for a load.
+- A preset or host restore performs no DSP construction or file I/O on the
+  caller thread: it parses the chunk, publishes the restored paths and chain
+  descriptions, then queues the FX runtime rebuild and the model/IR loads on
+  the matching thread. Load counters make a newer user load win over a stale
+  restore.
+- FX chain edits and NAM model/IR swaps are handed to the audio thread through
+  lock-free queues (`FxHandoff.h`): the callback swaps owning pointers only,
+  and the replaced DSP is retired to the message thread for destruction. NAM
+  FULL/LITE slimming rebuilds the model on the UI thread through a shared model
+  snapshot, never in the callback.
 - NAM models and IRs whose sample rate differs from the host rate are resampled
   internally. The maximum resampler latency across active model and IR stages
   is reported to the host with `SetLatency()`. Bands are not delayed to match
@@ -423,53 +486,265 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   stream to plugin code. The VST3 has no on-screen readout and reports only the
   DSP resampler delay to the host.
 
+## Effect chains
+
+There is an ordered effect chain for every signal location: Global **Pre** and
+**Post** (one per path) and per-block **Pre** and **Post** (one per band/path) -
+24 chain instances in total. Placement in the signal flow is fixed (Global Pre
+after input gain/IN meter, Global Post wet-only before IR, Block Pre before
+drive, Block Post after EQ/band-limit before out level/fade); the *order of
+effects inside each chain* is free.
+
+- The framework lives in `EffectChain.h` plus the `effects/` folder. Each effect
+  module owns its parameters and DSP: `effects/CompressorEffect.h` (wraps
+  `BandCompressor`) and `effects/ConvolutionReverbEffect.h` (streaming FIR
+  convolution). Every effect implements the `IEffect` interface
+  (`Reset`/`Flush`/`Process`) and `Process()` takes one or more audio signals,
+  so a chain can route mono, stereo or parallel paths through any effect.
+- `EffectNode` is a `std::variant` of effect parameter structs. `EffectChain`
+  pairs the serializable description (`EffectChainDescription`: enabled, node
+  list, output gain) with the polymorphic runtime instances. The UI owns the
+  descriptions (`mFxDescriptions`), the audio thread owns the runtime graph
+  (`mGlobalPre/Post`, `mBlockPre/Post`) exclusively, and edits cross through a
+  staged command queue (`FxHandoff.h`): the UI builds replacement chains
+  off-thread, the audio thread only swaps owning pointers at the start of the
+  callback, and retired DSP is destroyed on the message thread.
+  `SyncNodesToRuntime()` rebuilds instances after structural changes (clearing
+  DSP state), while `SyncParamsToRuntime()` only refreshes parameter values so
+  detector/tail state survives per-block updates.
+- All chains start disabled. Available effect types (in `AvailableEffects()`),
+  grouped by the pedal-board categories:
+  - **Dynamics**: **Compressor** (wraps `BandCompressor`), **Opto Compressor**
+    (slow fixed 3:1 leveling with AMOUNT/RELEASE/MIX) and **FET Compressor**
+    (INPUT-driven fast peak compression with ATTACK/RELEASE/RATIO/MIX).
+  - **Drive**: **Overdrive**, **Distortion**, **Fuzz** (asymmetric clip with a
+    sputter **GATE**), **Bass Overdrive**, **Saturation** (TAPE / TUBE / DIODE /
+    CONSOLE model selector) and **Bass Saturation**. They share
+    `effects/DriveDsp.h`: input gain, shaper, tone low-pass, DC blocker,
+    dry/wet mix and output level. Deliberately no oversampling.
+  - **Modulation**: **Chorus**, **Phaser** (4/6/8/12 stages), **Tremolo**
+    (SINE / TRI / SQUARE shape, MONO / PAN stereo), **Envelope Filter**
+    (UP / DOWN), **Bass Chorus** (chorus on the high band only) and **Octaver**
+    (granular octave-down voice plus a rectified octave-up voice).
+  - **Delay**: **Digital Delay**, **Tempo Digital Delay**, **Analog Delay**
+    (darkened repeats), **Tape Delay** (wow plus band-limited repeats) and
+    **Slapback**. They share the `SimpleDelayLine` core in
+    `DigitalDelayEffect.h`; the variants add a tone filter in the feedback path.
+  - **Reverb**: **Reverb** (basic; **MODE** Spring / Hall / Plate / Room /
+    Chamber plus a **REVERB** amount added to the dry signal), **IR Reverb**
+    (convolution) and **Shimmer** (octave-up stage in the comb feedback, so the
+    tail climbs in pitch).
+  - **EQ**: **Bass Preamp** (low shelf, mid bell, high shelf, soft clip and
+    output trim), **Graphic EQ** (100 Hz / 300 Hz / 1 kHz / 3 kHz / 8 kHz plus
+    **LEVEL**).
+  **Digital Delay** is a simple stereo/multi-buffer delay with **MIX** (dry/wet), **FEEDBACK** and **TIME** (1–3000 ms). **Tempo Digital Delay** uses the app/host BPM: **MIX** (dry/wet), **FEEDBACK** and **SUBDIVISION** (`1/4, 1/8, 1/8D, 1/8T, 1/16`), with delay time computed from `SetTempo(bpm)` pushed each audio block.
+  **IR Reverb** performs genuine streaming FIR convolution from a WAV
+  impulse response held in the node's `irPath`; the always-on-screen final Reverb
+  IR stage remains a separate post-amp room simulation. An IR Reverb node
+  with no IR is fully transparent (dry). IR samples are decoded on the UI
+  thread (`ConvolutionIRLoader.h`) into the replacement chain before it is
+  handed to the audio thread; the WAV is linearly resampled to the host rate
+  when necessary.
+- Each `EffectChain` carries a per-chain **FX OUT** gain (dB, -24..+24), applied
+  at the end of `EffectChain::Process()` with a short one-pole ramp so dial moves
+  do not zipper. A bypassed chain applies no gain. The gain is edited from the
+  popup header readout (drag / wheel / click-to-type / double-click reset) and
+  can be normalized with its magic-wand button (see **Auto level**).
+- Chain state is serialized in v3: per chain `enabled`, output gain (dB), node
+  count, then type id + per-effect params (IR Reverb also stores its IR path;
+  delay params store ms/levels/subdivision; Basic Reverb stores mode + reverb).
+  Effect type ids are stable and append-only: `Compressor = 1`,
+  `ConvolutionReverb = 2`, `DigitalDelay = 3`, `TempoDigitalDelay = 4`,
+  `BasicReverb = 5`, then the packs: `Overdrive = 6`, `Distortion = 7`,
+  `Fuzz = 8`, `BassOverdrive = 9`, `Saturation = 10`, `BassSaturation = 11`,
+  `Chorus = 12`, `Phaser = 13`, `Tremolo = 14`, `EnvelopeFilter = 15`,
+  `AnalogDelay = 16`, `TapeDelay = 17`, `Slapback = 18`, `Octaver = 19`,
+  `BassChorus = 20`, `BassPreamp = 21`, `OptoCompressor = 22`,
+  `FetCompressor = 23`, `ShimmerReverb = 24`, `GraphicEq = 25`
+  (see `effects/IEffect.h`). There is no
+  migration: older chunks are rejected and presets must be re-saved.
+- UI: per-block **PRE FX** / **POST FX** and the section-strip **PRE FX** /
+  **POST FX** (global chains) split buttons toggle a chain on/off (primary colour
+  when active) and their cog
+  opens a shared **FX pedal board** (`FxPedalBoardControl.h`). Each effect node is
+  drawn as a short guitar-stompbox enclosure - a dark tinted body with near-white
+  name/labels drawn directly on the body and pointer knobs, an LED + footswitch
+  (node bypass), a bare white trash icon in the top-right corner and bare caret
+  icons on the left/right edges for reordering. There is no accent strip or
+  separate action row; pedal text uses the shared `UiFont` small-control sizes
+  (`UiFont.h`). The header's top-right strip holds the **FX OUT** dB readout and
+  its magic auto-level button, left of the close button.
+  A single pedal-sized **+** slot (front and end) opens an **ADD EFFECT** modal
+  (`FxEffectPickerPopupControl` in `UiEffectPickerPopup.h`), attached as an extra layer
+  above the pedal board and laid out like the presets browser: a fixed,
+  non-scrolling column of all six categories on the left (Delay / Drive /
+  Dynamics / EQ / Modulation / Reverb, alphabetical; empty categories greyed but
+  still present) and a scrollable column listing the selected category's effects
+  on the right, sorted by display name. Categories and display names live on the
+  effect classes; the picker is built from `AvailableEffects()`. The front slot
+  inserts at the chain start, the end slot appends. Knobs respond to vertical
+  drag, wheel and double-click (reset); the IR Reverb (Convolution Reverb) pedal has a LOAD IR strip. Knob specs that
+  carry a choices table (MODEL, STAGES, SHAPE, STEREO, RATIO, DIRECTION) draw as full-width split rows stacked above
+  the footswitch instead of dials; Tremolo's SHAPE and STEREO take the two rows. The cog is inert while a chain is disabled (the left toggle enables it first). Adding a pedal implicitly enables the chain.
+- Pedal enclosures resolve a per-pedal `FxPedalTheme` (`FxPedalTheme.h`): each
+  pedal draws its body, accent, text, knobs and LED from its own theme, so
+  light and dark pedals coexist on one board. The palette is generated from the
+  effect type: accents walk the hue wheel from the app's blue accent with the
+  golden angle (one distinct colour per pedal), bodies are deep or pastel tints
+  of that hue, and a stable type-keyed hash gives a roughly 40% light / 60%
+  dark mix. `PedalThemeFor()` is the single place where a pedal's look is
+  resolved.
+- What the choice selectors mean: **Saturation MODEL** picks the transfer curve
+  (TAPE = rounded tanh with a touch of head-bump asymmetry, TUBE = asymmetric
+  soft clip with even harmonics, DIODE = soft-knee `x/(1+|x|)` grit, CONSOLE =
+  very soft cubic saturation); **Phaser STAGES** is the allpass stage count
+  (4/6/8/12, a pair of stages per notch, so more stages = more notches and a
+  denser swirl); **Tremolo SHAPE** is the LFO waveform (SINE smooth, TRI linear,
+  SQUARE chop) and **STEREO** MONO/PAN (PAN runs the two sides in opposite
+  phase); **Envelope Filter DIRECTION** UP opens the band-pass as you play
+  louder, DOWN closes it (reverse wah); **FET Compressor RATIO** is the
+  compression ratio.
+- Chain edits are staged on the UI thread (`FxPendingEdit`) and applied at the top
+  of `ProcessBlock()` so runtime effects/node vectors are never mutated by the UI
+  thread mid-block. WAV decoding happens on the UI thread; only the decoded
+  samples are handed to the audio thread. A pedal board edit is mirrored across
+  all three DSP paths of its chain group.
+
+## Tempo (BPM)
+
+- A **BPM** control sits at the far right of the footer, after **OUTPUT MATCH**:
+  a Fontaudio metronome glyph followed by a borderless black click-to-edit text
+  box just wide enough for three digits. In plugin builds it shows the host
+  tempo (`GetTempo()`) and is read-only; in standalone builds clicking the box
+  opens a text entry that writes the `kBpm` parameter (20–300 BPM, default 120),
+  which is stored in state.
+- `ProcessBlock()` publishes the effective tempo once per block to the atomic
+  `mCurrentBpm` (via `CurrentBpm()`), pushes it into every `EffectChain` with
+  `SetTempo(...)`, and tempo-synced effects (currently **Tempo Digital Delay**)
+  read it.
+
 ## UI implementation notes
 
 - The top header strip puts the Dropbear emblem and the all-caps
   **DROPBEAR LOADER** wordmark at the left edge. The emblem is the committed
   `dropbear-logo.png` / `dropbear-logo@2x.png` pair embedded as `PNG`
   resources; the centred preset group and the standalone settings cog keep
-  their existing positions.
-- The full-width main-screen footer sits on a slightly darker strip and has
-  three columns. Standalone CPU and latency readouts are left-aligned at the
-  left edge as Remix processor and timer icons. The centred column holds the
-  **BAND SPLIT** label and method strip together with the **BAND LIMIT** flag
-  button. The right column holds the **OUTPUT MATCH** label and its independent
-  **NAM** / **CAB** / **REVERB** toggle segments as one block aligned to the
-  right edge.
-- Meter styling is panel-neutral: grey-blue RMS matches knob rings, white peak
-  matches knob dots, the ideal band is muted accent and the >0 dBFS zone is
-  muted red. `MONO` captions under OUTPUT use normal white text because MONO is
-  an active mode, not a disabled state.
-- The generated icon headers are kept complete so upcoming UI changes can use
-  additional glyphs without regenerating them.
-- Text uses the bundled Space Mono Regular font, registered under iPlug2's
-  default `IText` font ID. The header wordmark uses Space Grotesk Medium,
-  registered as `SpaceGrotesk`. The fontaudio and Remix Icon glyph fonts are
+  their existing positions. The left icon group sits between the wordmark and
+  the centred selector without overlapping either.
+- The full-width main-screen footer sits on a slightly darker 32 px strip. From
+  left to right: standalone CPU and latency readouts (Remix processor/timer
+  icons), the **OUTPUT MATCH** label and its independent **NAM** / **CAB** /
+  **REVERB** toggle segments (narrowed to fit), and a compact borderless
+  metronome **BPM** text box at the far right. Every footer control uses the
+  shared `kControlHeight` (24 px), centred with a 4 px inset; tab/segment labels
+  are vertically centred too.
+- `kControlHeight` (24 px) is the single height for all button-like controls:
+  top-row GATE / MONO-STEREO / OUTPUT / AMP-SPLIT / band-count selectors, the
+  per-block MUTE/SOLO/BYPASS/PRE/POST flags, the section PRE/POST FX buttons and
+  every footer group. These controls are independent `IControl` subclasses (only
+  the tab selectors share iPlug2's `IVTabSwitchControl`), so their size comes
+  entirely from the `IRECT` passed at construction - hence the shared constant.
+- Three labelled section strips organise the editor: **GLOBAL** above the input
+  meter / main knob row, **AMPS / BANDS** above the three NAM blocks (with
+  **PRE FX**, **POST FX**, **BAND SPLIT**, **BAND LIMIT** and the global
+  **NAM MODE** **FULL/LITE** switch after the caption), and **CABS** / **ROOM**
+  above the combined cabinet/reverb row (with **POST FX** after the CABS
+  caption). Every strip uses `kControlHeight` controls centred in a 28 px row.
+  The **AMP / SPLIT** and `1/2/3` selectors stay in the top control band under
+  the crossover knobs, between **GATE** and **OUTPUT**.
+- The default editor size is 1080x848, which is also the minimum: the layout is
+  fixed-pixel, so smaller host windows are not offered. Larger bounds re-run
+  the layout to fill them.
+- The header strip centres the wordmark, the preset selector, the preset action
+  icons and the settings icon on one mid-line. `DrawBitmap` only clips a bitmap to
+  the destination rect without scaling it, so the 24x24 (48x48 @2x) emblem is
+  drawn with `DrawFittedBitmap` into a 20 px box; otherwise its right/bottom edge
+  is cut off. The wordmark uses `EVAlign::Middle` with a 2 px downward optical
+  nudge so its ink bottom lines up with the icon buttons' bottom edge.
+- Custom button frames use `FramedButtonRect()` in `UiStyle.h`: a 1 px stroke
+  is centred on its path, so drawing it on the full control rect spills outside
+  and makes the button look ~2 px taller than iPlug2's vector tab switches (which
+  inset their handle by half the frame thickness in
+  `IVectorBase::GetAdjustedHandleBounds`). The helper insets the frame rect by
+  half the stroke so every button family - GATE, MONO/STEREO, PRE/POST FX, BAND
+  SPLIT, BAND LIMIT, OUTPUT MATCH, NAM MODE - has exactly the shared 24 px
+  visual height.
+- Text uses the bundled IBM Plex Sans Medium font under iPlug2's default `IText`
+  font ID: open counters, clear letterforms and a medium stem weight stay legible
+  at a distance, unlike the monospace Space Mono Regular it replaced. IBM Plex
+  Sans is also registered as `IBMPlexSans`; Space Mono remains registered as
+  `SpaceMono` for tabular readouts and the wordmark uses `SpaceGrotesk`. All sizes
+  come from the shared `UiFont` scale in `UiFont.h` (flag 14, value 15, label
+  16, header 23, popup title 19 px). The fontaudio and Remix Icon glyph fonts are
   bundled too. The internal font ID is `DropbearLoaderUIFont`.
-- `docs/band-split-topology.svg` is not embedded in the README: it does not
-  fully render and its details are expected to change.
 
 ## Project layout and build internals
 
 ```text
-CMakeLists.txt                 Root CMake project (3.21+)
-CMakePresets.json              Windows x64 presets for VS 2022 and VS 2026
+CMakeLists.txt                 Root CMake project (3.21+) with the optional DROPBEAR_ASAN build
+CMakePresets.json              Windows x64 presets for VS 2022/VS 2026 and the ASan test build
 src/DropbearLoader/
   config.h                     Plugin metadata and UI constants
-  DropbearLoader.h/.cpp          Plugin, parameters, UI, state
-  StateFormat.h                DBLR v2 state layout, migration and validation helpers
-  PresetManager.h              Shared named-preset folder/file storage
-  UiControls.h                 Meters, flag buttons, preset header and manager popups
+  DropbearLoader.h             Plugin shell: parameters, control tags, method declarations
+  DropbearConstants.h          Fixed topology counts shared by the shell and state structs
+  AudioBuffers.h               Audio-thread scratch buffers and meter senders
+  EditorControls.h             Editor control pointers and UI-only state
+  FxRuntimeState.h             FxChainScope, FxCommand, FX handoff + UI description mirror
+  NamMatchState.h              Model/IR identity, match jobs/worker and auto-level state
+  PresetSessionState.h         Preset identity, dirty snapshot and callback lifetime guard
+  DropbearLoader.cpp           Plugin core: audio path, parameter handling, lifetime
+  DropbearLoaderUi.cpp         Editor layout builders (EditorRects + per-section builds)
+  DropbearLoaderState.cpp      State (de)serialization (host chunks + presets)
+  DropbearLoaderFx.cpp         FX-chain ownership glue and staged edits
+  DropbearLoaderMatch.cpp      Offline model/IR gain matching
+  DropbearLoaderAutoLevel.cpp  Per-section auto-level renders
+  DropbearLoaderPresets.cpp    Preset identity, dirty tracking and file management
+  DropbearLoaderApp.cpp        Standalone hooks: window chrome, CPU/latency, tempo, UI attach
+  DropbearLoaderInternal.h     Param-index tables + small helpers shared by the split TUs
+  MatchConstants.h             Offline match block size / gain limits shared across TUs
+  ConvolutionIRLoader.h        Shared WAV IR decode + resample helper
+  StateFormat.h                DBLR v3 state layout (no migration) and validation helpers
+  EffectChain.h                Effect nodes, chain container and effect factory
+  FxHandoff.h                  Lock-free SPSC ring + staged producer queue
+  FxPedalModel.h               Umbrella: pedal theme, effect catalog and node params
+  FxPedalTheme.h               Pedal-board colours and per-effect pedal themes
+  FxEffectCatalog.h            Effect catalog, knob specs and effect titles
+  FxNodeParams.h/.cpp          Knob value read/write/format helpers
+  FxPedalBoardControl.h        FX pedal-board control (draw/edit a chain as pedals)
+  FxChainGainControl.h         Per-chain FX OUT readout for the pedal-board header
+  BpmControl.h                 Footer tempo control
+  GainRange.h                  Shared parameter range mapping
+  MeterMath.h                  Meter scale/latch maths
+  ReverbMix.h                  Shared IR mix-weight helpers
+  PresetManager.h              Named-preset folder/file storage
+  PresetList.h                 Preset list scroll/index maths and PresetItem
+  UiControls.h                 Umbrella for the UI headers below
+  UiStyle.h                    Shared UI palette, text styles and tokens
+  UiFont.h                     Shared typography scale (used by editor and pedals)
+  UiModal.h                    Modal popup chrome base and close geometry
+  UiEditorControls.h           Editor control widgets and control tag tables
+  UiMeterControl.h             Gain meter control and meter colours
+  UiStatusControl.h            CPU/latency status readout
+  UiButtons.h                  Flag/mode/split/action button family
+  UiSettingsPopup.h            Modal settings popup container
+  UiPresetControls.h           Preset icon button, nav split, text entry, list scrollbar
+  UiPresetPopups.h             Umbrella for the preset popup headers
+  UiPresetBrowserPopup.h       Preset browser popup
+  UiPresetSavePopup.h          Save As / save-copy popup
+  UiPresetRenamePopups.h       Rename preset/folder and new-folder dialogs
+  UiEffectPickerPopup.h        Add-effect picker popup
+  UiListingCache.h             Short-TTL directory listing cache
   DspUtils.h                   Shared coefficients, smoothing, SVF and sweep helpers
   ReverbStage.h                Final reverb high-pass/low-pass tone pair
   ReverbNormalizer.h           Offline reverb loudness and true-peak helper
   BandSplitter.h               BW2/LR2/LR4 splitter + alignment-aware band-limit filters
-  BandCompressor.h             Per-band feed-forward compressor
+  BandCompressor.h             Per-band feed-forward compressor DSP
   NamProcessor.h               NAM/IR loading, slimming and resampling wrapper
   ModelSweep.h                 Training-style sweep for offline model/IR matching
   ToneEq.h                     Per-model three-band EQ for model outputs
   NoiseGate.h                  Optional downward-expander noise gate
+  effects/                     One header per effect plus shared cores
+                               (IEffect.h, DriveDsp.h, DigitalDelayEffect.h, ...)
   IconsFontaudio.h             Generated fontaudio icon classes
   IconsFontRemix.h             Generated Remix Icon classes
   resources/                   Windows resources, fonts + logo PNGs
@@ -477,21 +752,29 @@ external/
   iPlug2/                      iPlug2 framework (submodule)
   NeuralAmpModelerCore/        NAM inference core (submodule)
 tests/
-  CMakeLists.txt               First-party DSP/state test target
-  test_main.cpp                DSP and state regression checks
+  CMakeLists.txt               First-party DSP/state/preset test target
+  test_harness.h               CHECK macros, failure counter and signal helpers
+  test_registry.h              Entry points of the split suites
+  test_main.cpp                Runs the suites
+  test_dsp.cpp                 DSP and effect-chain checks
+  test_presets.cpp             Preset naming, browsing and storage checks
+  test_state.cpp               State format checks
 scripts/setup.ps1              Dependency bootstrap script
 scripts/package-installer.ps1  Inno Setup packaging script
 installer/DropbearLoader.iss   Inno Setup script for the Windows x64 installer
 ```
-
 CMake target names are `DropbearLoader-app`, `DropbearLoader-vst3` and
 `dropbear_loader_tests`. Outputs are `build/out/DropbearLoader.exe`,
 `build/out/DropbearLoader.vst3` and
 `build/tests/Release/dropbear_loader_tests.exe`.
 
-The app and VST3 bundle embed `resources/dropbear.ico` as `IDI_ICON1`; the
-standalone host also applies it to the root window at runtime. After a Release
-build, `scripts/package-installer.ps1` invokes Inno Setup (6 or 7) and writes
+The app and VST3 bundle embed `resources/dropbear-badge.ico` as `IDI_ICON1`;
+the standalone host also applies it to the root window at runtime, and the
+installer uses the same badge via `SetupIconFile`. The badge is a theme-neutral
+dark rounded tile behind the white moon, legible on both light and dark
+taskbars. `WizardStyle=modern dynamic` makes the installer follow the Windows
+light/dark setting, which requires Inno Setup 6.6 or later. After a Release
+build, `scripts/package-installer.ps1` invokes Inno Setup (6.6+ or 7) and writes
 `build/installer/DropbearLoader-<version>-win-x64-setup.exe`. The installer lets
 the user choose the app folder and the VST3 folder, and its uninstaller can
 optionally delete `%LOCALAPPDATA%\Dropbear Loader` (presets and settings).
@@ -499,8 +782,4 @@ optionally delete `%LOCALAPPDATA%\Dropbear Loader` (presets and settings).
 The repository URL is
 <https://github.com/Koalatee-Audio/Dropbear-Loader>. The project is released
 under the [MIT License](../LICENSE); third-party notices are in
-[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). The logo and app icon
-files (`assets/logo/`, `src/DropbearLoader/resources/*.ico`, and
-`src/DropbearLoader/resources/dropbear-logo*.png`) are brand assets excluded
-from the MIT License; see
-[`assets/logo/LICENSE.txt`](../assets/logo/LICENSE.txt).
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).

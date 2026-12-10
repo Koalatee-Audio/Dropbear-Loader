@@ -1,8 +1,16 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DropbearLoader VERSION 0.5.1 LANGUAGES C CXX)
+project(DropbearLoader VERSION 0.5.9 LANGUAGES C CXX)
 
 enable_testing()
+
+# Optional AddressSanitizer build used by the CI sanitizer job (architecture
+# review item 1.3). Off by default so normal builds are unaffected.
+option(DROPBEAR_ASAN "Build with AddressSanitizer" OFF)
+if(DROPBEAR_ASAN AND MSVC)
+  add_compile_options(/fsanitize=address /Zi)
+  add_link_options(/INCREMENTAL:NO)
+endif()
 
 # ---------------------------------------------------------------------------
 # iPlug2

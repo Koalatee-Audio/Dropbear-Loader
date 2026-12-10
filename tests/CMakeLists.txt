@@ -1,6 +1,10 @@
 # Header-only unit/integration coverage: this target includes the DSP, state
 # and preset headers directly and does not link the plugin adapter.
-add_executable(dropbear_loader_tests test_main.cpp
+add_executable(dropbear_loader_tests
+  test_main.cpp
+  test_dsp.cpp
+  test_presets.cpp
+  test_state.cpp
   "${IPLUG2_DIR}/IPlug/IPlugPaths.cpp"
   "${IPLUG2_DIR}/IPlug/IPlugParameter.cpp"
 )
@@ -29,6 +33,19 @@ endif()
 if(MSVC)
   # IPlugParameter.h uses Clang-style #pragma mark, which MSVC reports as C4068.
   target_compile_options(dropbear_loader_tests PRIVATE /bigobj /wd4068)
+
+  if(DROPBEAR_ASAN)
+    # MSVC ASan links against a toolchain runtime DLL; copy it next to the test
+    # binary so it runs outside a developer prompt (CI included).
+    get_filename_component(_msvc_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    foreach(_asan_dll clang_rt.asan_dynamic-x86_64.dll clang_rt.asan_dbg_dynamic-x86_64.dll)
+      add_custom_command(TARGET dropbear_loader_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${_msvc_bin_dir}/${_asan_dll}"
+          "$<TARGET_FILE_DIR:dropbear_loader_tests>"
+        VERBATIM)
+    endforeach()
+  endif()
 endif()
 
 if(WIN32)

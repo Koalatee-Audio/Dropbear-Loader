@@ -7,9 +7,10 @@
 
 #define FONT_ICON_FILE_NAME_RI "remixicon.ttf"
 
-#define ICON_MIN_RI 0xeb96
+#define ICON_MIN_RI 0xea58
 #define ICON_MAX_RI 0xf49e
 
+#define ICON_RI_ARROW_GO_BACK_LINE "\xEE\xA9\x98"
 #define ICON_RI_CLOSE_CIRCLE_FILL "\xEE\xAE\x96"
 #define ICON_RI_CLOSE_CIRCLE_LINE "\xEE\xAE\x97"
 #define ICON_RI_CLOSE_FILL "\xEE\xAE\x98"
@@ -18,6 +19,7 @@
 #define ICON_RI_DELETE_BIN_FILL "\xEE\xB0\xA9"
 #define ICON_RI_DELETE_BIN_LINE "\xEE\xB0\xAA"
 #define ICON_RI_EXPAND_WIDTH_LINE "\xEF\x92\x9E"
+#define ICON_RI_FILE_ADD_LINE "\xEE\xB3\x89"
 #define ICON_RI_FILE_COPY_FILL "\xEE\xB3\x94"
 #define ICON_RI_FILE_COPY_LINE "\xEE\xB3\x95"
 #define ICON_RI_FOLDER_ADD_LINE "\xEE\xB5\x9A"

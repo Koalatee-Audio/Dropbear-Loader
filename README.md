@@ -5,6 +5,12 @@ Dropbear Loader is a Windows VST3/standalone guitar and bass processor built on
 captures and impulse responses (`.wav`) and runs them either as parallel full-range
 amps or as a multi-band crossover chain.
 
+## An AI-native experiment
+
+Dropbear Loader is an experiment in AI-native programming. AI models write all
+of the code, and the artwork and other original assets are AI-generated as
+well. People direct the work, review the output and test the result.
+
 ## Quick start
 
 1. Open the standalone app or load the VST3 in your host.
@@ -161,17 +167,23 @@ Any hiss still audible after the gate closes is usually the reverb or IR tail.
 Preset controls sit in the top strip. A new instance opens as **New Preset**;
 changes add a `*` until saved.
 
-- Click the preset name to browse, then click a preset to load it immediately.
-- **Save** overwrites the loaded preset. **Save As** writes a new named preset
-  in the current folder.
+- Click the preset name to browse, then click a preset to load it and close the
+  browser.
+- **Save** overwrites the loaded preset. **Save As** writes a new named preset;
+  pick a folder in the dialog, which defaults to **All Presets** (the root).
+- **New** resets every setting to its default and starts an unnamed preset.
+  **Rename** changes the loaded preset's name. **Reset** discards unsaved edits
+  and reloads the saved preset. New and Reset ask before discarding changes,
+  and buttons grey out when there is nothing to do.
 - The browser includes folder and preset lists, **All Presets**, folder creation,
   rename and delete actions.
 - Presets are shared by the standalone app and VST3 and live in:
   `%LOCALAPPDATA%\Dropbear Loader\Presets` on Windows.
 
 Preset files are `.dlpreset` state chunks. Host state stores all parameters and
-file paths, but not the preset folder or name. Presets saved by earlier versions
-load automatically; their old reverb level is converted to the new dB scale.
+file paths, but not the preset folder or name. There is no preset migration:
+presets saved by earlier versions are rejected, so re-save them from this
+build.
 
 ### Upgrading from AudioPlugin
 
@@ -244,11 +256,15 @@ Run the regression checks with:
 ## Windows installer
 
 The Windows x64 installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php)
-(6 or 7). After a Release build, run:
+6.6 or later (7 recommended). After a Release build, run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 ```
+
+Or run `build-release.cmd`, which configures, builds Release and packages the
+installer in one step. It clears `build/out` first, because Debug and Release
+share that directory and a stale Debug binary must never be packaged.
 
 The script reads the version from `src/DropbearLoader/config.h`, checks for
 `build/out/DropbearLoader.exe` and `build/out/DropbearLoader.vst3`, and writes
@@ -267,14 +283,9 @@ Dropbear Loader is released under the [MIT License](LICENSE). Third-party
 dependencies and bundled fonts remain under their own licenses; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `LICENSES/`.
 
-The Dropbear logo and app icon files (`assets/logo/`,
-`src/DropbearLoader/resources/*.ico`, and
-`src/DropbearLoader/resources/dropbear-logo*.png`) are brand assets and are not
-covered by the MIT License; see
-[assets/logo/LICENSE.txt](assets/logo/LICENSE.txt).
-
 Built on [iPlug2](https://github.com/iPlug2/iPlug2) and
 [Neural Amp Modeler Core](https://github.com/sdatkinson/NeuralAmpModelerCore).
-UI text uses Space Mono Regular (SIL OFL 1.1); the header wordmark uses Space
-Grotesk Medium (SIL OFL 1.1). Icon fonts are fontaudio (SIL OFL 1.1) and Remix
+UI text uses IBM Plex Sans Medium (SIL OFL 1.1); the header wordmark uses Space
+Grotesk Medium (SIL OFL 1.1), and Space Mono Regular (SIL OFL 1.1) remains
+bundled for tabular readouts. Icon fonts are fontaudio (SIL OFL 1.1) and Remix
 Icon (Apache 2.0).

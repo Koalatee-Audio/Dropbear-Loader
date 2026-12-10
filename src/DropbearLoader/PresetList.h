@@ -25,7 +25,7 @@ struct PresetItem
  */
 namespace PresetList
 {
-/** Stable identity for click de-duplication and current-row matching. */
+/** Stable identity for current-row matching. */
 inline std::string Key(const PresetItem& item)
 {
   return item.folder + '\n' + item.name;
