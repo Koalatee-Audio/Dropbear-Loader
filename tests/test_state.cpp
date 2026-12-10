@@ -300,6 +300,40 @@ void TestStateRejectsHostilePayloads()
   }
 }
 
+void TestStateLayoutTag()
+{
+  std::array<double, StateFormat::kNumParams> params{};
+  std::array<std::string, StateFormat::kNumModelPaths> models;
+  std::array<std::string, StateFormat::kNumIRPaths> irs;
+  StateFormat::ChainSet chains;
+  iplug::IByteChunk chunk;
+  CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains));
+
+  std::array<double, StateFormat::kNumParams> read{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet readChains;
+
+  // A legacy chunk without the trailing tag is still accepted.
+  iplug::IByteChunk legacy;
+  legacy.PutBytes(chunk.GetData(), chunk.Size() - 12);
+  CHECK(StateFormat::ReadState(legacy, 0, read.data(), readModels, readIRs, readChains) == legacy.Size());
+
+  // A tag from a different chain layout is rejected.
+  iplug::IByteChunk wrongChains;
+  wrongChains.PutBytes(chunk.GetData(), chunk.Size());
+  const int wrongCount = 99;
+  std::memcpy(wrongChains.GetData() + chunk.Size() - sizeof(int), &wrongCount, sizeof(wrongCount));
+  CHECK(StateFormat::ReadState(wrongChains, 0, read.data(), readModels, readIRs, readChains) < 0);
+
+  // Same for a different parameter count.
+  iplug::IByteChunk wrongParams;
+  wrongParams.PutBytes(chunk.GetData(), chunk.Size());
+  const int wrongParamCount = StateFormat::kNumParams + 1;
+  std::memcpy(wrongParams.GetData() + chunk.Size() - 2 * sizeof(int), &wrongParamCount, sizeof(wrongParamCount));
+  CHECK(StateFormat::ReadState(wrongParams, 0, read.data(), readModels, readIRs, readChains) < 0);
+}
+
 void TestStateRejectsUnknownEnumId()
 {
   // A syntactically valid chunk with an out-of-range enum id must be rejected,
@@ -339,6 +373,7 @@ void RunStateTests()
   TestStateRejectsWrongMagicAndVersion();
   TestStateRejectsTruncatedChunk();
   TestStateRejectsHostilePayloads();
+  TestStateLayoutTag();
   TestStateRejectsUnknownEnumId();
 }
 

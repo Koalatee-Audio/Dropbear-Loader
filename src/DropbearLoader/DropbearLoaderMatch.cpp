@@ -329,6 +329,12 @@ void DropbearLoader::MatchThreadFn()
       if (job.generation == mIRMatchGeneration[job.irSlot].load())
         RunIRMatch(job);
     }
+    else if (job.kind == MatchKind::Restore)
+    {
+      // Builds the replacement chains off the host's state-restore thread and
+      // hands them to the audio thread; retries if the mirror changed meanwhile.
+      RebuildFxRuntimeFromDescriptions();
+    }
     else
     {
       // Skip jobs that a newer load has already superseded.

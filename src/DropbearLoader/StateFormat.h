@@ -35,6 +35,12 @@ constexpr int kNumParams = 62;
 constexpr int kNumModelPaths = 3;
 constexpr int kNumIRPaths = 3;
 
+// Trailing layout tag: magic, parameter count, chain count. Readers only
+// verify it when the magic is present, so existing v3 chunks (and host chunks
+// with trailing data) keep loading while a mismatched build is rejected.
+constexpr int kLayoutTagMagic = 0x4C41594F; // 'LAYO'
+constexpr int kEffectChainCount = 24;
+
 inline bool WriteHeader(iplug::IByteChunk& chunk)
 {
   const int magic = kStateMagic;
@@ -616,6 +622,9 @@ inline bool WriteState(iplug::IByteChunk& chunk,
   for (int b = 0; b < 3; b++)
     for (int path = 0; path < 3; path++)
       if (!WriteEffectChain(chunk, chains.blockPost[b][path])) return false;
+  if (!WriteInt(chunk, kLayoutTagMagic)) return false;
+  if (!WriteInt(chunk, kNumParams)) return false;
+  if (!WriteInt(chunk, kEffectChainCount)) return false;
   return true;
 }
 
@@ -645,6 +654,29 @@ inline int ReadState(iplug::IByteChunk& chunk,
     for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPost[path])) return -1;
     for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPre[b][path])) return -1;
     for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPost[b][path])) return -1;
+
+    // Optional trailing layout tag (see kLayoutTagMagic). Absent in older
+    // chunks and in host payloads with extra data, so only verify a real tag.
+    const int remaining = chunk.Size() - pos;
+
+    if (remaining >= static_cast<int>(sizeof(int)))
+    {
+      int tagPos = pos;
+      int magic = 0;
+
+      if (ReadInt(chunk, tagPos, magic) && magic == kLayoutTagMagic)
+      {
+        int taggedParams = 0;
+        int taggedChains = 0;
+
+        // A tag cut short is a truncated chunk, not host padding.
+        if (remaining < static_cast<int>(sizeof(int) * 3)) return -1;
+        if (!ReadInt(chunk, tagPos, taggedParams) || taggedParams != kNumParams) return -1;
+        if (!ReadInt(chunk, tagPos, taggedChains) || taggedChains != kEffectChainCount) return -1;
+        pos = tagPos;
+      }
+    }
+
     return pos;
   }
   catch (...)

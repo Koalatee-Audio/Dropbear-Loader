@@ -72,20 +72,26 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
     GetParam(i)->Set(values[static_cast<size_t>(i)]);
 
   // Hand the restored chain set to the audio thread instead of mutating live
-  // chains from this (possibly non-audio) thread. The runtime is fully built
-  // here - including convolution IRs - so the callback only swaps pointers.
-  auto runtime = BuildFxRuntime(chains);
-  auto command = std::make_unique<FxCommand>();
-  command->kind = FxCommand::Kind::ReplaceAll;
-  command->all = std::move(runtime);
-
+  // chains from this (possibly non-audio) thread. The mirror update is plain
+  // data; the expensive runtime build (effect construction + IR decode) runs on
+  // the match worker.
   {
     std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
     mFxDescriptions = chains;
-    mFxCommands.Push(std::move(command));
     mFxDescriptionGeneration++;
   }
   mNeedsFxBoardRebind.store(true, std::memory_order_release);
+
+  if (!mShuttingDown.load(std::memory_order_acquire))
+  {
+    {
+      std::lock_guard<std::mutex> lock(mMatchThreadMutex);
+      MatchJob job;
+      job.kind = MatchKind::Restore;
+      mMatchThreadQueue.push_back(std::move(job));
+    }
+    mMatchThreadCv.notify_one();
+  }
 
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);

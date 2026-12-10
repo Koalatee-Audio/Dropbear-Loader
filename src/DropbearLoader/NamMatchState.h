@@ -23,7 +23,8 @@
   {
     Model,
     IR,
-    AutoLevel
+    AutoLevel,
+    Restore // state restore: rebuild the FX runtime from the UI mirror
   };
 
   /** Which dial an auto-level job recomputes. */
