@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -8,10 +9,15 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 #include "IPlugPaths.h"
 #include "IPlugStructs.h"
@@ -376,6 +382,98 @@ inline bool EnsureRoot()
   return EnsureDirectory(std::filesystem::u8path(root.Get() == nullptr ? "" : root.Get()));
 }
 
+// Unique per process and per write, so concurrent instances never share a temp
+// file. The Windows path also opens it with CREATE_NEW to close the race.
+inline std::filesystem::path UniqueTempPath(const std::filesystem::path& target)
+{
+  static std::atomic<unsigned> counter{0};
+#if defined(_WIN32)
+  const unsigned long processId = GetCurrentProcessId();
+#else
+  static const unsigned long processId = std::random_device{}();
+#endif
+  return std::filesystem::u8path(ToUtf8(target) + ".tmp-" + std::to_string(processId) + "-" +
+                                std::to_string(counter.fetch_add(1, std::memory_order_relaxed)));
+}
+
+// Writes the chunk to a temp file, flushes it to disk and atomically replaces
+// the target. The old preset is never deleted first: a failure leaves it intact.
+inline bool WriteAtomically(const std::filesystem::path& path, const void* data, int size)
+{
+#if defined(_WIN32)
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  std::filesystem::path tempPath;
+
+  for (int attempt = 0; attempt < 32 && handle == INVALID_HANDLE_VALUE; ++attempt)
+  {
+    tempPath = UniqueTempPath(path);
+    handle = CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  }
+
+  if (handle == INVALID_HANDLE_VALUE)
+    return false;
+
+  bool ok = true;
+  const auto* bytes = static_cast<const std::uint8_t*>(data);
+  int remaining = size;
+
+  while (ok && remaining > 0)
+  {
+    const DWORD toWrite = static_cast<DWORD>(std::min<int>(remaining, 1 << 20));
+    DWORD written = 0;
+    ok = WriteFile(handle, bytes, toWrite, &written, nullptr) != FALSE && written == toWrite;
+    bytes += written;
+    remaining -= static_cast<int>(written);
+  }
+
+  if (ok)
+    ok = FlushFileBuffers(handle) != FALSE;
+
+  CloseHandle(handle);
+
+  if (!ok || !MoveFileExW(tempPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+  {
+    std::error_code removeError;
+    std::filesystem::remove(tempPath, removeError);
+    return false;
+  }
+
+  return true;
+#else
+  const auto tempPath = UniqueTempPath(path);
+
+  {
+    std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+    if (!file.good())
+      return false;
+
+    if (size > 0)
+      file.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+
+    file.flush();
+    if (!file.good())
+    {
+      file.close();
+      std::error_code removeError;
+      std::filesystem::remove(tempPath, removeError);
+      return false;
+    }
+  }
+
+  std::error_code renameError;
+  std::filesystem::rename(tempPath, path, renameError); // POSIX replaces atomically
+  if (renameError)
+  {
+    std::error_code removeError;
+    std::filesystem::remove(tempPath, removeError);
+    return false;
+  }
+
+  return true;
+#endif
+}
+
 inline bool Write(const std::string& folder, const std::string& name, const iplug::IByteChunk& chunk)
 {
   try
@@ -397,64 +495,7 @@ inline bool Write(const std::string& folder, const std::string& name, const iplu
     if (path.empty())
       return false;
 
-    std::filesystem::path tempPath;
-    std::ofstream file;
-    const auto baseTemp = path;
-    bool opened = false;
-
-    for (int attempt = 0; attempt < 32; ++attempt)
-    {
-      tempPath = std::filesystem::u8path(ToUtf8(baseTemp) + ".tmp-" + std::to_string(attempt));
-      std::error_code existsError;
-      if (std::filesystem::exists(tempPath, existsError) && !existsError)
-        continue;
-
-      file.open(tempPath, std::ios::binary | std::ios::trunc);
-      if (file.good())
-      {
-        opened = true;
-        break;
-      }
-
-      file.clear();
-      file.close();
-    }
-
-    if (!opened)
-      return false;
-
-    const int size = chunk.Size();
-    if (size > 0)
-      file.write(reinterpret_cast<const char*>(chunk.GetData()), static_cast<std::streamsize>(size));
-
-    file.flush();
-    const bool ok = file.good();
-    file.close();
-
-    if (!ok)
-    {
-      std::error_code removeError;
-      std::filesystem::remove(tempPath, removeError);
-      return false;
-    }
-
-    std::error_code renameError;
-    std::filesystem::rename(tempPath, path, renameError);
-    if (renameError)
-    {
-      std::filesystem::remove(path, renameError);
-      renameError.clear();
-      std::filesystem::rename(tempPath, path, renameError);
-    }
-
-    if (renameError)
-    {
-      std::error_code removeError;
-      std::filesystem::remove(tempPath, removeError);
-      return false;
-    }
-
-    return true;
+    return WriteAtomically(path, chunk.GetData(), chunk.Size());
   }
   catch (...)
   {

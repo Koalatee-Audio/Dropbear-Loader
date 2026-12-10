@@ -7,6 +7,7 @@
 #include "BandSplitter.h"
 #include "DspUtils.h"
 #include "EffectChain.h"
+#include "FxHandoff.h"
 #include "NamProcessor.h"
 #include "NoiseGate.h"
 #include "ReverbStage.h"
@@ -487,13 +488,7 @@ private:
     bool operator==(const PresetSnapshot& other) const;
   };
 
-  /**
-   * Current state for dirty comparisons. \p includePendingFxEdit overlays a
-   * staged (not yet applied) FX chain edit, so a check that races the audio
-   * thread does not compare the old chain; baseline captures leave it off so
-   * they match what was actually saved/restored.
-   */
-  PresetSnapshot CapturePresetSnapshot(bool includePendingFxEdit = false);
+  PresetSnapshot CapturePresetSnapshot();
   void SetPresetBaseline();
   /** Refreshes the cached parameter values used for dirty comparisons. */
   void RefreshPresetParamCache();
@@ -552,7 +547,6 @@ private:
   // Named stages of ProcessBlock, in call order. Each one is a straight slice
   // of the original body, so behaviour is unchanged.
   void PublishBlockTempo();
-  void ApplyPendingFxChainEdit();
   void ResetRoutingStateIfNeeded();
   void ApplyStagedEffectGains();
   void BuildInputPaths(iplug::sample** inputs, int offset, int nChansIn, int numFrames, bool inputStereo,
@@ -561,8 +555,6 @@ private:
                            const DspUtils::RoutingLayout& layout, bool outputStereo, int nChansOut,
                            iplug::sample outputGain);
   void UpdateBandUi();
-  void SyncBlockPreChainRuntimeForBand(int band);
-  void SyncBlockPostChainRuntimeForBand(int band);
   void RefreshFxButtonStates();
   void UpdateGateUi();
   void UpdateRoutingUi();
@@ -573,10 +565,31 @@ private:
   void OpenGlobalPostFxPopup();
   void OpenFxChainPopup(FxChainScope scope, int band);
   FxBoardCallbacks MakeFxBoardCallbacks(FxChainScope scope, int band);
-  const EffectChain* FxChainFor(FxChainScope scope, int band) const;
-  void ApplyFxChainEdit(FxChainScope scope, int band, const EffectChain& edited, bool structural);
+  EffectChainDescription FxChainFor(FxChainScope scope, int band) const;
+  void ApplyFxChainEdit(FxChainScope scope, int band, const EffectChainDescription& edited, bool structural);
   void SetFxChainOutputGain(FxChainScope scope, int band, double db);
-  void ApplyPendingFxEdit(double sampleRate);
+  // Producer side (UI or host restore): hands a heap command to the audio
+  // thread. Consumer side drains them at block start and pushes the retired
+  // objects to the trash stack.
+  struct FxCommand;
+  void PushFxTrash(FxCommand* command);
+  void FlushFxTrash();
+  void ApplyFxCommands();
+  void ApplyFxCommand(FxCommand& command);
+  void DrainFxTrash();
+  bool ToggleFxChainEnabled(FxChainScope scope, int band);
+  EffectChain& FxRuntimeChain(FxChainScope scope, int band, int path);
+  // Requires mFxDescriptionMutex to be held by the caller.
+  EffectChainDescription& FxDescriptionLocked(FxChainScope scope, int band);
+  // Producer side: stores the new UI description and hands the matching
+  // command to the audio thread under one lock, so description and command
+  // order always agree.
+  void CommitFxCommand(FxChainScope scope, int band, const EffectChainDescription& description,
+                       std::unique_ptr<FxCommand> command);
+  // Builds a full runtime set from mFxDescriptions (with IRs) and stages it.
+  void RebuildFxRuntimeFromDescriptions();
+  // Pure builder: no plugin state is touched, so it can run without the lock.
+  std::unique_ptr<FxRuntimeSet> BuildFxRuntime(const FxChainSet& descriptions) const;
   void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex,
                            const std::function<void(const char*)>& onChosen);
   void RefreshConvolutionIRs();
@@ -822,24 +835,49 @@ private:
   BpmControl* mBpmControl = nullptr;
   std::atomic<double> mCurrentBpm{120.0};
 
-  // Chain edits are staged on the UI thread and applied on the audio thread so
-  // the DSP never reads a vector/effect state being reallocated mid-block.
-  struct FxPendingEdit
+  // FX thread handoff. The UI (and host state restore) build plain
+  // descriptions or fully prepared runtime chains and push them here; the
+  // audio thread consumes them at block start and never allocates, locks or
+  // destroys DSP. Retired objects go to the trash stack, drained on the UI
+  // thread in OnIdle().
+  struct FxCommand
   {
+    enum class Kind
+    {
+      EnabledEdit,    // flip a chain on/off, no rebuild
+      ParamEdit,      // knob/footswitch tweak, parameter refresh only
+      StructuralEdit, // add/remove/reorder/IR: replacement runtime chains
+      ReplaceAll,     // preset/host restore: whole runtime set
+    };
+
+    Kind kind = Kind::EnabledEdit;
     FxChainScope scope = FxChainScope::BlockPost;
     int band = 0;
     bool enabled = false;
     double outputGainDb = 0.0;
-    std::vector<EffectNode> nodes;
-    bool structural = false;
-    // Decoded IRs, indexed by node (only filled for structural edits).
-    std::vector<std::vector<float>> irSamples;
-    std::vector<int> irFrames;
-    std::vector<int> irChannels;
+    // ParamEdit: one description per path (the swap hands the old nodes back).
+    std::vector<EffectNode> nodes[kNumPaths];
+    // StructuralEdit: prepared runtime chains, already reset and IR-loaded.
+    EffectChain chains[kNumPaths];
+    // ReplaceAll: prepared runtime set for all 24 chains.
+    std::unique_ptr<FxRuntimeSet> all;
+
+    FxCommand* next = nullptr; // intrusive stack link
   };
-  std::atomic<bool> mNeedsFxEdit{false};
-  std::mutex mFxEditMutex;
-  FxPendingEdit mFxEdit;
+
+  StagedQueue<std::unique_ptr<FxCommand>, 256> mFxCommands;
+  // Retired DSP crosses back to the UI through a SPSC ring; the audio thread
+  // keeps anything that does not fit on its private pending list.
+  SpscRing<FxCommand*, 256> mFxTrashRing;
+  FxCommand* mFxTrashPending = nullptr; // audio thread only
+
+  // UI-owned chain descriptions. The audio thread never reads these; it owns
+  // the runtime graph in mGlobalPre/mGlobalPost/mBlockPre/mBlockPost instead.
+  mutable std::mutex mFxDescriptionMutex;
+  FxChainSet mFxDescriptions;
+  // Bumped on every description change under mFxDescriptionMutex, so a slow
+  // runtime rebuild can detect that it raced a newer edit.
+  std::uint64_t mFxDescriptionGeneration = 0;
   // Set from the audio thread / state load; serviced on the UI thread in OnIdle
   // because decoding WAV IRs is not realtime-safe.
   std::atomic<bool> mNeedsConvolutionIRRefresh{false};
@@ -868,8 +906,6 @@ private:
   IControl* mReverbLowPassControl = nullptr;
   IControl* mReverbHighPassControl = nullptr;
   OutputWidenSplitControl* mOutputWidenControl = nullptr;
-  FooterSplitMethodControl* mFooterSplitMethodControl = nullptr;
-  FooterMatchControl* mFooterMatchControl = nullptr;
   PresetNavControl* mPresetNavControl = nullptr;
   PresetManagerPopupControl* mPresetPopup = nullptr;
   PresetSaveCopyPopupControl* mSaveCopyPopup = nullptr;

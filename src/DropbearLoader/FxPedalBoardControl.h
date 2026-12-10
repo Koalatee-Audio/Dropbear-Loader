@@ -29,10 +29,9 @@ public:
   static constexpr float kSplitH = 24.f;    // slim split selector height
   static constexpr float kSplitArrowW = 28.f;
 
-  FxPedalBoardControl(const IRECT& bounds, FxBoardCallbacks callbacks, const IText& labelText)
+  FxPedalBoardControl(const IRECT& bounds, FxBoardCallbacks callbacks)
   : IControl(bounds)
   , mCallbacks(std::move(callbacks))
-  , mText(labelText)
   {
     // Sizes follow the shared UiFont scale (small-control variant), so pedal
     // text matches the rest of the editor instead of using ad-hoc sizes.
@@ -46,12 +45,9 @@ public:
     mBrandText = IText(UiFont::kFlag, IColor(80, 236, 238, 242), "SpaceGrotesk", EAlign::Center, EVAlign::Middle);
   }
 
-  void SetContext(const char* title, const EffectChain& initial, FxBoardCallbacks callbacks)
+  void SetContext(const EffectChainDescription& initial, FxBoardCallbacks callbacks)
   {
-    mTitle.Set(title);
-    mView.enabled = initial.enabled;
-    mView.nodes = initial.nodes;
-    mView.outputGainDb = initial.outputGainDb;
+    mView = initial;
     mCallbacks = std::move(callbacks);
     mDragKnob = -1;
     mDragPedal = -1;
@@ -59,7 +55,7 @@ public:
   }
 
   /** UI-owned description, safe to read from the UI thread. */
-  const EffectChain& View() const { return mView; }
+  const EffectChainDescription& View() const { return mView; }
 
   /** Keep the board's description in sync with a gain set outside the board. */
   void SetOutputGain(double db) { mView.outputGainDb = db; SetDirty(false); }
@@ -74,7 +70,7 @@ public:
   {
     g.FillRoundRect(FxBoardColors::kBoardBack, mRECT, 6.f);
 
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
 
     const IRECT row = SlotRow();
@@ -131,11 +127,9 @@ public:
       return;
     mDragPedal = -1;
     mDragKnob = -1;
-    mDragStartY = y;
-    mDragStartValue = 0.0;
     mScrollDrag = false;
 
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     const IRECT row = SlotRow();
     const float maxScroll = ComputeScrollMetrics().maxScroll;
     const float sbH = 6.f;
@@ -175,7 +169,7 @@ public:
           {
             const double cur = ReadKnob(chain->nodes[static_cast<size_t>(hit.pedal)], hit.index);
             const int next = (static_cast<int>(std::lround(cur)) >= 4) ? 0 : (static_cast<int>(std::lround(cur)) + 1);
-            EffectChain edited = CopyDescription(*chain);
+            EffectChainDescription edited = CopyDescription(*chain);
             WriteKnob(edited.nodes[static_cast<size_t>(hit.pedal)], hit.index, static_cast<double>(next));
             CommitEdit(edited, false);
             SetDirty(false);
@@ -184,7 +178,6 @@ public:
           {
             mDragPedal = hit.pedal;
             mDragKnob = hit.index;
-            mDragStartValue = ReadKnob(chain->nodes[static_cast<size_t>(hit.pedal)], hit.index);
           }
         }
         break;
@@ -205,7 +198,7 @@ public:
             int nexti = curi;
             if (hit.action == Hit::ReverbModePrev) nexti = (curi <= imin) ? imax : (curi - 1);
             else nexti = (curi >= imax) ? imin : (curi + 1);
-            EffectChain edited = CopyDescription(*chain);
+            EffectChainDescription edited = CopyDescription(*chain);
             WriteKnob(edited.nodes[static_cast<size_t>(hit.pedal)], hit.index, static_cast<double>(nexti));
             CommitEdit(edited, false);
             SetDirty(false);
@@ -257,7 +250,7 @@ public:
     }
     if (mDragKnob < 0 || mDragPedal < 0 || !mCallbacks.commit)
       return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || mDragPedal >= static_cast<int>(chain->nodes.size()))
       return;
 
@@ -281,7 +274,7 @@ public:
     }
     if (std::fabs(nv - cur) > 1e-9)
     {
-      EffectChain edited = CopyDescription(*chain);
+      EffectChainDescription edited = CopyDescription(*chain);
       WriteKnob(edited.nodes[static_cast<size_t>(mDragPedal)], mDragKnob, nv);
       CommitEdit(edited, false);
       SetDirty(false);
@@ -307,7 +300,7 @@ public:
     HitResult hit = HitTest(x, y);
     if ((hit.action != Hit::Knob && hit.action != Hit::KnobEdit) || !mCallbacks.commit)
       return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || hit.pedal < 0 || hit.pedal >= static_cast<int>(chain->nodes.size()))
       return;
     const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(hit.pedal)]);
@@ -328,7 +321,7 @@ public:
     }
     if (std::fabs(nv - curv) > 1e-9)
     {
-      EffectChain edited = CopyDescription(*chain);
+      EffectChainDescription edited = CopyDescription(*chain);
       WriteKnob(edited.nodes[static_cast<size_t>(hit.pedal)], hit.index, nv);
       CommitEdit(edited, false);
       SetDirty(false);
@@ -340,20 +333,20 @@ public:
     HitResult hit = HitTest(x, y);
     if ((hit.action != Hit::Knob && hit.action != Hit::KnobEdit) || !mCallbacks.commit)
       return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || hit.pedal < 0 || hit.pedal >= static_cast<int>(chain->nodes.size()))
       return;
     const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(hit.pedal)]);
     if (hit.index >= static_cast<int>(specs.size()))
       return;
-    EffectChain edited = CopyDescription(*chain);
+    EffectChainDescription edited = CopyDescription(*chain);
     WriteKnob(edited.nodes[static_cast<size_t>(hit.pedal)], hit.index,
               specs[static_cast<size_t>(hit.index)].defaultValue);
     CommitEdit(edited, false);
     SetDirty(false);
   }
 
-  void CommitEdit(const EffectChain& edited, bool structural)
+  void CommitEdit(const EffectChainDescription& edited, bool structural)
   {
     mView.enabled = edited.enabled;
     mView.nodes = edited.nodes;
@@ -386,13 +379,9 @@ private:
     int index = -1;
   };
 
-  static EffectChain CopyDescription(const EffectChain& src)
+  static EffectChainDescription CopyDescription(const EffectChainDescription& src)
   {
-    EffectChain copy;
-    copy.enabled = src.enabled;
-    copy.nodes = src.nodes;
-    copy.outputGainDb = src.outputGainDb;
-    return copy;
+    return src;
   }
 
   static float PedalWidthForRow(float rowWidth)
@@ -440,7 +429,7 @@ private:
 
   int SlotCount() const
   {
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
     return std::min(count, kMaxNodes) + 1;
   }
@@ -611,7 +600,7 @@ private:
   HitResult HitTest(float x, float y) const
   {
     HitResult result;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     const int count = chain ? static_cast<int>(chain->nodes.size()) : 0;
     const IRECT row = SlotRow();
     const ScrollMetrics metrics = ComputeScrollMetrics();
@@ -950,9 +939,9 @@ private:
   void ToggleNode(int index)
   {
     if (!mCallbacks.commit) return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || index < 0 || index >= static_cast<int>(chain->nodes.size())) return;
-    EffectChain edited = CopyDescription(*chain);
+    EffectChainDescription edited = CopyDescription(*chain);
     edited.nodes[static_cast<size_t>(index)].enabled = !edited.nodes[static_cast<size_t>(index)].enabled;
     CommitEdit(edited, false);
   }
@@ -960,9 +949,9 @@ private:
   void RemoveNode(int index)
   {
     if (!mCallbacks.commit) return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || index < 0 || index >= static_cast<int>(chain->nodes.size())) return;
-    EffectChain edited = CopyDescription(*chain);
+    EffectChainDescription edited = CopyDescription(*chain);
     edited.nodes.erase(edited.nodes.begin() + index);
     CommitEdit(edited, true);
   }
@@ -970,11 +959,11 @@ private:
   void MoveNode(int index, int dir)
   {
     if (!mCallbacks.commit) return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || index < 0 || index >= static_cast<int>(chain->nodes.size())) return;
     const int target = index + dir;
     if (target < 0 || target >= static_cast<int>(chain->nodes.size())) return;
-    EffectChain edited = CopyDescription(*chain);
+    EffectChainDescription edited = CopyDescription(*chain);
     std::swap(edited.nodes[static_cast<size_t>(index)], edited.nodes[static_cast<size_t>(target)]);
     CommitEdit(edited, true);
   }
@@ -982,9 +971,9 @@ private:
   void AddNode(const FxEffectDescriptor& effect, bool front)
   {
     if (!mCallbacks.commit) return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || static_cast<int>(chain->nodes.size()) >= kMaxNodes) return;
-    EffectChain edited = CopyDescription(*chain);
+    EffectChainDescription edited = CopyDescription(*chain);
     EffectNode node = effect.makeNode();
     if (front)
       edited.nodes.insert(edited.nodes.begin(), node);
@@ -999,15 +988,15 @@ private:
   void LoadIR(int index)
   {
     if (!mCallbacks.commit || !mCallbacks.chooseIR) return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || index < 0 || index >= static_cast<int>(chain->nodes.size())) return;
     mCallbacks.chooseIR(index, [this, index](const char* path) {
       if (path == nullptr || path[0] == '\0' || !mCallbacks.commit)
         return;
-      const EffectChain* chain = &mView;
+      const EffectChainDescription* chain = &mView;
       if (!chain || index < 0 || index >= static_cast<int>(chain->nodes.size()))
         return;
-      EffectChain edited = CopyDescription(*chain);
+      EffectChainDescription edited = CopyDescription(*chain);
       if (auto* rp = std::get_if<ConvolutionReverbParams>(&edited.nodes[static_cast<size_t>(index)].params))
       {
         rp->irPath = path;
@@ -1020,9 +1009,7 @@ private:
   }
 
   FxBoardCallbacks mCallbacks;
-  EffectChain mView; // UI-owned description; never touched by the audio thread
-  WDL_String mTitle;
-  IText mText;
+  EffectChainDescription mView; // UI-owned description; never touched by the audio thread
   IText mSmallText;
   IText mValueText;
   IText mNameText;
@@ -1033,7 +1020,7 @@ private:
   void OpenKnobTextEntry(int pedal, int knob)
   {
     if (!mCallbacks.commit) return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || pedal < 0 || pedal >= static_cast<int>(chain->nodes.size()))
       return;
     const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(pedal)]);
@@ -1101,7 +1088,7 @@ private:
   {
     if (!mCallbacks.commit || mEditPedal < 0 || mEditKnob < 0)
       return;
-    const EffectChain* chain = &mView;
+    const EffectChainDescription* chain = &mView;
     if (!chain || mEditPedal >= static_cast<int>(chain->nodes.size()))
       return;
     const auto& specs = KnobSpecs(chain->nodes[static_cast<size_t>(mEditPedal)]);
@@ -1125,7 +1112,7 @@ private:
       v = std::atof(str ? str : "0");
     }
     v = std::clamp(v, spec.minValue, spec.maxValue);
-    EffectChain edited = CopyDescription(*chain);
+    EffectChainDescription edited = CopyDescription(*chain);
     WriteKnob(edited.nodes[static_cast<size_t>(mEditPedal)], mEditKnob, v);
     CommitEdit(edited, false);
     mEditPedal = -1;
@@ -1137,8 +1124,6 @@ private:
   int mDragPedal = -1;
   int mEditKnob = -1;
   int mEditPedal = -1;
-  double mDragStartY = 0.0;
-  double mDragStartValue = 0.0;
   float mScrollX = 0.f;
   bool mScrollDrag = false;
   float mScrollDragOffsetX = 0.f;

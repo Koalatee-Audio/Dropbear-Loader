@@ -181,7 +181,7 @@ struct FxBoardCallbacks
   // Apply an edited description to every path in the group. `structural` is
   // true for add/remove/reorder (runtime must be rebuilt), false for a knob or
   // footswitch tweak (parameter refresh only).
-  std::function<void(const EffectChain& edited, bool structural)> commit;
+  std::function<void(const EffectChainDescription& edited, bool structural)> commit;
   // Open a WAV IR picker for a Convolution Reverb node; call onChosen(path)
   // with the chosen path ("" = cancelled).
   std::function<void(int nodeIndex, std::function<void(const char*)> onChosen)> chooseIR;

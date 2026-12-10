@@ -35,7 +35,7 @@ namespace
  * saving, so "dirty" means the chain would serialize differently from what was
  * saved, down to the IR path and every node parameter.
  */
-std::string ChainSnapshotBytes(const EffectChain& chain)
+std::string ChainSnapshotBytes(const EffectChainDescription& chain)
 {
   IByteChunk chunk;
 
@@ -54,7 +54,7 @@ void DropbearLoader::RefreshPresetParamCache()
     mPresetParamCache[static_cast<size_t>(i)].store(GetParam(i)->Value(), std::memory_order_release);
 }
 
-DropbearLoader::PresetSnapshot DropbearLoader::CapturePresetSnapshot(bool includePendingFxEdit)
+DropbearLoader::PresetSnapshot DropbearLoader::CapturePresetSnapshot()
 {
   PresetSnapshot snapshot;
 
@@ -75,45 +75,24 @@ DropbearLoader::PresetSnapshot DropbearLoader::CapturePresetSnapshot(bool includ
         mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
   }
 
-  // FX chains are not parameters, so serialize their descriptions too. A
-  // staged edit is overlaid on its scope for the dirty check: the audio thread
-  // applies it a block later, and a reconciliation in between must not treat
-  // the old chain as current and clear the flag the edit just set.
-  EffectChain pendingChain;
-  FxChainScope pendingScope = FxChainScope::BlockPost;
-  int pendingBand = 0;
-  bool hasPending = false;
-
-  if (includePendingFxEdit && mNeedsFxEdit.load(std::memory_order_acquire))
+  // FX chains are not parameters, so serialize their descriptions too. The UI
+  // mirror already contains every staged edit, so there is nothing to overlay.
   {
-    std::lock_guard<std::mutex> lock(mFxEditMutex);
-    pendingChain.enabled = mFxEdit.enabled;
-    pendingChain.outputGainDb = mFxEdit.outputGainDb;
-    pendingChain.nodes = mFxEdit.nodes;
-    pendingScope = mFxEdit.scope;
-    pendingBand = std::clamp(mFxEdit.band, 0, kNumBands - 1);
-    hasPending = true;
-  }
+    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
 
-  const auto appendChain = [&snapshot, &pendingChain, &hasPending, pendingScope, pendingBand](const EffectChain& chain,
-                                                                                              FxChainScope scope,
-                                                                                              int band) {
-    const bool usePending = hasPending && scope == pendingScope && band == pendingBand;
-    snapshot.chains.push_back(ChainSnapshotBytes(usePending ? pendingChain : chain));
-  };
-
-  for (int path = 0; path < kNumPaths; path++)
-  {
-    appendChain(mGlobalPre[path], FxChainScope::GlobalPre, 0);
-    appendChain(mGlobalPost[path], FxChainScope::GlobalPost, 0);
-  }
-
-  for (int b = 0; b < kNumBands; b++)
-  {
     for (int path = 0; path < kNumPaths; path++)
     {
-      appendChain(mBlockPre[b][path], FxChainScope::BlockPre, b);
-      appendChain(mBlockPost[b][path], FxChainScope::BlockPost, b);
+      snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.globalPre[path]));
+      snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.globalPost[path]));
+    }
+
+    for (int b = 0; b < kNumBands; b++)
+    {
+      for (int path = 0; path < kNumPaths; path++)
+      {
+        snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.blockPre[b][path]));
+        snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.blockPost[b][path]));
+      }
     }
   }
 
@@ -144,7 +123,7 @@ void DropbearLoader::UpdatePresetDirtyState()
   if (mPresetDirtySuppression.load(std::memory_order_acquire) > 0)
     return;
 
-  const PresetSnapshot current = CapturePresetSnapshot(true);
+  const PresetSnapshot current = CapturePresetSnapshot();
   bool dirty = false;
 
   {
@@ -152,7 +131,11 @@ void DropbearLoader::UpdatePresetDirtyState()
     dirty = !(current == mSavedPresetSnapshot);
   }
 
-  mPresetDirty.store(dirty, std::memory_order_release);
+  // The optimistic flag in MarkPresetDirty() can be wrong in both directions
+  // (a restore touches every parameter, an edit can be undone), so publish the
+  // reconciled value and refresh the star whenever it actually changed.
+  if (mPresetDirty.exchange(dirty, std::memory_order_acq_rel) != dirty)
+    mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::MarkPresetDirty()

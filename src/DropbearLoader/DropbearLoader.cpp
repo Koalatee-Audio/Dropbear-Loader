@@ -1100,12 +1100,12 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
     auto* pInputMeter = new GainMeterControl(inputMeterArea, "IN", meterStyle, MeterScaleSide::Left);
     pInputMeter->SetTooltip("Signal sent to the models: after the gate and the global INPUT knob. The red strip and "
-                            "per-channel LED latch peaks at or above 0 dBFS for 1.5 s; click an LED to clear it.");
+                            "per-channel LED latch peaks at or above 0 dBFS for 1.5 s.");
     pGraphics->AttachControl(pInputMeter, kCtrlInputMeter);
 
     auto* pOutputMeter = new GainMeterControl(outputMeterArea, "OUT", meterStyle, MeterScaleSide::Right);
     pOutputMeter->SetTooltip("Final level after OUTPUT gain and reverb. The red strip and per-channel LED latch "
-                             "peaks at or above 0 dBFS for 1.5 s; click an LED to clear it.");
+                             "peaks at or above 0 dBFS for 1.5 s.");
     pGraphics->AttachControl(pOutputMeter, kCtrlOutputMeter);
 
     const IRECT knobArea(inputMeterArea.R + 18.f, globalRow.T, outputMeterArea.L - 18.f,
@@ -1262,16 +1262,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     auto* pGPre = new SplitButtonControl(
       preFxRect, -1, "PRE FX", kPostFilterColor, kButtonOffColor, kFlagText, kRemixIconText,
       [this](IControl*) {
-        if (!mGlobalPre[0].enabled) return;
+        if (!FxChainFor(FxChainScope::GlobalPre, 0).enabled) return;
         OpenGlobalPreFxPopup();
       },
       [this](IControl* ctrl) {
-        const bool en = !mGlobalPre[0].enabled;
-        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPre[pth].enabled = en;
-        MarkPresetDirty();
+        const bool en = ToggleFxChainEnabled(FxChainScope::GlobalPre, 0);
         if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
       });
-    pGPre->SetOn(mGlobalPre[0].enabled);
+    pGPre->SetOn(mFxDescriptions.globalPre[0].enabled);
     pGPre->SetTooltip("Click left to toggle the global Pre FX chain; the pencil opens the pedal board when enabled");
     pGraphics->AttachControl(pGPre);
     mGlobalPreFxButton = pGPre;
@@ -1279,16 +1277,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     auto* pGPost = new SplitButtonControl(
       postFxRect, -1, "POST FX", kCompColor, kButtonOffColor, kFlagText, kRemixIconText,
       [this](IControl*) {
-        if (!mGlobalPost[0].enabled) return;
+        if (!FxChainFor(FxChainScope::GlobalPost, 0).enabled) return;
         OpenGlobalPostFxPopup();
       },
       [this](IControl* ctrl) {
-        const bool en = !mGlobalPost[0].enabled;
-        for (int pth = 0; pth < kNumPaths; pth++) mGlobalPost[pth].enabled = en;
-        MarkPresetDirty();
+        const bool en = ToggleFxChainEnabled(FxChainScope::GlobalPost, 0);
         if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
       });
-    pGPost->SetOn(mGlobalPost[0].enabled);
+    pGPost->SetOn(mFxDescriptions.globalPost[0].enabled);
     pGPost->SetTooltip("Click left to toggle the global Post FX chain (wet-only); the pencil opens the pedal board when enabled");
     pGraphics->AttachControl(pGPost);
     mGlobalPostFxButton = pGPost;
@@ -1305,14 +1301,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       const IRECT headerBandLimit(headerSplit.R + 8.f, preFxRect.T,
                                   headerSplit.R + 8.f + kHeaderBandLimitWidth, preFxRect.B);
 
-      mFooterSplitMethodControl =
+      auto* pSplitMethod =
         new FooterSplitMethodControl(headerSplit, kCrossoverAlign, methodLabels, kFlagText, kPostFilterColor,
                                      kButtonOffColor);
-      mFooterSplitMethodControl->SetTooltip(
+      pSplitMethod->SetTooltip(
         "BAND SPLIT chooses the crossover alignment: BW2 (12 dB/oct, +3 dB at the split), LR2 (12 dB/oct, flat sum "
         "when the high side is inverted) or LR4 (the original 24 dB/oct flat split, and the default). Disabled in AMP "
         "mode, where every block is full range.");
-      pGraphics->AttachControl(mFooterSplitMethodControl, kCtrlFooterSplitMethod);
+      pGraphics->AttachControl(pSplitMethod, kCtrlFooterSplitMethod);
 
       auto* pBandLimit =
         new FlagButtonControl(headerBandLimit, kPostFilter, "BAND LIMIT", kPostFilterColor, kButtonOffColor, kFlagText);
@@ -1407,17 +1403,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         IRECT(flagColumn.L, preTop, flagColumn.R, preTop + flagHeight), -1,
         "PRE FX", kPostFilterColor, kButtonOffColor, fxLabelText, fxIconText,
         [this, b](IControl*) {
-          if (!mBlockPre[b][0].enabled) return;
+          if (!FxChainFor(FxChainScope::BlockPre, b).enabled) return;
           OpenBlockPreFxPopup(b);
         },
         [this, b](IControl* ctrl) {
-          const bool en = !(mBlockPre[b][0].enabled);
-          for (int pth = 0; pth < kNumPaths; pth++) mBlockPre[b][pth].enabled = en;
-          SyncBlockPreChainRuntimeForBand(b);
-          MarkPresetDirty();
+          const bool en = ToggleFxChainEnabled(FxChainScope::BlockPre, b);
           if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
         });
-      pPreFx->SetOn(mBlockPre[b][0].enabled);
+      pPreFx->SetOn(mFxDescriptions.blockPre[b][0].enabled);
       pPreFx->SetTooltip("Click left side to toggle Pre FX chain; pencil opens editor");
       pGraphics->AttachControl(pPreFx);
       mBlockPreFxButtons[b] = pPreFx;
@@ -1425,17 +1418,14 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
         IRECT(flagColumn.L, postTop, flagColumn.R, postTop + flagHeight), -1,
         "POST FX", kCompColor, kButtonOffColor, fxLabelText, fxIconText,
         [this, b](IControl* ctrl) {
-          if (!mBlockPost[b][0].enabled) return;
+          if (!FxChainFor(FxChainScope::BlockPost, b).enabled) return;
           OpenBlockPostFxPopup(b);
         },
         [this, b](IControl* ctrl) {
-          const bool en = !(mBlockPost[b][0].enabled);
-          for (int pth = 0; pth < kNumPaths; pth++) mBlockPost[b][pth].enabled = en;
-          SyncBlockPostChainRuntimeForBand(b);
-          MarkPresetDirty();
+          const bool en = ToggleFxChainEnabled(FxChainScope::BlockPost, b);
           if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
         });
-      pPostFx->SetOn(mBlockPost[b][0].enabled);
+      pPostFx->SetOn(mFxDescriptions.blockPost[b][0].enabled);
       pPostFx->SetTooltip("Click left side to toggle Post FX chain; pencil opens editor when enabled");
       pGraphics->AttachControl(pPostFx);
       mBlockPostFxButtons[b] = pPostFx;
@@ -1468,7 +1458,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
       auto* pSettings = new ActionButtonControl(settingsButton, [this, b](IControl*) { OpenNamPopup(b); },
                                                 ICON_RI_SETTINGS_3_FILL, kButtonOffColor, kRemixIconButtonText, false, ActionButtonControl::CornerStyle::None);
       pSettings->SetTooltip("Open this model's settings: the three tone EQ bands. Model size FULL/LITE is in the "
-                            "footer.");
+                            "AMPS/BANDS header.");
       auto* pUnload = new ActionButtonControl(unloadButton, [this, b](IControl*) { ClearModel(b); },
                                               ICON_RI_DELETE_BIN_LINE, kButtonOffColor, kRemixIconButtonText, false,
                                               ActionButtonControl::CornerStyle::None);
@@ -1722,12 +1712,12 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     pGraphics->AttachControl(pStatus);
 #endif
 
-    mFooterMatchControl = new FooterMatchControl(footerRight, kNamGainMatch, kIRGainMatch, kReverbMatchEnable,
+    auto* pMatchControl = new FooterMatchControl(footerRight, kNamGainMatch, kIRGainMatch, kReverbMatchEnable,
                                                  kFlagText, kPostFilterColor, kButtonOffColor);
-    mFooterMatchControl->SetTooltip(
+    pMatchControl->SetTooltip(
       "OUTPUT MATCH has three independent switches: NAM measures each model once, CAB measures cabinet IRs A/B once "
       "for unity output, and REVERB measures the final reverb IR to a calibrated ambience level.");
-    pGraphics->AttachControl(mFooterMatchControl, kCtrlFooterMatch);
+    pGraphics->AttachControl(pMatchControl, kCtrlFooterMatch);
 
     // Settings layers are attached last so they draw above every panel.
     // Old comp popups removed (the Compressor effect now lives in FX chains)
@@ -1746,16 +1736,16 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
           const IText hintText(UiFont::kValue, EAlign::Center, IColor(255, 178, 186, 198));
           pContainer->AddChildControl(new ITextControl(
             IRECT(panel.L + 24.f, panel.T + 52.f, panel.R - 24.f, panel.T + 72.f),
-            "Model size FULL / LITE is set globally in the footer.", hintText, COLOR_TRANSPARENT));
+            "Model size FULL / LITE is set globally in the AMPS/BANDS header.", hintText, COLOR_TRANSPARENT));
 
           const IVStyle popupStyle = MakePopupStyle();
 
           const IRECT eqArea(panel.L + 20.f, panel.T + 96.f, panel.R - 20.f, panel.B - 20.f);
           const char* const eqLabels[3] = {"EQ LOW", "EQ MID", "EQ HIGH"};
           const char* const eqTips[3] = {
-            "120 Hz low shelf, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
-            "1.2 kHz bell, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
-            "5 kHz high shelf, ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±15 dB",
+            "120 Hz low shelf, +/-15 dB",
+            "1.2 kHz bell, +/-15 dB",
+            "5 kHz high shelf, +/-15 dB",
           };
 
           for (int e = 0; e < 3; e++)
@@ -1799,8 +1789,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
           mAutoLevelButtons[kAutoSlotChainOut] = pMagic;
 
           const IRECT board(panel.L + 12.f, panel.T + 46.f, panel.R - 12.f, panel.B - 12.f);
-          mFxBoard = new FxPedalBoardControl(board, MakeFxBoardCallbacks(FxChainScope::BlockPost, 0),
-                                             IText(UiFont::kFlag, EAlign::Center, kFlagText.mFGColor));
+          mFxBoard = new FxPedalBoardControl(board, MakeFxBoardCallbacks(FxChainScope::BlockPost, 0));
           pContainer->AddChildControl(mFxBoard);
         });
       pPopup->SetTitleRightInset(200.f);
@@ -2098,6 +2087,21 @@ DropbearLoader::~DropbearLoader()
 
   if (mMatchThread.joinable())
     mMatchThread.join();
+
+  // Reclaim commands the audio thread never consumed and anything it retired.
+  {
+    std::unique_ptr<FxCommand> command;
+    while (mFxCommands.Pop(command))
+    {
+    }
+  }
+  while (mFxTrashPending != nullptr)
+  {
+    FxCommand* next = mFxTrashPending->next;
+    delete mFxTrashPending;
+    mFxTrashPending = next;
+  }
+  DrainFxTrash();
 
 #if defined(APP_API) && defined(OS_WIN)
   if (mStandaloneIconBig != nullptr)
@@ -2461,14 +2465,6 @@ void DropbearLoader::PublishBlockTempo()
   }
 }
 
-void DropbearLoader::ApplyPendingFxChainEdit()
-{
-  // Apply a staged FX chain edit on the audio thread so DSP state is never
-  // mutated by the UI thread mid-block.
-  if (mNeedsFxEdit.exchange(false, std::memory_order_acq_rel))
-    ApplyPendingFxEdit(CurrentSampleRate());
-}
-
 void DropbearLoader::ResetRoutingStateIfNeeded()
 {
   // A routing switch changes which stateful chains are running. Reset them on
@@ -2715,8 +2711,10 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
 
 void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
 {
+  // FX commands first: they may swap runtime chains, and tempo should reach
+  // the chain that will actually run this block.
+  ApplyFxCommands();
   PublishBlockTempo();
-  ApplyPendingFxChainEdit();
 
   const int nChansIn = std::max(NInChansConnected(), 0);
   const int nChansOut = std::max(NOutChansConnected(), 0);
@@ -3149,8 +3147,7 @@ void DropbearLoader::ApplyPendingWindowResize()
   // exists, ignore the resize here: the native window can be dragged, the
   // content stays stable and nothing explodes.
   return;
-#endif
-
+#else
   // Must match the scale iPlug2's platform resize uses (GetScreenScale);
   // dividing by a different scale multiplies the window size on every cycle.
   const float windowScale = pGraphics->GetScreenScale();
@@ -3159,14 +3156,6 @@ void DropbearLoader::ApplyPendingWindowResize()
 
   pGraphics->Resize(logicalW, logicalH, 1.f, false);
 
-#if defined(APP_API)
-  // Standalone: rebuilding the layout from inside the platform resize path
-  // feeds the window size back on itself and the window explodes. Keep the
-  // canvas covering the whole window instead (stable); the VST3 host resize
-  // path is well behaved and reflows fully.
-  if (auto* pBackground = pGraphics->GetBackgroundControl())
-    pBackground->SetTargetAndDrawRECTs(pGraphics->GetBounds());
-#else
   // Draw at 1:1 logical pixels and rebuild the layout for the new bounds so
   // the editor reflows to fill the host window.
   LayoutUI(pGraphics);
@@ -3501,15 +3490,32 @@ void DropbearLoader::FlushFileRecovery()
 
 void DropbearLoader::RefreshFxButtonStates()
 {
+  bool blockPre[kNumBands] = {};
+  bool blockPost[kNumBands] = {};
+  bool globalPre = false;
+  bool globalPost = false;
+
+  {
+    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
+    globalPre = mFxDescriptions.globalPre[0].enabled;
+    globalPost = mFxDescriptions.globalPost[0].enabled;
+
+    for (int b = 0; b < kNumBands; b++)
+    {
+      blockPre[b] = mFxDescriptions.blockPre[b][0].enabled;
+      blockPost[b] = mFxDescriptions.blockPost[b][0].enabled;
+    }
+  }
+
   for (int b = 0; b < kNumBands; b++)
   {
     if (mBlockPreFxButtons[b])
-      mBlockPreFxButtons[b]->SetOn(mBlockPre[b][0].enabled);
+      mBlockPreFxButtons[b]->SetOn(blockPre[b]);
     if (mBlockPostFxButtons[b])
-      mBlockPostFxButtons[b]->SetOn(mBlockPost[b][0].enabled);
+      mBlockPostFxButtons[b]->SetOn(blockPost[b]);
   }
-  if (mGlobalPreFxButton) mGlobalPreFxButton->SetOn(mGlobalPre[0].enabled);
-  if (mGlobalPostFxButton) mGlobalPostFxButton->SetOn(mGlobalPost[0].enabled);
+  if (mGlobalPreFxButton) mGlobalPreFxButton->SetOn(globalPre);
+  if (mGlobalPostFxButton) mGlobalPostFxButton->SetOn(globalPost);
 }
 
 void DropbearLoader::UpdatePopupAvailability()
@@ -3528,6 +3534,22 @@ void DropbearLoader::OnIdle()
 {
   if (mShuttingDown.load(std::memory_order_acquire))
     return;
+
+  // Retired DSP is destroyed here, on the message thread, never in the audio
+  // callback. Commands that could not fit in the ring are retried too.
+  DrainFxTrash();
+  mFxCommands.FlushOverflow();
+
+  for (int b = 0; b < kNumBands; b++)
+    for (int p = 0; p < kNumPaths; p++)
+      mBands[b][p].DrainRetired();
+
+  for (int slot = 0; slot < kNumIRSlots; slot++)
+    for (int p = 0; p < kNumPaths; p++)
+      mSharedIRChains[slot][p].DrainRetired();
+
+  for (int p = 0; p < kNumPaths; p++)
+    mReverbIRChains[p].DrainRetired();
 
   // Rebuild the editor for a pending window/host resize once nothing is
   // captured (e.g. after the corner-resizer drag ends).
@@ -4232,13 +4254,12 @@ void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
   mFxChainPopup->SetTitleLeftInset(12.f);
   mFxChainScope = scope;
   mFxChainBand = std::clamp(band, 0, kNumBands - 1);
-  const EffectChain* chain = FxChainFor(scope, band);
+  const EffectChainDescription chain = FxChainFor(scope, band);
   mFxBoard->SetContext(
-    "Drag knobs vertically - wheel adjusts - double-click resets. Footswitch bypasses, X removes, < > reorders.",
-    *chain,
+    chain,
     MakeFxBoardCallbacks(scope, band));
   if (mFxChainGainControl)
-    mFxChainGainControl->SetDb(chain->outputGainDb);
+    mFxChainGainControl->SetDb(chain.outputGainDb);
   mFxChainPopup->Hide(false);
   mFxBoard->SetDirty(false);
   UpdateAutoLevelButtonStates();
@@ -4380,24 +4401,6 @@ void DropbearLoader::ApplyBandEnabledState(IGraphics* pGraphics, int band, bool 
 
   for (int e = 0; e < 3; e++)
     pGraphics->DisableControl(kEqParams[band][e], !active);
-}
-
-void DropbearLoader::SyncBlockPreChainRuntimeForBand(int band)
-{
-  if (band < 0 || band >= kNumBands)
-    return;
-  const double sr = mSampleRate.load(std::memory_order_acquire);
-  for (int path = 0; path < kNumPaths; path++)
-    mBlockPre[band][path].SyncNodesToRuntime(sr);
-}
-
-void DropbearLoader::SyncBlockPostChainRuntimeForBand(int band)
-{
-  if (band < 0 || band >= kNumBands)
-    return;
-  const double sr = mSampleRate.load(std::memory_order_acquire);
-  for (int path = 0; path < kNumPaths; path++)
-    mBlockPost[band][path].SyncNodesToRuntime(sr);
 }
 
 void DropbearLoader::UpdateBandUi()
@@ -4837,12 +4840,3 @@ void DropbearLoader::UpdateFileLabels()
 
   UpdateRoutingUi();
 }
-
-/**
- * Looks for models and IRs that need a new offline level measurement and
- * queues the work.
- *
- * Matching is keyed on the loaded file, a load counter (so reloading the same
- * file re-matches), the lite/full choice, the gain-match switches and the sample
- * rate. Called from OnIdle(), i.e. the UI thread.
- */

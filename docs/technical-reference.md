@@ -406,11 +406,11 @@ loaded file once, auto level re-normalises the knob tweaks on top.
 
 ## State format and compatibility
 
-- Plugin state is a `DBLR`-magic chunk at **version 1** - a clean pre-release
-  baseline with **no migration**. It stores a fixed 64-double parameter block,
+- Plugin state is a `DBLR`-magic chunk at **version 3** - a clean pre-release
+  baseline with **no migration**. It stores a fixed 62-double parameter block,
   three model paths and three IR paths (A, B and the final reverb), followed by
   all 24 effect chains (Global Pre/Post per path and Block Pre/Post per band/path).
-- The 64-double block is every `EParams` value, including `kBpm`. The old
+- The 62-double block is every `EParams` value, including `kBpm`. The old
   per-band compressor controls were removed entirely (the compressor is now a
   `Compressor` effect node), and effect-chain node parameters are stored inside
   the chain bytes, not in the parameter block.
@@ -419,8 +419,8 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   must be re-saved from this build; a one-off backup of the old presets lives
   under `.agent/temp/effect-integration/`. Adding or reordering effect types,
   or changing the parameter block, requires a `kStateVersion` bump.
-- `kMinMigratableVersion == 1`, and only an exact `kStateVersion` match is
-  accepted. Wrong magic, unsupported version, wrong parameter count, unknown
+- Only an exact `kStateVersion` match is accepted.
+  Wrong magic, unsupported version, wrong parameter count, unknown
   effect type or truncated chunk is ignored: current plugin state is retained
   rather than reset to defaults. `APLG` state and stored preset folder/name
   strings are rejected. Measured reverb gains are never stored and are
@@ -447,6 +447,11 @@ loaded file once, auto level re-normalises the knob tweaks on top.
 - Cabinet IRs are parsed on the UI thread when CAB output matching is off, or by
   the matching thread when it is on. The reverb IR is always handled by the
   matching thread. The audio thread never blocks waiting for a load.
+- FX chain edits and NAM model/IR swaps are handed to the audio thread through
+  lock-free queues (`FxHandoff.h`): the callback swaps owning pointers only,
+  and the replaced DSP is retired to the message thread for destruction. NAM
+  FULL/LITE slimming rebuilds the model on the UI thread through a shared model
+  snapshot, never in the callback.
 - NAM models and IRs whose sample rate differs from the host rate are resampled
   internally. The maximum resampler latency across active model and IR stages
   is reported to the host with `SetLatency()`. Bands are not delayed to match
@@ -479,11 +484,17 @@ effects inside each chain* is free.
   convolution). Every effect implements the `IEffect` interface
   (`Reset`/`Flush`/`Process`) and `Process()` takes one or more audio signals,
   so a chain can route mono, stereo or parallel paths through any effect.
-- `EffectNode` is a `std::variant` of effect parameter structs; `EffectChain`
-  keeps the serializable node list in lock-step with polymorphic runtime
-  instances. `SyncNodesToRuntime()` rebuilds instances after structural changes
-  (clearing DSP state), while `SyncParamsToRuntime()` only refreshes parameter
-  values so detector/tail state survives per-block updates.
+- `EffectNode` is a `std::variant` of effect parameter structs. `EffectChain`
+  pairs the serializable description (`EffectChainDescription`: enabled, node
+  list, output gain) with the polymorphic runtime instances. The UI owns the
+  descriptions (`mFxDescriptions`), the audio thread owns the runtime graph
+  (`mGlobalPre/Post`, `mBlockPre/Post`) exclusively, and edits cross through a
+  staged command queue (`FxHandoff.h`): the UI builds replacement chains
+  off-thread, the audio thread only swaps owning pointers at the start of the
+  callback, and retired DSP is destroyed on the message thread.
+  `SyncNodesToRuntime()` rebuilds instances after structural changes (clearing
+  DSP state), while `SyncParamsToRuntime()` only refreshes parameter values so
+  detector/tail state survives per-block updates.
 - All chains start disabled. Available effect types (in `AvailableEffects()`),
   grouped by the pedal-board categories:
   - **Dynamics**: **Compressor** (wraps `BandCompressor`), **Opto Compressor**
@@ -513,9 +524,10 @@ effects inside each chain* is free.
   **IR Reverb** performs genuine streaming FIR convolution from a WAV
   impulse response held in the node's `irPath`; the always-on-screen final Reverb
   IR stage remains a separate post-amp room simulation. An IR Reverb node
-  with no IR is fully transparent (dry). `SetIR()` is fed decoded samples on the
-  UI thread via `nam::detail::load_wav_ir`; the WAV is linearly resampled to the
-  host rate when necessary.
+  with no IR is fully transparent (dry). IR samples are decoded on the UI
+  thread (`ConvolutionIRLoader.h`) into the replacement chain before it is
+  handed to the audio thread; the WAV is linearly resampled to the host rate
+  when necessary.
 - Each `EffectChain` carries a per-chain **FX OUT** gain (dB, -24..+24), applied
   at the end of `EffectChain::Process()` with a short one-pole ramp so dial moves
   do not zipper. A bypassed chain applies no gain. The gain is edited from the

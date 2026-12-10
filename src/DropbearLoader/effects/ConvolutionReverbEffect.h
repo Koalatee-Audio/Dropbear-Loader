@@ -67,11 +67,16 @@ public:
 
   // Non-destructive parameter update (safe to call on every audio block). The
   // effective IR only depends on pre-delay, so avoid rebuilding it when just
-  // mix/enabled changed - this keeps a per-block param sync cheap.
+  // mix/enabled changed - this keeps a per-block param sync cheap. The IR path
+  // is assigned only when it really changed (a structural edit), so the common
+  // path never touches the string's storage.
   void SetParams(const ConvolutionReverbParams& p)
   {
     const bool preDelayChanged = (p.preDelayMs != mParams.preDelayMs);
-    mParams = p;
+    mParams.mix = p.mix;
+    mParams.preDelayMs = p.preDelayMs;
+    if (p.irPath != mParams.irPath)
+      mParams.irPath = p.irPath;
     if (preDelayChanged)
       RebuildEffectiveIR();
   }

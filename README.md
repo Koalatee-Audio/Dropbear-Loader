@@ -181,8 +181,9 @@ changes add a `*` until saved.
   `%LOCALAPPDATA%\Dropbear Loader\Presets` on Windows.
 
 Preset files are `.dlpreset` state chunks. Host state stores all parameters and
-file paths, but not the preset folder or name. Presets saved by earlier versions
-load automatically; their old reverb level is converted to the new dB scale.
+file paths, but not the preset folder or name. There is no preset migration:
+presets saved by earlier versions are rejected, so re-save them from this
+build.
 
 ### Upgrading from AudioPlugin
 

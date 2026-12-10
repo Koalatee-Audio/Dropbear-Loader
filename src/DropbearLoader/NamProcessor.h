@@ -6,17 +6,16 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "IPlugConstants.h"
 #include "IPlug_include_in_plug_hdr.h"
+#include "FxHandoff.h"
 
 // AudioDSPTools' ResamplingContainer uses iPlug's DEFAULT_BLOCK_SIZE without
 // declaring it. Make it visible in the dsp namespace before including it.
@@ -259,50 +258,67 @@ public:
   /** Called at the start of the audio callback: applies queued mutations in order. */
   void ApplyStaging()
   {
-    if (!mHasCommands.load(std::memory_order_acquire))
-      return;
+    PendingCommand command;
+    bool processed = false;
 
-    std::deque<PendingCommand> commands;
-
+    while (mCommands.Pop(command))
     {
-      std::lock_guard<std::mutex> lock(mCommandMutex);
-      commands.swap(mCommands);
-      mHasCommands.store(false, std::memory_order_release);
-    }
-
-    for (auto& command : commands)
-    {
+      processed = true;
       switch (command.type)
       {
         case PendingCommand::Type::SetModel:
+        {
+          std::shared_ptr<ResamplingNAM> previous = std::move(mActiveModel);
           mActiveModel = std::move(command.dsp);
+          PublishSlimModel();
+          RetireDSP(std::move(previous));
           if (command.hasMatchGain)
             PublishAppliedGain(command.matchGain, command.resetSmoother);
           break;
+        }
         case PendingCommand::Type::ClearModel:
-          mActiveModel.reset();
+        {
+          std::shared_ptr<ResamplingNAM> previous = std::move(mActiveModel);
+          PublishSlimModel();
+          RetireDSP(std::move(previous));
           break;
+        }
         case PendingCommand::Type::SetIR:
+        {
+          std::shared_ptr<ResamplingNAM> previous = std::move(mActiveIR);
           mActiveIR = std::move(command.dsp);
+          RetireDSP(std::move(previous));
           if (command.hasMatchGain)
             PublishAppliedGain(command.matchGain, command.resetSmoother);
           break;
+        }
         case PendingCommand::Type::ClearIR:
-          mActiveIR.reset();
+        {
+          std::shared_ptr<ResamplingNAM> previous = std::move(mActiveIR);
+          RetireDSP(std::move(previous));
           break;
-        case PendingCommand::Type::SetSlimSize:
-          mSlimSize.store(command.value, std::memory_order_relaxed);
-          if (mActiveModel)
-            mActiveModel->SetSlimmableSize(command.value);
-          break;
+        }
         case PendingCommand::Type::SetMatchGain:
           PublishAppliedGain(command.value, command.resetSmoother);
           break;
       }
     }
 
-    if (!commands.empty())
+    if (processed)
       PublishStatus();
+  }
+
+  /** UI thread: destroys DSP the audio thread retired. Call periodically. */
+  void DrainRetired()
+  {
+    std::shared_ptr<ResamplingNAM> retired;
+
+    while (mRetired.TryPop(retired))
+      retired.reset();
+
+    // Keep only the newest model snapshot so replaced models are not retained.
+    while (mActiveSnapshots.TryPop(retired))
+      mSlimModelSnapshot = std::move(retired);
   }
 
   /**
@@ -332,7 +348,14 @@ public:
   void SetSlimmableSize(double size)
   {
     mSlimSize.store(size, std::memory_order_relaxed);
-    PushSimpleCommand(PendingCommand::Type::SetSlimSize, size);
+
+    // The model rebuild is expensive, so it runs here on the caller, never in
+    // the audio callback. The shared snapshot keeps the model alive even if the
+    // audio thread has already retired it.
+    DrainRetired();
+
+    if (mSlimModelSnapshot)
+      mSlimModelSnapshot->SetSlimmableSize(size);
   }
 
   void Reset(double sampleRate, int maxBlockSize)
@@ -479,23 +502,39 @@ private:
       ClearModel,
       SetIR,
       ClearIR,
-      SetSlimSize,
       SetMatchGain
     };
 
     Type type = Type::SetModel;
-    std::unique_ptr<ResamplingNAM> dsp;
+    std::shared_ptr<ResamplingNAM> dsp;
     double value = 0.0;
     bool hasMatchGain = false;
     bool resetSmoother = false;
     double matchGain = 1.0;
   };
 
-  void PushCommand(PendingCommand command)
+  void PushCommand(PendingCommand command) { mCommands.Push(std::move(command)); }
+
+  // Audio thread: hands a replaced DSP to the UI-side ring. The ring is far
+  // larger than any burst; if it were ever full, releasing here is the only
+  // bounded fallback.
+  void RetireDSP(std::shared_ptr<ResamplingNAM> dsp)
   {
-    std::lock_guard<std::mutex> lock(mCommandMutex);
-    mCommands.push_back(std::move(command));
-    mHasCommands.store(true, std::memory_order_release);
+    if (!dsp)
+      return;
+
+    if (mRetired.HasSpace())
+      mRetired.TryPush(std::move(dsp));
+  }
+
+  // Audio thread: publishes the active model for UI-side slimming. A shared
+  // copy keeps it alive even after a later swap retires it.
+  void PublishSlimModel()
+  {
+    if (!mActiveSnapshots.HasSpace())
+      return;
+
+    mActiveSnapshots.TryPush(std::shared_ptr<ResamplingNAM>(mActiveModel));
   }
 
   void PushSimpleCommand(PendingCommand::Type type, double value = 0.0, bool hasMatchGain = false,
@@ -582,7 +621,7 @@ private:
       if (outChannels != nullptr)
         *outChannels = outputChannels;
 
-      auto resampling = std::make_unique<ResamplingNAM>(std::move(dsp), sampleRate);
+      auto resampling = std::make_shared<ResamplingNAM>(std::move(dsp), sampleRate);
       resampling->Reset(sampleRate, maxBlockSize);
 
       const double slimSize = mSlimSize.load(std::memory_order_relaxed);
@@ -607,13 +646,17 @@ private:
     }
   }
 
-  std::mutex mCommandMutex;
-  std::deque<PendingCommand> mCommands;
-  std::atomic<bool> mHasCommands{false};
+  // Producers (UI / host restore) are serialized inside StagedQueue; the audio
+  // thread only moves values out. Retired DSP waits for DrainRetired().
+  StagedQueue<PendingCommand, 64> mCommands;
+  SpscRing<std::shared_ptr<ResamplingNAM>, 64> mRetired;
+  // Active model snapshots for UI-side slimming; the UI keeps the latest one.
+  SpscRing<std::shared_ptr<ResamplingNAM>, 8> mActiveSnapshots;
+  std::shared_ptr<ResamplingNAM> mSlimModelSnapshot; // UI thread only
 
   // The audio thread owns these pointers. UI threads only enqueue commands.
-  std::unique_ptr<ResamplingNAM> mActiveModel;
-  std::unique_ptr<ResamplingNAM> mActiveIR;
+  std::shared_ptr<ResamplingNAM> mActiveModel;
+  std::shared_ptr<ResamplingNAM> mActiveIR;
 
   std::atomic<double> mSlimSize{1.0};
 

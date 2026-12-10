@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,6 @@ namespace StateFormat
 {
 constexpr int kStateMagic = 0x44424C52; // 'DBLR'
 constexpr int kStateVersion = 3;
-constexpr int kMinMigratableVersion = 3;
 
 // Must equal DropbearLoader::kNumParams (checked with a static_assert there).
 constexpr int kNumParams = 62;
@@ -64,6 +64,10 @@ inline bool ReadDouble(iplug::IByteChunk& chunk, int& pos, double& value)
 {
   const int nextPos = chunk.Get(&value, pos);
   if (nextPos < 0)
+    return false;
+  // A hostile or corrupt chunk must not push NaN/Inf into the DSP: NaN latches
+  // smoothers and derives out-of-range delay indices.
+  if (!std::isfinite(value))
     return false;
   pos = nextPos;
   return true;
@@ -126,7 +130,8 @@ inline bool ReadBool(iplug::IByteChunk& chunk, int& pos, bool& value)
   return true;
 }
 
-inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
+template <typename Chain>
+inline bool WriteEffectChain(iplug::IByteChunk& chunk, const Chain& chain)
 {
   if (!WriteBool(chunk, chain.enabled)) return false;
   if (!WriteDouble(chunk, chain.outputGainDb)) return false;
@@ -314,7 +319,8 @@ inline bool WriteEffectChain(iplug::IByteChunk& chunk, const EffectChain& chain)
   return true;
 }
 
-inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& chain)
+template <typename Chain>
+inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, Chain& chain)
 {
   if (!ReadBool(chunk, pos, chain.enabled)) return false;
   double outputGainDb = 0.0;
@@ -322,6 +328,11 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
   chain.outputGainDb = std::clamp(outputGainDb, -24.0, 24.0);
   int count = 0;
   if (!ReadInt(chunk, pos, count) || count < 0) return false;
+  // Validate the count against the bytes actually left before reserving: a
+  // tiny hostile file can otherwise claim INT_MAX nodes and throw bad_alloc.
+  // Every node stores at least a type, an enabled flag and one parameter.
+  constexpr int kMinNodeBytes = static_cast<int>(sizeof(int) * 2 + sizeof(double));
+  if (count > (chunk.Size() - pos) / kMinNodeBytes) return false;
   chain.nodes.clear();
   chain.nodes.reserve(static_cast<size_t>(count));
   for (int i = 0; i < count; i++)
@@ -576,13 +587,8 @@ inline bool ReadEffectChain(iplug::IByteChunk& chunk, int& pos, EffectChain& cha
   return true;
 }
 
-struct ChainSet
-{
-  EffectChain globalPre[3];
-  EffectChain globalPost[3];
-  EffectChain blockPre[3][3];
-  EffectChain blockPost[3][3];
-};
+// Descriptions only: the state format never carries runtime DSP instances.
+using ChainSet = FxChainSet;
 
 inline bool WriteState(iplug::IByteChunk& chunk,
                        const double* params,
@@ -627,15 +633,24 @@ inline int ReadState(iplug::IByteChunk& chunk,
   if (version != kStateVersion)
     return -1;
 
-  for (int i = 0; i < kNumParams; i++)
-    if (!ReadDouble(chunk, pos, params[i])) return -1;
-  for (auto& p : modelPaths) if (!ReadString(chunk, pos, p)) return -1;
-  for (auto& p : irPaths) if (!ReadString(chunk, pos, p)) return -1;
-  for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPre[path])) return -1;
-  for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPost[path])) return -1;
-  for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPre[b][path])) return -1;
-  for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPost[b][path])) return -1;
-  return pos;
+  try
+  {
+    for (int i = 0; i < kNumParams; i++)
+      if (!ReadDouble(chunk, pos, params[i])) return -1;
+    for (auto& p : modelPaths) if (!ReadString(chunk, pos, p)) return -1;
+    for (auto& p : irPaths) if (!ReadString(chunk, pos, p)) return -1;
+    for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPre[path])) return -1;
+    for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.globalPost[path])) return -1;
+    for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPre[b][path])) return -1;
+    for (int b = 0; b < 3; b++) for (int path = 0; path < 3; path++) if (!ReadEffectChain(chunk, pos, chains.blockPost[b][path])) return -1;
+    return pos;
+  }
+  catch (...)
+  {
+    // Allocation or container failures from a malformed chunk must not escape
+    // into the host's state-restore callback.
+    return -1;
+  }
 }
 
 } // namespace StateFormat

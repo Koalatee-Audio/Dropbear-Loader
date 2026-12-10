@@ -17,6 +17,7 @@
 #include "BandCompressor.h"
 #include "BandSplitter.h"
 #include "DspUtils.h"
+#include "FxHandoff.h"
 #include "GainRange.h"
 #include "IPlugParameter.h"
 #include "MeterMath.h"
@@ -2143,7 +2144,6 @@ void TestStateRoundTrip()
   // use StateFormat::kNumParams
   CHECK(StateFormat::kStateMagic == 0x44424C52);
   CHECK(StateFormat::kStateVersion == 3);
-  CHECK(StateFormat::kMinMigratableVersion == 3);
 
   std::array<double, StateFormat::kNumParams> written{};
   for (int i = 0; i < StateFormat::kNumParams; i++)
@@ -2377,7 +2377,6 @@ void TestPresetListScrollMapping()
 void TestStateRejectsWrongMagicAndVersion()
 {
   CHECK(StateFormat::kStateVersion == 3);
-  CHECK(StateFormat::kMinMigratableVersion == 3);
 
   std::array<double, StateFormat::kNumParams> values{};
   values.fill(123.0);
@@ -2406,7 +2405,7 @@ void TestStateRejectsWrongMagicAndVersion()
   CHECK(StateFormat::ReadState(wrongVersion, 0, values.data(), modelPaths, irPaths, chains) < 0);
 
   iplug::IByteChunk tooOldVersion;
-  const int unsupportedVersion = StateFormat::kMinMigratableVersion - 1;
+  const int unsupportedVersion = StateFormat::kStateVersion - 1;
   tooOldVersion.Put(&StateFormat::kStateMagic);
   tooOldVersion.Put(&unsupportedVersion);
   CHECK(StateFormat::ReadState(tooOldVersion, 0, values.data(), modelPaths, irPaths, chains) < 0);
@@ -2435,6 +2434,106 @@ void TestStateRejectsTruncatedChunk()
   std::array<std::string, StateFormat::kNumIRPaths> readIRs = {"keep-d", "keep-e", "keep-f"};
   StateFormat::ChainSet readChains;
   CHECK(StateFormat::ReadState(truncated, 0, read.data(), readModels, readIRs, readChains) < 0);
+}
+
+void TestStateRejectsHostilePayloads()
+{
+  // A tiny chunk claiming INT_MAX nodes must be rejected before reserving.
+  iplug::IByteChunk hostileCount;
+  CHECK(StateFormat::WriteHeader(hostileCount));
+  for (int i = 0; i < StateFormat::kNumParams; i++)
+    CHECK(StateFormat::WriteDouble(hostileCount, 0.0));
+  for (int i = 0; i < StateFormat::kNumModelPaths; i++)
+    CHECK(StateFormat::WriteString(hostileCount, std::string()));
+  for (int i = 0; i < StateFormat::kNumIRPaths; i++)
+    CHECK(StateFormat::WriteString(hostileCount, std::string()));
+  CHECK(StateFormat::WriteBool(hostileCount, true));
+  CHECK(StateFormat::WriteDouble(hostileCount, 0.0));
+  CHECK(StateFormat::WriteInt(hostileCount, std::numeric_limits<int>::max()));
+
+  std::array<double, StateFormat::kNumParams> read{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet readChains;
+  CHECK(StateFormat::ReadState(hostileCount, 0, read.data(), readModels, readIRs, readChains) < 0);
+
+  // NaN/Inf doubles anywhere in the payload are rejected.
+  std::array<double, StateFormat::kNumParams> params{};
+  const std::array<std::string, StateFormat::kNumModelPaths> modelPaths = {"a", "b", "c"};
+  const std::array<std::string, StateFormat::kNumIRPaths> irPaths = {"d", "e", "f"};
+  StateFormat::ChainSet chains;
+  iplug::IByteChunk valid;
+  CHECK(StateFormat::WriteState(valid, params.data(), modelPaths, irPaths, chains));
+
+  const int firstParamOffset = static_cast<int>(sizeof(int) * 2);
+  for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity(),
+                           -std::numeric_limits<double>::infinity()})
+  {
+    iplug::IByteChunk corrupt;
+    corrupt.PutBytes(valid.GetData(), valid.Size());
+    std::memcpy(corrupt.GetData() + firstParamOffset, &bad, sizeof(bad));
+    CHECK(StateFormat::ReadState(corrupt, 0, read.data(), readModels, readIRs, readChains) < 0);
+  }
+}
+
+void TestEffectChainDescriptionHandoff()
+{
+  EffectChainDescription description;
+  description.enabled = true;
+  description.outputGainDb = -3.0;
+  description.nodes.push_back(MakeEffectNode(CompressorParams{}));
+
+  EffectChain runtime;
+  runtime.SetDescription(description);
+  runtime.Reset(48000.0, 128);
+
+  CHECK(runtime.enabled == description.enabled);
+  CHECK(runtime.nodes.size() == 1);
+  CHECK(runtime.EffectAt(0) != nullptr);
+
+  const EffectChainDescription roundTrip = runtime.Description();
+  CHECK(roundTrip.enabled == description.enabled);
+  CHECK(roundTrip.outputGainDb == description.outputGainDb);
+  CHECK(roundTrip.nodes.size() == 1);
+
+  // Parameter sync is non-structural: the runtime instance must survive.
+  IEffect* effect = runtime.EffectAt(0);
+  runtime.SyncParamsToRuntime();
+  CHECK(runtime.EffectAt(0) == effect);
+}
+
+void TestFxHandoffQueue()
+{
+  // Commands: producers serialize, the consumer drains lock-free, overflow
+  // keeps production order once the ring has room again.
+  StagedQueue<std::unique_ptr<int>, 2> commands;
+  commands.Push(std::make_unique<int>(1));
+  commands.Push(std::make_unique<int>(2));
+  commands.Push(std::make_unique<int>(3)); // ring full -> overflow
+
+  std::unique_ptr<int> out;
+  CHECK(commands.Pop(out) && *out == 1);
+  out.reset();
+  CHECK(commands.Pop(out) && *out == 2);
+  out.reset();
+  CHECK(!commands.Pop(out));
+
+  commands.FlushOverflow();
+  CHECK(commands.Pop(out) && *out == 3);
+  out.reset();
+  CHECK(!commands.Pop(out));
+
+  // Trash ring: fixed capacity, never blocks.
+  SpscRing<int, 2> ring;
+  CHECK(ring.TryPush(4));
+  CHECK(ring.TryPush(5));
+  CHECK(!ring.TryPush(6));
+
+  int value = 0;
+  CHECK(ring.TryPop(value) && value == 4);
+  CHECK(ring.TryPop(value) && value == 5);
+  CHECK(!ring.TryPop(value));
 }
 
 void TestPresetStorageOnTempRoot()
@@ -2606,10 +2705,13 @@ int main()
   TestMultiEffectChainStateRoundTrip();
   TestStateRejectsLegacyVersions();
   TestPresetNameSanitizing();
+  TestEffectChainDescriptionHandoff();
+  TestFxHandoffQueue();
   TestPresetStorageOnTempRoot();
   TestPresetListScrollMapping();
   TestStateRejectsWrongMagicAndVersion();
   TestStateRejectsTruncatedChunk();
+  TestStateRejectsHostilePayloads();
 
   if (gFailures > 0)
   {

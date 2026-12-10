@@ -262,32 +262,43 @@ inline void ApplyEffectParams(IEffect& effect, const EffectParams& params)
 }
 
 /**
- * An ordered list of effects with an on/off switch. The description (nodes) and
- * the runtime instances (mEffects) are kept in lock-step:
+ * Plain, serializable description of one chain: everything the UI edits and
+ * the state format stores, and nothing the audio thread runs. Descriptions are
+ * cheap to copy (a node vector) and can be handed between threads freely.
+ */
+struct EffectChainDescription
+{
+  bool enabled = false; // all FX chains start inactive
+  std::vector<EffectNode> nodes;
+  double outputGainDb = 0.0; // per-chain output volume (dB), applied after the effects
+};
+
+/**
+ * An ordered list of effects with an on/off switch. The description (enabled,
+ * nodes, output gain) is the base class; the runtime instances (mEffects) are
+ * kept in lock-step with it:
  *   - RebuildRuntime() (via Reset/SyncNodesToRuntime) recreates instances after
  *     structural changes and clears DSP state;
  *   - SyncParamsToRuntime() only refreshes parameter values, so detector/tail
  *     state survives and is safe to call every audio block.
  *
+ * Ownership rule: the audio thread owns live EffectChain instances exclusively.
+ * UI code only touches EffectChainDescription copies (see FxChainSet below) and
+ * hands replacements over through DropbearLoader's staged command queue.
+ *
  * Process() accepts one or more audio signals. The single-buffer overload is a
  * convenience for the per-path mono chains used by the plugin today.
  */
-class EffectChain final
+class EffectChain final : public EffectChainDescription
 {
 public:
-  bool enabled = false; // all FX chains start inactive
-  std::vector<EffectNode> nodes;
-  double outputGainDb = 0.0; // per-chain output volume (dB), applied after the effects
-
   EffectChain() = default;
 
-  // Copying a chain copies its *description* (enabled + nodes + output gain)
-  // and rebuilds fresh runtime instances from those nodes. Runtime DSP state is
-  // never shared or copied - two chains always own independent effect instances.
+  // Copying a chain copies its *description* and rebuilds fresh runtime
+  // instances from those nodes. Runtime DSP state is never shared or copied -
+  // two chains always own independent effect instances.
   EffectChain(const EffectChain& other)
-  : enabled(other.enabled)
-  , nodes(other.nodes)
-  , outputGainDb(other.outputGainDb)
+  : EffectChainDescription(other)
   , mSampleRate(other.mSampleRate)
   , mMaxBlockSize(other.mMaxBlockSize)
   {
@@ -298,9 +309,7 @@ public:
   {
     if (this != &other)
     {
-      enabled = other.enabled;
-      nodes = other.nodes;
-      outputGainDb = other.outputGainDb;
+      EffectChainDescription::operator=(other);
       mSampleRate = other.mSampleRate;
       mMaxBlockSize = other.mMaxBlockSize;
       RebuildRuntime(mSampleRate, mMaxBlockSize);
@@ -310,6 +319,17 @@ public:
 
   EffectChain(EffectChain&&) = default;
   EffectChain& operator=(EffectChain&&) = default;
+
+  // Description-only handoff: copies no runtime state and creates no effects.
+  EffectChainDescription Description() const
+  {
+    return static_cast<const EffectChainDescription&>(*this);
+  }
+
+  void SetDescription(const EffectChainDescription& description)
+  {
+    static_cast<EffectChainDescription&>(*this) = description;
+  }
 
   // Structural sync: (re)create runtime effects from nodes and clear state.
   void Reset(double sampleRate, int maxBlockSize = 512)
@@ -406,3 +426,20 @@ private:
   int mMaxBlockSize = 512;
   double mCurrentGain = 1.0; // smoothed linear output gain (runtime only)
 };
+
+/**
+ * The 24 chains of the plugin: global Pre/Post per path and block Pre/Post per
+ * band/path. Instantiated with descriptions for the UI/state side and with
+ * EffectChain for the audio-owned runtime graph.
+ */
+template <typename Chain>
+struct FxChainSetT
+{
+  Chain globalPre[3];
+  Chain globalPost[3];
+  Chain blockPre[3][3];
+  Chain blockPost[3][3];
+};
+
+using FxChainSet = FxChainSetT<EffectChainDescription>;
+using FxRuntimeSet = FxChainSetT<EffectChain>;

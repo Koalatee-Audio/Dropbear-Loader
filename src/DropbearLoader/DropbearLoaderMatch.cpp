@@ -643,7 +643,7 @@ void DropbearLoader::RunReverbMatch(const MatchJob& job)
 namespace
 {
 // Band/IR/reverb corrections are capped like the matches they compose with;
-// the master dial is capped by its own ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±48 dB parameter range.
+// the master dial is capped by its own +/-48 dB parameter range.
 constexpr double kAutoLevelMaxCorrectionDb = 24.0;
 
 // Results land on the 0.1 dB dial grid so the readouts match what dragging
