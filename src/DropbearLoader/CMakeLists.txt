@@ -61,6 +61,7 @@ iplug_add_plugin(DropbearLoader
     DropbearLoaderAutoLevel.cpp
     DropbearLoaderPresets.cpp
     DropbearLoaderState.cpp
+    DropbearLoaderUi.cpp
     DropbearLoader.h
     AutoLevel.h
     BandCompressor.h

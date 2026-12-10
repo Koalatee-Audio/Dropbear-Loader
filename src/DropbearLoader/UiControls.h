@@ -5,6 +5,7 @@
 
 #include "UiStyle.h"
 #include "UiModal.h"
+#include "UiEditorControls.h"
 #include "UiMeterControl.h"
 #include "UiStatusControl.h"
 #include "UiButtons.h"

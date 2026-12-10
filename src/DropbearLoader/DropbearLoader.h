@@ -579,6 +579,41 @@ private:
                            const DspUtils::RoutingLayout& layout, bool outputStereo, int nChansOut);
   void UpdateBandUi();
   void RefreshFxButtonStates();
+  // Editor layout, split into per-section builders in DropbearLoaderUi.cpp.
+  struct EditorRects
+  {
+    IRECT bounds;
+    IRECT inner;
+    IRECT presetHeader;
+    IRECT globalHeaderArea;
+    IRECT globalRow;
+    IRECT ampsHeaderArea;
+    IRECT bandsArea;
+    IRECT cabRoomHeaderArea;
+    IRECT cabRoomRow;
+    IRECT cabPanel;
+    IRECT roomPanel;
+    IRECT footer;
+    IRECT footerStatus;
+    IRECT footerRight;
+    IRECT footerBpm;
+    int splitMode = 0;
+    bool ampMode = false;
+    int ampCount = 0;
+
+    EditorRects(IGraphics& g, const IRECT& editorBounds, int initialSplitMode, bool initialAmpMode,
+                int initialAmpCount);
+  };
+  void BuildHeader(IGraphics* pGraphics, const EditorRects& rects);
+  void BuildGlobalRow(IGraphics* pGraphics, const EditorRects& rects);
+  void BuildBandPanels(IGraphics* pGraphics, const EditorRects& rects);
+  void BuildCabRoom(IGraphics* pGraphics, const EditorRects& rects);
+  void BuildFooter(IGraphics* pGraphics, const EditorRects& rects);
+  void BuildPopupLayers(IGraphics* pGraphics, const EditorRects& rects);
+  // Helpers shared with the UI updates that stay in the core TU.
+  const char* BlockHeaderTitle(int block, bool ampMode, int ampCountIndex, int splitMode) const;
+  WDL_String NamPopupTitle(int block, bool ampMode, int ampCountIndex, int splitMode) const;
+  IRECT CenteredSmallKnobCell(const IRECT& area, int index, int visible, int slots) const;
   // Editor-wide key handling for modal popups: Escape dismisses, Return
   // activates the modal's default action. virtualKey is an IKeyPress VK code.
   bool HandleEditorKey(int virtualKey, bool isUp);
