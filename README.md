@@ -262,6 +262,10 @@ The Windows x64 installer is built with [Inno Setup](https://jrsoftware.org/isin
 powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 ```
 
+Or run `build-release.cmd`, which configures, builds Release and packages the
+installer in one step. It clears `build/out` first, because Debug and Release
+share that directory and a stale Debug binary must never be packaged.
+
 The script reads the version from `src/DropbearLoader/config.h`, checks for
 `build/out/DropbearLoader.exe` and `build/out/DropbearLoader.vst3`, and writes
 `DropbearLoader-<version>-win-x64-setup.exe` to `build/installer/`.
