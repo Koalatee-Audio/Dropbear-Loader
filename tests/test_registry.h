@@ -5,4 +5,5 @@
 void RunDspTests();
 void RunPresetTests();
 void RunStateTests();
+void RunLibraryTests();
 

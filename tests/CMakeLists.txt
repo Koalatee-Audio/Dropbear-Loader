@@ -5,6 +5,8 @@ add_executable(dropbear_loader_tests
   test_dsp.cpp
   test_presets.cpp
   test_state.cpp
+  test_library.cpp
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/DropbearLoader/Sha256.cpp"
   "${IPLUG2_DIR}/IPlug/IPlugPaths.cpp"
   "${IPLUG2_DIR}/IPlug/IPlugParameter.cpp"
 )
@@ -14,6 +16,7 @@ target_include_directories(dropbear_loader_tests PRIVATE
   "${IPLUG2_DIR}/IPlug"
   "${IPLUG2_DIR}/IPlug/Extras"
   "${IPLUG2_DIR}/WDL"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../external/NeuralAmpModelerCore/Dependencies/nlohmann"
 )
 
 target_compile_definitions(dropbear_loader_tests PRIVATE

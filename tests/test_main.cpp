@@ -15,6 +15,7 @@ int main()
   RunDspTests();
   RunPresetTests();
   RunStateTests();
+  RunLibraryTests();
 
   if (gFailures > 0)
   {

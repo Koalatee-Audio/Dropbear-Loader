@@ -79,6 +79,8 @@ iplug_add_plugin(DropbearLoader
     FxEffectCatalog.h
     FxNodeParams.h
     FxNodeParams.cpp
+    LibraryIndex.h
+    LibraryLocation.h
     MatchConstants.h
     IconsFontaudio.h
     IconsFontRemix.h
@@ -90,6 +92,8 @@ iplug_add_plugin(DropbearLoader
     ReverbMix.h
     ReverbNormalizer.h
     ReverbStage.h
+    Sha256.h
+    Sha256.cpp
     StateFormat.h
     ToneEq.h
     UiButtons.h

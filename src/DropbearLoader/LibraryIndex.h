@@ -1,0 +1,553 @@
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cwctype>
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "LibraryLocation.h"
+#include "Sha256.h"
+#include "json.hpp"
+
+enum class LibraryKind
+{
+  Model,
+  Ir
+};
+
+struct LibraryItem
+{
+  std::string hash;         // full SHA-256, lowercase hex
+  std::filesystem::path path; // absolute path on disk
+  std::string displayName;  // user-facing alias, editable
+  LibraryKind kind = LibraryKind::Model;
+  std::string category;     // Amp / Cab / Reverb / Other
+  std::uint64_t size = 0;
+  std::int64_t importedAt = 0;
+  double sampleRate = 0.0;
+  int channels = 0;
+  bool favourite = false;
+  std::int64_t lastUsedAt = 0;
+};
+
+namespace LibraryIndexDetail
+{
+inline std::string ToLowerAscii(std::string value)
+{
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return value;
+}
+
+inline bool IsHexString(const std::string& value)
+{
+  return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+  });
+}
+
+inline bool IsValidContentHash(const std::string& hash)
+{
+  return hash.size() == Sha256::kDigestSize * 2 && IsHexString(hash);
+}
+
+inline const char* KindToString(LibraryKind kind)
+{
+  return kind == LibraryKind::Model ? "model" : "ir";
+}
+
+inline bool KindFromString(const std::string& text, LibraryKind& kind)
+{
+  if (text == "model")
+  {
+    kind = LibraryKind::Model;
+    return true;
+  }
+
+  if (text == "ir")
+  {
+    kind = LibraryKind::Ir;
+    return true;
+  }
+
+  return false;
+}
+
+/** Strips the trailing "-<16 hex>" suffix from an imported file name. */
+inline std::string DisplayNameFromFileName(const std::string& stem)
+{
+  const std::size_t dash = stem.rfind('-');
+
+  if (dash != std::string::npos && dash + 1 < stem.size())
+  {
+    const std::string suffix = stem.substr(dash + 1);
+
+    if (suffix.size() == 16 && IsHexString(suffix))
+      return stem.substr(0, dash);
+  }
+
+  return stem;
+}
+
+inline bool PathsEqual(const std::filesystem::path& a, const std::filesystem::path& b)
+{
+  const auto left = a.lexically_normal();
+  const auto right = b.lexically_normal();
+
+#if defined(_WIN32)
+  const std::wstring leftText = left.wstring();
+  const std::wstring rightText = right.wstring();
+
+  if (leftText.size() != rightText.size())
+    return false;
+
+  for (std::size_t i = 0; i < leftText.size(); i++)
+  {
+    if (std::towlower(leftText[i]) != std::towlower(rightText[i]))
+      return false;
+  }
+
+  return true;
+#else
+  return left == right;
+#endif
+}
+
+inline bool ItemsEqual(const LibraryItem& a, const LibraryItem& b)
+{
+  return a.hash == b.hash && PathsEqual(a.path, b.path) && a.displayName == b.displayName && a.kind == b.kind &&
+         a.category == b.category && a.size == b.size && a.importedAt == b.importedAt &&
+         a.sampleRate == b.sampleRate && a.channels == b.channels && a.favourite == b.favourite &&
+         a.lastUsedAt == b.lastUsedAt;
+}
+
+inline std::string StorePath(const std::filesystem::path& path, const std::filesystem::path& root)
+{
+  std::error_code error;
+  const auto relative = std::filesystem::relative(path, root, error);
+
+  if (!error && !relative.empty())
+  {
+    const std::string generic = relative.generic_string();
+
+    if (!generic.empty() && generic.rfind("..", 0) != 0)
+    {
+      const auto utf8 = relative.generic_u8string();
+      return std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+    }
+  }
+
+  std::string absolute = LibraryLocation::PathToUtf8(path);
+  std::replace(absolute.begin(), absolute.end(), '\\', '/');
+  return absolute;
+}
+
+inline std::filesystem::path LoadPath(const std::string& text, const std::filesystem::path& root)
+{
+  const auto path = LibraryLocation::PathFromUtf8(text);
+  return path.is_absolute() ? path : root / path;
+}
+
+inline bool ItemFromJson(const nlohmann::json& entry, const std::filesystem::path& root, LibraryItem& item)
+{
+  try
+  {
+    if (!entry.is_object())
+      return false;
+
+    if (!entry.contains("hash") || !entry["hash"].is_string())
+      return false;
+
+    const std::string hash = ToLowerAscii(entry["hash"].get<std::string>());
+
+    if (!IsValidContentHash(hash))
+      return false;
+
+    if (!entry.contains("path") || !entry["path"].is_string() || entry["path"].get<std::string>().empty())
+      return false;
+
+    item = {};
+    item.hash = hash;
+    item.path = LoadPath(entry["path"].get<std::string>(), root);
+
+    if (entry.contains("displayName") && entry["displayName"].is_string())
+      item.displayName = entry["displayName"].get<std::string>();
+
+    if (entry.contains("kind") && entry["kind"].is_string())
+    {
+      if (!KindFromString(entry["kind"].get<std::string>(), item.kind))
+        return false;
+    }
+
+    if (entry.contains("category") && entry["category"].is_string())
+      item.category = entry["category"].get<std::string>();
+
+    if (entry.contains("size") && entry["size"].is_number_unsigned())
+      item.size = entry["size"].get<std::uint64_t>();
+
+    if (entry.contains("importedAt") && entry["importedAt"].is_number_integer())
+      item.importedAt = entry["importedAt"].get<std::int64_t>();
+
+    if (entry.contains("sampleRate") && entry["sampleRate"].is_number())
+    {
+      const double value = entry["sampleRate"].get<double>();
+      if (std::isfinite(value) && value >= 0.0)
+        item.sampleRate = value;
+    }
+
+    if (entry.contains("channels") && entry["channels"].is_number_integer())
+      item.channels = std::max(0, entry["channels"].get<int>());
+
+    if (entry.contains("favourite") && entry["favourite"].is_boolean())
+      item.favourite = entry["favourite"].get<bool>();
+
+    if (entry.contains("lastUsedAt") && entry["lastUsedAt"].is_number_integer())
+      item.lastUsedAt = entry["lastUsedAt"].get<std::int64_t>();
+
+    if (item.displayName.empty())
+      item.displayName = DisplayNameFromFileName(
+        LibraryLocation::PathToUtf8(item.path.stem()));
+
+    return true;
+  }
+  catch (...)
+  {
+    return false;
+  }
+}
+
+inline nlohmann::json ItemToJson(const LibraryItem& item, const std::filesystem::path& root)
+{
+  nlohmann::json entry;
+  entry["hash"] = item.hash;
+  entry["path"] = StorePath(item.path, root);
+  entry["displayName"] = item.displayName;
+  entry["kind"] = KindToString(item.kind);
+  entry["category"] = item.category;
+  entry["size"] = item.size;
+  entry["importedAt"] = item.importedAt;
+  entry["sampleRate"] = item.sampleRate;
+  entry["channels"] = item.channels;
+  entry["favourite"] = item.favourite;
+  entry["lastUsedAt"] = item.lastUsedAt;
+  return entry;
+}
+} // namespace LibraryIndexDetail
+
+/**
+ * Disk-backed index of the user library.
+ *
+ * The filesystem is the source of truth: the index is a metadata cache that can
+ * always be rebuilt by scanning Models/ and IRs/. Paths are stored relative to
+ * the library root so moving the root does not invalidate the cache.
+ *
+ * Not thread-safe. The UI thread owns the live instance; the library worker
+ * only reads files and returns results.
+ */
+class LibraryIndex
+{
+public:
+  static constexpr int kSchemaVersion = 1;
+  static constexpr std::uintmax_t kMaxIndexBytes = 64ull * 1024ull * 1024ull;
+
+  using ItemList = std::vector<LibraryItem>;
+
+  void Clear() { mItems.clear(); }
+  bool Empty() const { return mItems.empty(); }
+  const ItemList& Items() const { return mItems; }
+
+  const LibraryItem* FindByHash(const std::string& hash) const
+  {
+    const std::string wanted = LibraryIndexDetail::ToLowerAscii(hash);
+
+    for (const auto& item : mItems)
+    {
+      if (item.hash == wanted)
+        return &item;
+    }
+
+    return nullptr;
+  }
+
+  const LibraryItem* FindByPath(const std::filesystem::path& path) const
+  {
+    for (const auto& item : mItems)
+    {
+      if (LibraryIndexDetail::PathsEqual(item.path, path))
+        return &item;
+    }
+
+    return nullptr;
+  }
+
+  /** Adds a new hash or refreshes an existing entry. Returns true when changed. */
+  bool AddOrUpdate(LibraryItem item)
+  {
+    if (!LibraryIndexDetail::IsValidContentHash(item.hash) || item.path.empty())
+      return false;
+
+    item.hash = LibraryIndexDetail::ToLowerAscii(item.hash);
+
+    if (item.displayName.empty())
+      item.displayName = LibraryIndexDetail::DisplayNameFromFileName(
+        LibraryLocation::PathToUtf8(item.path.stem()));
+
+    for (auto& existing : mItems)
+    {
+      if (existing.hash != item.hash)
+        continue;
+
+      LibraryItem merged = existing;
+
+      if (!item.displayName.empty())
+        merged.displayName = item.displayName;
+
+      if (!item.path.empty())
+        merged.path = item.path;
+
+      if (!item.category.empty())
+        merged.category = item.category;
+
+      merged.kind = item.kind;
+      merged.size = item.size;
+      merged.importedAt = item.importedAt != 0 ? item.importedAt : existing.importedAt;
+      merged.sampleRate = item.sampleRate;
+      merged.channels = item.channels;
+      merged.favourite = existing.favourite || item.favourite;
+      merged.lastUsedAt = std::max(existing.lastUsedAt, item.lastUsedAt);
+
+      const bool changed = !LibraryIndexDetail::ItemsEqual(existing, merged);
+      existing = std::move(merged);
+      return changed;
+    }
+
+    mItems.push_back(std::move(item));
+    return true;
+  }
+
+  bool RemoveByHash(const std::string& hash)
+  {
+    const std::string wanted = LibraryIndexDetail::ToLowerAscii(hash);
+    const auto it = std::find_if(mItems.begin(), mItems.end(), [&wanted](const LibraryItem& item) {
+      return item.hash == wanted;
+    });
+
+    if (it == mItems.end())
+      return false;
+
+    mItems.erase(it);
+    return true;
+  }
+
+  /**
+   * Unions another instance's items into this one. Used when two plugin
+   * instances import concurrently: the newest lastUsedAt wins for display
+   * metadata and favourites are never lost.
+   */
+  std::size_t MergeFrom(const LibraryIndex& other)
+  {
+    std::size_t added = 0;
+
+    for (const auto& incoming : other.mItems)
+    {
+      auto it = std::find_if(mItems.begin(), mItems.end(), [&incoming](const LibraryItem& item) {
+        return item.hash == incoming.hash;
+      });
+
+      if (it == mItems.end())
+      {
+        mItems.push_back(incoming);
+        ++added;
+        continue;
+      }
+
+      LibraryItem& existing = *it;
+
+      if (incoming.lastUsedAt > existing.lastUsedAt)
+      {
+        existing.displayName = incoming.displayName.empty() ? existing.displayName : incoming.displayName;
+        existing.category = incoming.category.empty() ? existing.category : incoming.category;
+        existing.lastUsedAt = incoming.lastUsedAt;
+        existing.path = incoming.path.empty() ? existing.path : incoming.path;
+      }
+
+      if (existing.displayName.empty())
+        existing.displayName = incoming.displayName;
+
+      if (existing.category.empty())
+        existing.category = incoming.category;
+
+      if (existing.path.empty())
+        existing.path = incoming.path;
+
+      existing.favourite = existing.favourite || incoming.favourite;
+    }
+
+    return added;
+  }
+
+  bool Load(const std::filesystem::path& file, const std::filesystem::path& root)
+  {
+    mItems.clear();
+
+    std::string text;
+
+    if (!LibraryLocation::ReadFileToString(file, text, kMaxIndexBytes))
+      return false;
+
+    try
+    {
+      const nlohmann::json document = nlohmann::json::parse(text);
+
+      if (!document.is_object())
+        return false;
+
+      if (!document.contains("schemaVersion") || !document["schemaVersion"].is_number_integer() ||
+          document["schemaVersion"].get<int>() != kSchemaVersion)
+        return false;
+
+      if (!document.contains("items") || !document["items"].is_array())
+        return false;
+
+      for (const auto& entry : document["items"])
+      {
+        LibraryItem item;
+
+        if (LibraryIndexDetail::ItemFromJson(entry, root, item))
+          AddOrUpdate(std::move(item));
+      }
+
+      return true;
+    }
+    catch (...)
+    {
+      mItems.clear();
+      return false;
+    }
+  }
+
+  bool Save(const std::filesystem::path& file, const std::filesystem::path& root) const
+  {
+    try
+    {
+      std::vector<const LibraryItem*> sorted;
+      sorted.reserve(mItems.size());
+
+      for (const auto& item : mItems)
+        sorted.push_back(&item);
+
+      std::sort(sorted.begin(), sorted.end(), [](const LibraryItem* a, const LibraryItem* b) {
+        const std::string left = LibraryIndexDetail::ToLowerAscii(a->displayName);
+        const std::string right = LibraryIndexDetail::ToLowerAscii(b->displayName);
+
+        if (left != right)
+          return left < right;
+
+        return a->hash < b->hash;
+      });
+
+      nlohmann::json document;
+      document["schemaVersion"] = kSchemaVersion;
+      document["items"] = nlohmann::json::array();
+
+      for (const LibraryItem* item : sorted)
+        document["items"].push_back(LibraryIndexDetail::ItemToJson(*item, root));
+
+      return LibraryLocation::WriteFileAtomically(file, document.dump(2));
+    }
+    catch (...)
+    {
+      return false;
+    }
+  }
+
+  /**
+   * Rebuilds the index from Models/ and IRs/. hashFile returns the lowercase or
+   * uppercase hex SHA-256 for a path, or an empty string on failure. The worker
+   * supplies a streaming file hasher; tests supply a fake.
+   *
+   * Existing display names, categories, favourites and timestamps are kept for
+   * hashes that are already indexed.
+   */
+  template <typename HashFileFn>
+  std::size_t RebuildFromFiles(const std::filesystem::path& root, HashFileFn&& hashFile)
+  {
+    LibraryIndex rebuilt;
+    const LibraryIndex& previous = *this;
+
+    struct ScanTarget
+    {
+      const char* folder;
+      LibraryKind kind;
+      const char* extension;
+    };
+
+    static constexpr ScanTarget kTargets[] = {
+      {"Models", LibraryKind::Model, ".nam"},
+      {"IRs", LibraryKind::Ir, ".wav"},
+    };
+
+    for (const ScanTarget& target : kTargets)
+    {
+      const auto directory = root / target.folder;
+      std::error_code error;
+
+      if (!std::filesystem::is_directory(directory, error) || error)
+        continue;
+
+      for (const auto& entry : std::filesystem::recursive_directory_iterator(directory, error))
+      {
+        if (error)
+          break;
+
+        if (!entry.is_regular_file(error) || error)
+          continue;
+
+        std::string extension = LibraryLocation::PathToUtf8(entry.path().extension());
+        extension = LibraryIndexDetail::ToLowerAscii(extension);
+
+        if (extension != target.extension)
+          continue;
+
+        const std::string hash = LibraryIndexDetail::ToLowerAscii(hashFile(entry.path()));
+
+        if (!LibraryIndexDetail::IsValidContentHash(hash))
+          continue;
+
+        LibraryItem item;
+        item.hash = hash;
+        item.path = entry.path();
+        item.kind = target.kind;
+        item.size = entry.file_size(error);
+        item.displayName =
+          LibraryIndexDetail::DisplayNameFromFileName(LibraryLocation::PathToUtf8(entry.path().stem()));
+
+        if (const LibraryItem* old = previous.FindByHash(hash))
+        {
+          item.displayName = old->displayName.empty() ? item.displayName : old->displayName;
+          item.category = old->category;
+          item.importedAt = old->importedAt;
+          item.favourite = old->favourite;
+          item.lastUsedAt = old->lastUsedAt;
+        }
+
+        if (item.importedAt == 0)
+          item.importedAt = LibraryLocation::UnixTimeNow();
+
+        rebuilt.AddOrUpdate(std::move(item));
+      }
+    }
+
+    mItems = std::move(rebuilt.mItems);
+    return mItems.size();
+  }
+
+private:
+  ItemList mItems;
+};
