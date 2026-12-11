@@ -233,73 +233,44 @@ public:
     return changed;
   }
 
-  /** For IRs this toggles Cab/Reverb and moves the file; models cycle a tag. */
-  bool CycleCategory(const std::string& hash)
+  /** Toggles Cab/Reverb for an IR and moves the file to the matching folder. */
+  bool CycleIrRole(const std::string& hash)
   {
     const LibraryItem* item = mIndex.FindByHash(hash);
 
-    if (item == nullptr)
+    if (item == nullptr || item->kind != LibraryKind::Ir)
       return false;
 
-    if (item->kind == LibraryKind::Ir)
-    {
-      LibraryItem updated = *item;
-      updated.irRole = item->irRole == IrRole::Cab ? IrRole::Reverb : IrRole::Cab;
-
-      const auto folder = mRoot / (updated.irRole == IrRole::Reverb ? "Reverb IRs" : "Cab IRs");
-
-      if (!LibraryLocation::EnsureDirectory(folder))
-        return false;
-
-      const auto target = folder / item->path.filename();
-
-      if (LibraryIndexDetail::PathsEqual(item->path, target))
-        return false;
-
-      std::error_code error;
-
-      if (std::filesystem::exists(target, error) && !error)
-      {
-        // Content-addressed names mean an existing target is the same bytes;
-        // drop the duplicate copy.
-        std::filesystem::remove(item->path, error);
-      }
-      else
-      {
-        std::filesystem::rename(item->path, target, error);
-
-        if (error)
-          return false;
-      }
-
-      updated.path = target;
-      const bool changed = mIndex.Replace(updated);
-
-      if (changed)
-        Save();
-
-      return changed;
-    }
-
-    static constexpr const char* kCategories[] = {"Amp", "Cab", "Reverb", "Other"};
-
-    int current = -1;
-
-    for (int i = 0; i < 4; i++)
-    {
-      if (item->category == kCategories[i])
-      {
-        current = i;
-        break;
-      }
-    }
-
-    const int next = current < 0
-                       ? (item->kind == LibraryKind::Model ? 0 : 1)
-                       : (current + 1) % 4;
-
     LibraryItem updated = *item;
-    updated.category = kCategories[next];
+    updated.irRole = item->irRole == IrRole::Cab ? IrRole::Reverb : IrRole::Cab;
+
+    const auto folder = mRoot / (updated.irRole == IrRole::Reverb ? "Reverb IRs" : "Cab IRs");
+
+    if (!LibraryLocation::EnsureDirectory(folder))
+      return false;
+
+    const auto target = folder / item->path.filename();
+
+    if (LibraryIndexDetail::PathsEqual(item->path, target))
+      return false;
+
+    std::error_code error;
+
+    if (std::filesystem::exists(target, error) && !error)
+    {
+      // Content-addressed names mean an existing target is the same bytes;
+      // drop the duplicate copy.
+      std::filesystem::remove(item->path, error);
+    }
+    else
+    {
+      std::filesystem::rename(item->path, target, error);
+
+      if (error)
+        return false;
+    }
+
+    updated.path = target;
     const bool changed = mIndex.Replace(updated);
 
     if (changed)
@@ -307,6 +278,63 @@ public:
 
     return changed;
   }
+
+  bool CycleInstrument(const std::string& hash)
+  {
+    static constexpr const char* kValues[] = {"Guitar", "Bass", "Other"};
+    return CycleStringTag(hash, &LibraryItem::instrument, kValues, 3);
+  }
+
+  bool CycleModelType(const std::string& hash)
+  {
+    static constexpr const char* kValues[] = {"Head", "Full Rig"};
+    return CycleStringTag(hash, &LibraryItem::modelType, kValues, 2);
+  }
+
+  bool CycleGear(const std::string& hash)
+  {
+    static constexpr const char* kValues[] = {"amp", "pedal", "pedal_amp", "amp_cab", "amp_pedal_cab", "preamp", "studio"};
+    return CycleStringTag(hash, &LibraryItem::gearType, kValues, 7);
+  }
+
+  bool CycleTone(const std::string& hash)
+  {
+    static constexpr const char* kValues[] = {"clean", "overdrive", "crunch", "hi_gain", "fuzz"};
+    return CycleStringTag(hash, &LibraryItem::toneType, kValues, 5);
+  }
+
+private:
+  template <typename Member>
+  bool CycleStringTag(const std::string& hash, Member LibraryItem::*member, const char* const* values, int count)
+  {
+    const LibraryItem* item = mIndex.FindByHash(hash);
+
+    if (item == nullptr || count <= 0)
+      return false;
+
+    LibraryItem updated = *item;
+    std::string& field = updated.*member;
+    int current = -1;
+
+    for (int i = 0; i < count; i++)
+    {
+      if (field == values[i])
+      {
+        current = i;
+        break;
+      }
+    }
+
+    field = values[(current + 1) % count];
+    const bool changed = mIndex.Replace(updated);
+
+    if (changed)
+      Save();
+
+    return changed;
+  }
+
+public:
 
 private:
   std::filesystem::path mRoot;

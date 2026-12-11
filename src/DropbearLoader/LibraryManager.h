@@ -18,6 +18,7 @@
 #include "LibraryLocation.h"
 #include "PresetManager.h"
 #include "Sha256.h"
+#include "json.hpp"
 
 /**
  * Synchronous import/organise operations for the user library.
@@ -183,6 +184,124 @@ inline void RemoveQuietly(const std::filesystem::path& path)
 {
   std::error_code error;
   std::filesystem::remove(path, error);
+}
+
+struct NamMetadata
+{
+  std::string name;
+  std::string gearType;
+  std::string toneType;
+  std::string modelType; // Head / Full Rig suggestion
+};
+
+inline std::string MetadataField(const nlohmann::json& object, const char* key)
+{
+  if (!object.contains(key) || !object[key].is_string())
+    return {};
+
+  return object[key].get<std::string>();
+}
+
+/**
+ * Reads the metadata object from the end of a NAM file without parsing the
+ * weights. The file is JSON with the metadata near the end; only the last
+ * 512 KB are read. Missing or unparsable metadata returns empty fields.
+ */
+inline NamMetadata ProbeNamMetadata(const std::filesystem::path& path)
+{
+  NamMetadata result;
+
+  try
+  {
+    constexpr std::streamoff kTailBytes = 512 * 1024;
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+
+    if (!input.good())
+      return result;
+
+    const std::streamoff size = input.tellg();
+
+    if (size <= 0)
+      return result;
+
+    const std::streamoff start = std::max<std::streamoff>(0, size - kTailBytes);
+    input.seekg(start, std::ios::beg);
+
+    std::string text;
+    text.resize(static_cast<std::size_t>(size - start));
+    input.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<std::size_t>(input.gcount()));
+
+    const std::string key = "\"metadata\"";
+    const std::size_t keyPos = text.rfind(key);
+
+    if (keyPos == std::string::npos)
+      return result;
+
+    const std::size_t brace = text.find('{', keyPos + key.size());
+
+    if (brace == std::string::npos)
+      return result;
+
+    int depth = 0;
+    bool inString = false;
+    bool escape = false;
+    std::size_t end = std::string::npos;
+
+    for (std::size_t i = brace; i < text.size(); i++)
+    {
+      const char c = text[i];
+
+      if (inString)
+      {
+        if (escape)
+          escape = false;
+        else if (c == '\\')
+          escape = true;
+        else if (c == '"')
+          inString = false;
+      }
+      else if (c == '"')
+      {
+        inString = true;
+      }
+      else if (c == '{')
+      {
+        ++depth;
+      }
+      else if (c == '}')
+      {
+        if (--depth == 0)
+        {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+
+    if (end == std::string::npos)
+      return result;
+
+    const nlohmann::json metadata = nlohmann::json::parse(text.substr(brace, end - brace));
+
+    if (!metadata.is_object())
+      return result;
+
+    result.name = MetadataField(metadata, "name");
+    result.gearType = MetadataField(metadata, "gear_type");
+    result.toneType = MetadataField(metadata, "tone_type");
+
+    if (result.gearType == "amp_cab" || result.gearType == "amp_pedal_cab")
+      result.modelType = "Full Rig";
+    else if (result.gearType == "amp" || result.gearType == "pedal_amp" || result.gearType == "preamp")
+      result.modelType = "Head";
+  }
+  catch (...)
+  {
+    // Metadata is optional; never fail an import because of it.
+  }
+
+  return result;
 }
 } // namespace Detail
 
@@ -490,6 +609,13 @@ inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
 
             if (!isNam)
               Detail::ProbeWav(finalPath, item.sampleRate, item.channels);
+            else
+            {
+              const Detail::NamMetadata metadata = Detail::ProbeNamMetadata(finalPath);
+              item.gearType = metadata.gearType;
+              item.toneType = metadata.toneType;
+              item.modelType = metadata.modelType;
+            }
 
             result.status = ImportStatus::Imported;
             result.installed = finalPath;

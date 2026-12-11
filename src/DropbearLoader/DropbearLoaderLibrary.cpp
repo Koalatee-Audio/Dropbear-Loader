@@ -25,7 +25,25 @@ namespace
 std::string FormatItemDetail(const LibraryItem& item)
 {
   if (item.kind == LibraryKind::Model)
-    return item.category.empty() ? "NAM" : item.category + " NAM";
+  {
+    std::string detail;
+
+    const auto append = [&detail](const std::string& value) {
+      if (value.empty())
+        return;
+
+      if (!detail.empty())
+        detail += " | ";
+
+      detail += value;
+    };
+
+    append(item.modelType);
+    append(item.instrument);
+    append(item.gearType);
+    append(item.toneType);
+    return detail.empty() ? "NAM" : detail;
+  }
 
   std::string detail = item.irRole == IrRole::Reverb ? "Reverb WAV" : "Cab WAV";
 
@@ -180,6 +198,10 @@ void DropbearLoader::RefreshLibraryUi()
     item.favourite = entry.favourite;
     item.isModel = entry.kind == LibraryKind::Model;
     item.isReverbIr = entry.irRole == IrRole::Reverb;
+    item.instrument = entry.instrument;
+    item.modelType = entry.modelType;
+    item.gearType = entry.gearType;
+    item.toneType = entry.toneType;
     items.push_back(std::move(item));
   }
 
@@ -366,9 +388,33 @@ void DropbearLoader::ToggleLibraryFavourite(const std::string& hash)
     RefreshLibraryUi();
 }
 
-void DropbearLoader::CycleLibraryCategory(const std::string& hash)
+void DropbearLoader::CycleLibraryInstrument(const std::string& hash)
 {
-  if (mLibrarySession != nullptr && mLibrarySession->CycleCategory(hash))
+  if (mLibrarySession != nullptr && mLibrarySession->CycleInstrument(hash))
+    RefreshLibraryUi();
+}
+
+void DropbearLoader::CycleLibraryModelType(const std::string& hash)
+{
+  if (mLibrarySession != nullptr && mLibrarySession->CycleModelType(hash))
+    RefreshLibraryUi();
+}
+
+void DropbearLoader::CycleLibraryGear(const std::string& hash)
+{
+  if (mLibrarySession != nullptr && mLibrarySession->CycleGear(hash))
+    RefreshLibraryUi();
+}
+
+void DropbearLoader::CycleLibraryTone(const std::string& hash)
+{
+  if (mLibrarySession != nullptr && mLibrarySession->CycleTone(hash))
+    RefreshLibraryUi();
+}
+
+void DropbearLoader::CycleLibraryIrRole(const std::string& hash)
+{
+  if (mLibrarySession != nullptr && mLibrarySession->CycleIrRole(hash))
     RefreshLibraryUi();
 }
 

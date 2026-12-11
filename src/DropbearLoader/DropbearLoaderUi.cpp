@@ -1247,10 +1247,10 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       UpdatePresetManagerLists();
     }
 
-    // Library manager: same modal layer family as the preset browser.
+    // Library manager: same modal layer family as the preset browser. It can
+    // use most of the editor because the filter columns and list need room.
     {
-      const IRECT panel(rects.bounds.MW() - 330.f, rects.bounds.MH() - 170.f,
-                        rects.bounds.MW() + 330.f, rects.bounds.MH() + 170.f);
+      const IRECT panel = rects.bounds.GetPadded(-24.f);
 
       LibraryBrowserPopupControl::Actions actions;
       actions.onImportFiles = [this](bool reverbIr) { ImportLibraryFiles(reverbIr); };
@@ -1262,7 +1262,11 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         RenameLibraryItem(hash, name);
       };
       actions.onFavourite = [this](const std::string& hash) { ToggleLibraryFavourite(hash); };
-      actions.onCategory = [this](const std::string& hash) { CycleLibraryCategory(hash); };
+      actions.onCycleInstrument = [this](const std::string& hash) { CycleLibraryInstrument(hash); };
+      actions.onCycleModelType = [this](const std::string& hash) { CycleLibraryModelType(hash); };
+      actions.onCycleGear = [this](const std::string& hash) { CycleLibraryGear(hash); };
+      actions.onCycleTone = [this](const std::string& hash) { CycleLibraryTone(hash); };
+      actions.onCycleIrRole = [this](const std::string& hash) { CycleLibraryIrRole(hash); };
       actions.onReveal = [this](const std::string& hash) { RevealLibraryItem(hash); };
       actions.onDelete = [this](const std::string& hash) { DeleteLibraryItem(hash); };
 

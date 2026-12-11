@@ -632,6 +632,10 @@ void TestLibraryIrRolePersistence()
   LibraryItem item = MakeItem(root, 'a', "Room");
   item.kind = LibraryKind::Ir;
   item.irRole = IrRole::Reverb;
+  item.instrument = "Bass";
+  item.gearType = "amp";
+  item.toneType = "clean";
+  item.modelType = "Head";
   item.path = file;
   CHECK(index.AddOrUpdate(item));
 
@@ -642,6 +646,36 @@ void TestLibraryIrRolePersistence()
   CHECK(loaded.Load(indexFile, root));
   CHECK(loaded.Items().size() == 1);
   CHECK(loaded.Items()[0].irRole == IrRole::Reverb);
+  CHECK(loaded.Items()[0].instrument == "Bass");
+  CHECK(loaded.Items()[0].gearType == "amp");
+  CHECK(loaded.Items()[0].toneType == "clean");
+  CHECK(loaded.Items()[0].modelType == "Head");
+}
+
+void TestNamMetadataProbe()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Data";
+  const auto source = directory.Path() / "Rig.nam";
+
+  std::string nam = "{\"architecture\":\"WaveNet\",\"weights\":[";
+
+  for (int i = 0; i < 1000; i++)
+    nam += "0.25,";
+
+  nam += "0.25],\"metadata\":{\"name\":\"My Rig\",\"gear_type\":\"amp_cab\",\"tone_type\":\"hi_gain\"}}";
+  CHECK(WriteTextFile(source, nam));
+
+  const auto summary = LibraryManager::ImportFiles(root, {source}, {});
+  CHECK(summary.imported == 1);
+
+  if (!summary.results.empty())
+  {
+    const auto& item = summary.results[0].item;
+    CHECK(item.gearType == "amp_cab");
+    CHECK(item.toneType == "hi_gain");
+    CHECK(item.modelType == "Full Rig");
+  }
 }
 } // namespace
 
@@ -651,6 +685,7 @@ void RunLibraryTests()
   TestLibraryLocation();
   TestLibraryIndex();
   TestLibraryIrRolePersistence();
+  TestNamMetadataProbe();
   TestResolveContentPath();
   TestLibraryImport();
   TestLibraryImportCancellation();

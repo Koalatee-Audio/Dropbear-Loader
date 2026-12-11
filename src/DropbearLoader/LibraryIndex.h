@@ -34,6 +34,10 @@ struct LibraryItem
   LibraryKind kind = LibraryKind::Model;
   IrRole irRole = IrRole::Cab; // meaningful for Ir items only
   std::string category;     // Amp / Cab / Reverb / Other
+  std::string modelType;    // Head / Full Rig (models)
+  std::string instrument;   // Guitar / Bass / Other
+  std::string gearType;     // NAM metadata gear_type
+  std::string toneType;     // NAM metadata tone_type
   std::uint64_t size = 0;
   std::int64_t importedAt = 0;
   double sampleRate = 0.0;
@@ -151,7 +155,9 @@ inline bool PathsEqual(const std::filesystem::path& a, const std::filesystem::pa
 inline bool ItemsEqual(const LibraryItem& a, const LibraryItem& b)
 {
   return a.hash == b.hash && PathsEqual(a.path, b.path) && a.displayName == b.displayName && a.kind == b.kind &&
-         a.irRole == b.irRole && a.category == b.category && a.size == b.size && a.importedAt == b.importedAt &&
+         a.irRole == b.irRole && a.category == b.category && a.modelType == b.modelType &&
+         a.instrument == b.instrument && a.gearType == b.gearType && a.toneType == b.toneType &&
+         a.size == b.size && a.importedAt == b.importedAt &&
          a.sampleRate == b.sampleRate && a.channels == b.channels && a.favourite == b.favourite &&
          a.lastUsedAt == b.lastUsedAt;
 }
@@ -224,6 +230,18 @@ inline bool ItemFromJson(const nlohmann::json& entry, const std::filesystem::pat
     if (entry.contains("category") && entry["category"].is_string())
       item.category = entry["category"].get<std::string>();
 
+    if (entry.contains("modelType") && entry["modelType"].is_string())
+      item.modelType = entry["modelType"].get<std::string>();
+
+    if (entry.contains("instrument") && entry["instrument"].is_string())
+      item.instrument = entry["instrument"].get<std::string>();
+
+    if (entry.contains("gearType") && entry["gearType"].is_string())
+      item.gearType = entry["gearType"].get<std::string>();
+
+    if (entry.contains("toneType") && entry["toneType"].is_string())
+      item.toneType = entry["toneType"].get<std::string>();
+
     if (entry.contains("size") && entry["size"].is_number_unsigned())
       item.size = entry["size"].get<std::uint64_t>();
 
@@ -267,6 +285,10 @@ inline nlohmann::json ItemToJson(const LibraryItem& item, const std::filesystem:
   entry["kind"] = KindToString(item.kind);
   entry["irRole"] = IrRoleToString(item.irRole);
   entry["category"] = item.category;
+  entry["modelType"] = item.modelType;
+  entry["instrument"] = item.instrument;
+  entry["gearType"] = item.gearType;
+  entry["toneType"] = item.toneType;
   entry["size"] = item.size;
   entry["importedAt"] = item.importedAt;
   entry["sampleRate"] = item.sampleRate;
@@ -350,6 +372,18 @@ public:
 
       if (!item.category.empty())
         merged.category = item.category;
+
+      if (!item.modelType.empty())
+        merged.modelType = item.modelType;
+
+      if (!item.instrument.empty())
+        merged.instrument = item.instrument;
+
+      if (!item.gearType.empty())
+        merged.gearType = item.gearType;
+
+      if (!item.toneType.empty())
+        merged.toneType = item.toneType;
 
       merged.kind = item.kind;
       merged.irRole = item.irRole;
@@ -590,6 +624,10 @@ public:
         {
           item.displayName = old->displayName.empty() ? item.displayName : old->displayName;
           item.category = old->category;
+          item.modelType = old->modelType;
+          item.instrument = old->instrument;
+          item.gearType = old->gearType;
+          item.toneType = old->toneType;
           item.importedAt = old->importedAt;
           item.favourite = old->favourite;
           item.lastUsedAt = old->lastUsedAt;

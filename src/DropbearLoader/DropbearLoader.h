@@ -441,7 +441,11 @@ private:
   void ChooseLibraryFolder();
   void RenameLibraryItem(const std::string& hash, const std::string& displayName);
   void ToggleLibraryFavourite(const std::string& hash);
-  void CycleLibraryCategory(const std::string& hash);
+  void CycleLibraryInstrument(const std::string& hash);
+  void CycleLibraryModelType(const std::string& hash);
+  void CycleLibraryGear(const std::string& hash);
+  void CycleLibraryTone(const std::string& hash);
+  void CycleLibraryIrRole(const std::string& hash);
   void RevealLibraryItem(const std::string& hash);
   void DeleteLibraryItem(const std::string& hash);
   /**
