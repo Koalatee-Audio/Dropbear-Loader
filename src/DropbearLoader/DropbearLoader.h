@@ -451,6 +451,8 @@ private:
   std::shared_ptr<const LibraryIndex> LibrarySnapshot() const;
   std::string ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const;
   std::optional<StateFormat::ContentHash> LibraryHashForPath(const std::string& path) const;
+  /** Library display name for a loaded path, or its filename when not in the library. */
+  std::string FileDisplayName(const char* path) const;
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
   bool WriteState(IByteChunk& chunk) const;
   bool SerializePresetState(IByteChunk& chunk, const std::string& folder, const std::string& name) const;

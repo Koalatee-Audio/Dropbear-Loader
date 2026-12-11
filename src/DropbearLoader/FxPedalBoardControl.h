@@ -1,6 +1,9 @@
 #pragma once
 
 // Pedal-board control: draws and edits one EffectChain as guitar pedals.
+#include <functional>
+#include <string>
+
 #include "IconsFontaudio.h"
 #include "IconsFontRemix.h"
 #include "UiFont.h"
@@ -292,6 +295,13 @@ public:
 
   /** Keep the board's description in sync with a gain set outside the board. */
   void SetOutputGain(double db) { mView.outputGainDb = db; SetDirty(false); }
+
+  /** Lets library files show their display name instead of the hash filename. */
+  void SetDisplayNameResolver(std::function<std::string(const std::string&)> resolver)
+  {
+    mDisplayNameResolver = std::move(resolver);
+    SetDirty(false);
+  }
 
   /** Adds a pedal chosen in the picker; front inserts at the chain start. */
   void AddEffect(const FxEffectDescriptor& effect, bool front)
@@ -873,12 +883,22 @@ private:
       WDL_String label;
       if (rp && !rp->irPath.empty())
       {
-        const char* slash = std::strrchr(rp->irPath.c_str(), '/');
-        const char* back = std::strrchr(rp->irPath.c_str(), '\\');
-        const char* name = rp->irPath.c_str();
-        if (slash || back)
-          name = (slash && (!back || slash > back)) ? slash + 1 : back + 1;
-        label.SetFormatted(64, "IR: %s", name);
+        std::string display;
+
+        if (mDisplayNameResolver)
+          display = mDisplayNameResolver(rp->irPath);
+
+        if (display.empty())
+        {
+          const char* slash = std::strrchr(rp->irPath.c_str(), '/');
+          const char* back = std::strrchr(rp->irPath.c_str(), '\\');
+          const char* name = rp->irPath.c_str();
+          if (slash || back)
+            name = (slash && (!back || slash > back)) ? slash + 1 : back + 1;
+          display = name;
+        }
+
+        label.SetFormatted(64, "IR: %s", display.c_str());
       }
       else
         label.Set("LOAD IR (WAV)");
@@ -1152,5 +1172,6 @@ private:
   }
 
   mutable Layout mLayout;
+  std::function<std::string(const std::string&)> mDisplayNameResolver;
   Interaction mInteraction;
 };

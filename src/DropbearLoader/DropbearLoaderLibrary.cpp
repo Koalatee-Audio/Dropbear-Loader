@@ -238,7 +238,8 @@ void DropbearLoader::ImportLibraryFiles()
   }
 
   mLibrarySession->ClearLastImport();
-  mLibrarySession->ImportFiles(files);
+  if (!mLibrarySession->ImportFiles(files))
+    ReportLoadError("Could not import files", "A library task is already running.");
 #else
   WDL_String fileName;
   WDL_String initialDir;
@@ -263,12 +264,23 @@ void DropbearLoader::ImportLibraryFolder()
 
   WDL_String directory;
 
-  pGraphics->PromptForDirectory(directory, [this](const WDL_String& chosenDir, const WDL_String&) {
+  pGraphics->PromptForDirectory(directory, [this](const WDL_String&, const WDL_String& chosenDir) {
     if (chosenDir.GetLength() == 0 || !mLibrarySession)
       return;
 
+    const auto folder = std::filesystem::u8path(chosenDir.Get());
+    const auto sources = LibraryManager::CollectFolderSources(folder);
+
+    if (sources.empty())
+    {
+      ReportLoadError("Nothing to import", "No .nam or .wav files were found in that folder.");
+      return;
+    }
+
     mLibrarySession->ClearLastImport();
-    mLibrarySession->ImportFolder(std::filesystem::u8path(chosenDir.Get()));
+
+    if (!mLibrarySession->ImportFiles(sources))
+      ReportLoadError("Could not import folder", "A library task is already running.");
   });
 }
 
@@ -297,7 +309,7 @@ void DropbearLoader::ChooseLibraryFolder()
   WDL_String directory;
   directory.Set(LibraryLocation::PathToUtf8(mLibrarySession->Root()).c_str());
 
-  pGraphics->PromptForDirectory(directory, [this](const WDL_String& chosenDir, const WDL_String&) {
+  pGraphics->PromptForDirectory(directory, [this](const WDL_String&, const WDL_String& chosenDir) {
     if (chosenDir.GetLength() == 0 || !mLibrarySession)
       return;
 
@@ -454,4 +466,18 @@ std::string DropbearLoader::ResolveLibraryPath(const std::string& path, const St
 {
   const auto snapshot = LibrarySnapshot();
   return ResolveContentPath(path, Sha256::ToHex(hash), *snapshot);
+}
+
+std::string DropbearLoader::FileDisplayName(const char* path) const
+{
+  if (path == nullptr || path[0] == '\0')
+    return {};
+
+  const std::string stored(path);
+  const auto snapshot = LibrarySnapshot();
+
+  if (const LibraryItem* item = snapshot->FindByPath(LibraryLocation::PathFromUtf8(stored)))
+    return item->displayName;
+
+  return LibraryLocation::PathToUtf8(std::filesystem::u8path(stored).filename());
 }

@@ -2173,7 +2173,11 @@ void DropbearLoader::LoadFile(int band)
                                [this, band](const WDL_String& chosenFile, const WDL_String&) {
                                  if (!mShuttingDown.load(std::memory_order_acquire) &&
                                      chosenFile.GetLength() > 0)
+                                 {
+                                   if (mLibraryPopup)
+                                     mLibraryPopup->Hide(true);
                                    StageFile(band, chosenFile.Get());
+                                 }
                                });
     });
 }
@@ -2209,7 +2213,11 @@ void DropbearLoader::LoadSharedIR(int slot)
                                [this, slot](const WDL_String& chosenFile, const WDL_String&) {
                                  if (!mShuttingDown.load(std::memory_order_acquire) &&
                                      chosenFile.GetLength() > 0)
+                                 {
+                                   if (mLibraryPopup)
+                                     mLibraryPopup->Hide(true);
                                    StageSharedIR(slot, chosenFile.Get());
+                                 }
                                });
     });
 }
@@ -2516,7 +2524,11 @@ void DropbearLoader::LoadReverbIR()
                                [this](const WDL_String& chosenFile, const WDL_String&) {
                                  if (!mShuttingDown.load(std::memory_order_acquire) &&
                                      chosenFile.GetLength() > 0)
+                                 {
+                                   if (mLibraryPopup)
+                                     mLibraryPopup->Hide(true);
                                    StageReverbIR(chosenFile.Get());
+                                 }
                                });
     });
 }
@@ -3089,7 +3101,8 @@ void DropbearLoader::UpdateFileLabels()
       // The loaded model's filename replaces the prompt inside the button.
       if (auto* pButton = dynamic_cast<ActionButtonControl*>(pGraphics->GetControlWithTag(kLoadTags[b])))
       {
-        pButton->SetLabel(hasModel ? modelPaths[b].get_filepart() : "LOAD NAM MODEL");
+        const std::string display = hasModel ? FileDisplayName(modelPaths[b].Get()) : std::string("LOAD NAM MODEL");
+        pButton->SetLabel(display.c_str());
         pButton->SetColor(hasModel ? kPrimaryAccentColor : kButtonOffColor);
       }
 
@@ -3146,7 +3159,8 @@ void DropbearLoader::UpdateFileLabels()
       {
         if (hasIR)
         {
-          pButton->SetLabel(irPaths[slot].get_filepart());
+          const std::string display = FileDisplayName(irPaths[slot].Get());
+          pButton->SetLabel(display.c_str());
         }
         else
         {
@@ -3211,7 +3225,8 @@ void DropbearLoader::UpdateFileLabels()
 
     if (auto* pButton = dynamic_cast<ActionButtonControl*>(pGraphics->GetControlWithTag(kCtrlReverbLoad)))
     {
-      pButton->SetLabel(hasReverb ? irPaths[kReverbIRSlot].get_filepart() : "ROOM REVERB IR");
+      const std::string display = hasReverb ? FileDisplayName(irPaths[kReverbIRSlot].Get()) : std::string("ROOM REVERB IR");
+      pButton->SetLabel(display.c_str());
       pButton->SetColor(hasReverb ? kPrimaryAccentColor : kButtonOffColor);
     }
 

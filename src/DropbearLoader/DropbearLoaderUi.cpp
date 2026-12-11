@@ -1090,6 +1090,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
           const IRECT board(panel.L + 12.f, panel.T + 46.f, panel.R - 12.f, panel.B - 12.f);
           mFxBoard = new FxPedalBoardControl(board, MakeFxBoardCallbacks(FxChainScope::BlockPost, 0));
+          mFxBoard->SetDisplayNameResolver([this](const std::string& path) { return FileDisplayName(path.c_str()); });
           // The board is rebound when the popup opens; a scope/band left over
           // from the previous editor generation must not drive auto-level.
           mFxChainScope = FxChainScope::BlockPost;
