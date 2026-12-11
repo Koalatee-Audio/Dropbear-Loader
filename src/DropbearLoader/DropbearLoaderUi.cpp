@@ -1263,7 +1263,6 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       };
       actions.onFavourite = [this](const std::string& hash) { ToggleLibraryFavourite(hash); };
       actions.onDetails = [this](const std::string& hash) { OpenLibraryDetails(hash); };
-      actions.onReveal = [this](const std::string& hash) { RevealLibraryItem(hash); };
       actions.onDelete = [this](const std::string& hash) { DeleteLibraryItem(hash); };
 
       mLibraryPopup = new LibraryBrowserPopupControl(rects.bounds, panel, std::move(actions));

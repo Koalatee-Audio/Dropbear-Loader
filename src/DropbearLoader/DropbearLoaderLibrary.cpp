@@ -309,7 +309,6 @@ void DropbearLoader::ImportLibraryFiles(bool reverbIr)
                              if (chosenFile.GetLength() == 0 || !mLibrarySession)
                                return;
 
-                             mLibrarySession->ClearLastImport();
                              BeginLibraryImport({std::filesystem::u8path(chosenFile.Get())}, reverbIr);
                            });
 #endif
@@ -373,8 +372,20 @@ void DropbearLoader::BeginLibraryImport(std::vector<std::filesystem::path> sourc
   LibraryDetailsPopupControl::Values defaults;
   defaults.role = reverbIr ? "Reverb" : "Cab";
 
-  CloseSettingsPopups();
-  mLibraryDetailsPopup->OpenForImport(defaults);
+  bool hasModels = false;
+  bool hasIrs = false;
+
+  for (const auto& source : mPendingLibraryImport)
+  {
+    const std::string extension = LibraryManager::Detail::LowerExtension(source);
+
+    if (extension == ".nam")
+      hasModels = true;
+    else if (extension == ".wav")
+      hasIrs = true;
+  }
+
+  mLibraryDetailsPopup->OpenForImport(defaults, hasModels, hasIrs);
 }
 
 void DropbearLoader::ApplyLibraryImport(const std::string& instrument,
@@ -512,7 +523,6 @@ void DropbearLoader::OpenLibraryDetails(const std::string& hash)
   values.tone = item->toneType;
   values.role = item->irRole == IrRole::Reverb ? "Reverb" : "Cab";
 
-  CloseSettingsPopups();
   mLibraryDetailsPopup->OpenForItem(hash, item->kind == LibraryKind::Model, item->kind == LibraryKind::Ir, values);
 }
 
@@ -547,22 +557,6 @@ void DropbearLoader::SetLibraryIrRole(const std::string& hash, const std::string
   {
     RefreshLibraryUi();
   }
-}
-
-void DropbearLoader::RevealLibraryItem(const std::string& hash)
-{
-  if (mLibrarySession == nullptr)
-    return;
-
-  const LibraryItem* item = mLibrarySession->FindByHash(hash);
-
-  if (item == nullptr)
-    return;
-
-#if defined(_WIN32)
-  const std::wstring parameters = L"/select,\"" + item->path.wstring() + L"\"";
-  ShellExecuteW(nullptr, L"open", L"explorer.exe", parameters.c_str(), nullptr, SW_SHOWNORMAL);
-#endif
 }
 
 void DropbearLoader::DeleteLibraryItem(const std::string& hash)

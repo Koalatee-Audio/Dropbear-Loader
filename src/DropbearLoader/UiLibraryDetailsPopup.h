@@ -63,13 +63,15 @@ public:
     SetDirty(false);
   }
 
-  void OpenForImport(const Values& defaults)
+  void OpenForImport(const Values& defaults, bool hasModels, bool hasIrs)
   {
     mMode = Mode::Import;
     mHash.clear();
     mValues = defaults;
-    mIsModel = true;
-    mIsIr = true;
+    mImportHasModels = hasModels;
+    mImportHasIrs = hasIrs;
+    mIsModel = hasModels;
+    mIsIr = hasIrs;
     mTitle = "IMPORT TAGS";
     BuildFields();
     UpdateFooter();
@@ -194,7 +196,7 @@ private:
     switch (field)
     {
       case Field::Instrument:
-        return {{"(none)", ""}, {"Guitar", "Guitar"}, {"Bass", "Bass"}, {"Other", "Other"}};
+        return {{"(none)", ""}, {"Guitar", "Guitar"}, {"Bass", "Bass"}, {"Both", "Both"}, {"Other", "Other"}};
       case Field::ModelType:
         return {{"(none)", ""}, {"Head", "Head"}, {"Full Rig", "Full Rig"}};
       case Field::Gear:
@@ -230,8 +232,8 @@ private:
     mFields.clear();
 
     const bool import = mMode == Mode::Import;
-    const bool showModelFields = mIsModel || import;
-    const bool showIrFields = mIsIr || import;
+    const bool showModelFields = import ? mImportHasModels : mIsModel;
+    const bool showIrFields = import ? mImportHasIrs : mIsIr;
     const bool reverbOnly = mIsIr && !mIsModel && mValues.role == "Reverb" && !import;
 
     if (showModelFields)
@@ -400,5 +402,7 @@ private:
   int mPressedOption = -1;
   bool mIsModel = false;
   bool mIsIr = false;
+  bool mImportHasModels = false;
+  bool mImportHasIrs = false;
   bool mPressOutside = false;
 };
