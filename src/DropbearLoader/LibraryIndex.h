@@ -568,3 +568,32 @@ public:
 private:
   ItemList mItems;
 };
+
+/**
+ * Resolves a stored reference: the path wins when it still exists, otherwise the
+ * same content is looked up in the library by SHA-256. Returns \p path
+ * unchanged when neither works.
+ */
+inline std::string ResolveContentPath(const std::string& path,
+                                      const std::string& hashHex,
+                                      const LibraryIndex& index)
+{
+  if (path.empty())
+    return path;
+
+  std::error_code error;
+  const auto stored = LibraryLocation::PathFromUtf8(path);
+
+  if (std::filesystem::exists(stored, error) && !error)
+    return path;
+
+  const LibraryItem* item = index.FindByHash(hashHex);
+
+  if (item == nullptr)
+    return path;
+
+  if (std::filesystem::exists(item->path, error) && !error)
+    return LibraryLocation::PathToUtf8(item->path);
+
+  return path;
+}

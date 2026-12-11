@@ -59,6 +59,41 @@ public:
   const std::filesystem::path& Root() const { return mRoot; }
   const LibraryIndex& Index() const { return mIndex; }
 
+  /**
+   * Repoints the library at another folder and persists it in settings.json.
+   * Existing presets resolve library files by content hash, so no preset
+   * rewrite is needed; files outside any library keep their absolute paths.
+   */
+  bool SetRoot(const std::filesystem::path& root)
+  {
+    if (root.empty() || LibraryIndexDetail::PathsEqual(root, mRoot))
+      return false;
+
+    if (mWorker.IsBusy())
+      return false;
+
+    LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
+    settings.libraryRoot = root;
+
+    if (!LibraryLocation::SaveSettings(settings))
+      return false;
+
+    mRoot = root;
+    mIndexFile = root / "library.json";
+
+    if (!mIndex.Load(mIndexFile, mRoot))
+    {
+      mIndex.Clear();
+
+      std::error_code error;
+
+      if (std::filesystem::is_directory(mRoot, error) && !error)
+        Rescan();
+    }
+
+    return true;
+  }
+
   std::unordered_set<std::string> KnownHashes() const
   {
     std::unordered_set<std::string> hashes;

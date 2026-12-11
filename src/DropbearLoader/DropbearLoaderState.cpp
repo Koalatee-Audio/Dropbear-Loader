@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <mutex>
 #include <string>
 
@@ -50,7 +51,54 @@ bool DropbearLoader::WriteState(IByteChunk& chunk) const
     chains = mFxDescriptions;
   }
 
-  return StateFormat::WriteState(chunk, values.data(), modelPaths, irPaths, chains);
+  // Content identity for every referenced file the library knows about. This is
+  // appended as an optional section: older builds ignore it and use the paths.
+  StateFormat::PathHashMap pathHashes;
+
+  const auto addHash = [this, &pathHashes](const std::string& path) {
+    if (path.empty())
+      return;
+
+    for (const auto& entry : pathHashes)
+    {
+      if (entry.first == path)
+        return;
+    }
+
+    if (const auto hash = LibraryHashForPath(path))
+      pathHashes.emplace_back(path, *hash);
+  };
+
+  for (const auto& path : modelPaths)
+    addHash(path);
+
+  for (const auto& path : irPaths)
+    addHash(path);
+
+  const auto addChainHashes = [&addHash](const EffectChainDescription& chain) {
+    for (const auto& node : chain.nodes)
+    {
+      if (const auto* rp = std::get_if<ConvolutionReverbParams>(&node.params))
+        addHash(rp->irPath);
+    }
+  };
+
+  for (int path = 0; path < kNumPaths; path++)
+  {
+    addChainHashes(chains.globalPre[path]);
+    addChainHashes(chains.globalPost[path]);
+  }
+
+  for (int b = 0; b < kNumBands; b++)
+  {
+    for (int path = 0; path < kNumPaths; path++)
+    {
+      addChainHashes(chains.blockPre[b][path]);
+      addChainHashes(chains.blockPost[b][path]);
+    }
+  }
+
+  return StateFormat::WriteState(chunk, values.data(), modelPaths, irPaths, chains, pathHashes);
 }
 
 int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
@@ -61,10 +109,56 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   std::array<std::string, StateFormat::kNumModelPaths> modelPaths;
   std::array<std::string, StateFormat::kNumIRPaths> irPaths;
   StateFormat::ChainSet chains;
-  const int endPos = StateFormat::ReadState(mutableChunk, startPos, values.data(), modelPaths, irPaths, chains);
+  StateFormat::PathHashMap pathHashes;
+  const int endPos =
+    StateFormat::ReadState(mutableChunk, startPos, values.data(), modelPaths, irPaths, chains, &pathHashes);
 
   if (endPos < 0)
     return -1;
+
+  // Content-hash fallback: a preset from another machine keeps its absolute
+  // paths, so resolve missing files against the local library before they are
+  // published. An existing path always wins.
+  std::map<std::string, StateFormat::ContentHash> hashByPath;
+
+  for (const auto& entry : pathHashes)
+    hashByPath.emplace(entry.first, entry.second);
+
+  const auto resolvePath = [this, &hashByPath](std::string& path) {
+    const auto it = hashByPath.find(path);
+
+    if (it != hashByPath.end())
+      path = ResolveLibraryPath(path, it->second);
+  };
+
+  for (auto& path : modelPaths)
+    resolvePath(path);
+
+  for (auto& path : irPaths)
+    resolvePath(path);
+
+  const auto resolveChain = [&resolvePath](EffectChainDescription& chain) {
+    for (auto& node : chain.nodes)
+    {
+      if (auto* rp = std::get_if<ConvolutionReverbParams>(&node.params))
+        resolvePath(rp->irPath);
+    }
+  };
+
+  for (int path = 0; path < kNumPaths; path++)
+  {
+    resolveChain(chains.globalPre[path]);
+    resolveChain(chains.globalPost[path]);
+  }
+
+  for (int b = 0; b < kNumBands; b++)
+  {
+    for (int path = 0; path < kNumPaths; path++)
+    {
+      resolveChain(chains.blockPre[b][path]);
+      resolveChain(chains.blockPost[b][path]);
+    }
+  }
 
   const PresetDirtySuppression suppress(*this);
 

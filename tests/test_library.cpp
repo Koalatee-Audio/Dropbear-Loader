@@ -149,6 +149,12 @@ void TestSha256Vectors()
   CHECK(Sha256::ToHex(Sha256::Hash("abc", 3)) ==
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
+  Sha256::Digest parsed{};
+  CHECK(Sha256::FromHex("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", parsed));
+  CHECK(Sha256::ToHex(parsed) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  CHECK(!Sha256::FromHex("bad", parsed));
+  CHECK(!Sha256::FromHex(std::string(64, 'z'), parsed));
+
   const std::string longInput = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
   CHECK(Sha256::ToHex(Sha256::Hash(longInput.data(), longInput.size())) ==
         "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
@@ -569,6 +575,33 @@ void TestLibraryWorker()
 
   CHECK(secondResult.has_value());
 }
+void TestResolveContentPath()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Library";
+  const auto file = root / "Models" / "Amp-aaaaaaaaaaaaaaaa.nam";
+  CHECK(WriteTextFile(file, "amp"));
+
+  LibraryIndex index;
+  LibraryItem item = MakeItem(root, 'a', "Amp");
+  item.path = file;
+  CHECK(index.AddOrUpdate(item));
+
+  // Missing path: fall back to the library copy by content hash.
+  const auto missing = directory.Path() / "Moved" / "Amp.nam";
+  CHECK(ResolveContentPath(LibraryLocation::PathToUtf8(missing), item.hash, index) ==
+        LibraryLocation::PathToUtf8(file));
+
+  // An existing path wins even when the hash points elsewhere.
+  const auto other = directory.Path() / "Other.nam";
+  CHECK(WriteTextFile(other, "other"));
+  CHECK(ResolveContentPath(LibraryLocation::PathToUtf8(other), item.hash, index) ==
+        LibraryLocation::PathToUtf8(other));
+
+  // Unknown hash keeps the original path.
+  CHECK(ResolveContentPath(LibraryLocation::PathToUtf8(missing), std::string(64, 'f'), index) ==
+        LibraryLocation::PathToUtf8(missing));
+}
 } // namespace
 
 void RunLibraryTests()
@@ -576,6 +609,7 @@ void RunLibraryTests()
   TestSha256Vectors();
   TestLibraryLocation();
   TestLibraryIndex();
+  TestResolveContentPath();
   TestLibraryImport();
   TestLibraryImportCancellation();
   TestLibraryWorker();

@@ -2149,7 +2149,6 @@ void DropbearLoader::LoadFile(int band)
   if (pGraphics == nullptr || band < 0 || band >= kNumBands)
     return;
 
-  WDL_String fileName;
   WDL_String initialDir;
 
   {
@@ -2160,11 +2159,23 @@ void DropbearLoader::LoadFile(int band)
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "nam",
-                           [this, band](const WDL_String& chosenFile, const WDL_String&) {
-                             if (!mShuttingDown.load(std::memory_order_acquire) && chosenFile.GetLength() > 0)
-                               StageFile(band, chosenFile.Get());
-                           });
+  OpenLibraryPicker(
+    true, false, "SELECT NAM MODEL",
+    [this, band](const std::string& path) {
+      if (!mShuttingDown.load(std::memory_order_acquire))
+        StageFile(band, path.c_str());
+    },
+    [this, band, pGraphics, initialDir]() {
+      WDL_String fileName;
+      WDL_String dir;
+      dir.Set(initialDir.Get());
+      pGraphics->PromptForFile(fileName, dir, EFileAction::Open, "nam",
+                               [this, band](const WDL_String& chosenFile, const WDL_String&) {
+                                 if (!mShuttingDown.load(std::memory_order_acquire) &&
+                                     chosenFile.GetLength() > 0)
+                                   StageFile(band, chosenFile.Get());
+                               });
+    });
 }
 
 void DropbearLoader::LoadSharedIR(int slot)
@@ -2174,7 +2185,6 @@ void DropbearLoader::LoadSharedIR(int slot)
   if (pGraphics == nullptr || slot < 0 || slot >= kNumIRSlots)
     return;
 
-  WDL_String fileName;
   WDL_String initialDir;
 
   {
@@ -2185,11 +2195,23 @@ void DropbearLoader::LoadSharedIR(int slot)
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "wav",
-                           [this, slot](const WDL_String& chosenFile, const WDL_String&) {
-                             if (!mShuttingDown.load(std::memory_order_acquire) && chosenFile.GetLength() > 0)
-                               StageSharedIR(slot, chosenFile.Get());
-                           });
+  OpenLibraryPicker(
+    false, true, "SELECT IR",
+    [this, slot](const std::string& path) {
+      if (!mShuttingDown.load(std::memory_order_acquire))
+        StageSharedIR(slot, path.c_str());
+    },
+    [this, slot, pGraphics, initialDir]() {
+      WDL_String fileName;
+      WDL_String dir;
+      dir.Set(initialDir.Get());
+      pGraphics->PromptForFile(fileName, dir, EFileAction::Open, "wav",
+                               [this, slot](const WDL_String& chosenFile, const WDL_String&) {
+                                 if (!mShuttingDown.load(std::memory_order_acquire) &&
+                                     chosenFile.GetLength() > 0)
+                                   StageSharedIR(slot, chosenFile.Get());
+                               });
+    });
 }
 
 void DropbearLoader::StageFile(int band, const char* path, bool preservePrevious)
@@ -2470,7 +2492,6 @@ void DropbearLoader::LoadReverbIR()
   if (pGraphics == nullptr)
     return;
 
-  WDL_String fileName;
   WDL_String initialDir;
 
   {
@@ -2481,11 +2502,23 @@ void DropbearLoader::LoadReverbIR()
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "wav",
-                           [this](const WDL_String& chosenFile, const WDL_String&) {
-                             if (!mShuttingDown.load(std::memory_order_acquire) && chosenFile.GetLength() > 0)
-                               StageReverbIR(chosenFile.Get());
-                           });
+  OpenLibraryPicker(
+    false, true, "SELECT REVERB IR",
+    [this](const std::string& path) {
+      if (!mShuttingDown.load(std::memory_order_acquire))
+        StageReverbIR(path.c_str());
+    },
+    [this, pGraphics, initialDir]() {
+      WDL_String fileName;
+      WDL_String dir;
+      dir.Set(initialDir.Get());
+      pGraphics->PromptForFile(fileName, dir, EFileAction::Open, "wav",
+                               [this](const WDL_String& chosenFile, const WDL_String&) {
+                                 if (!mShuttingDown.load(std::memory_order_acquire) &&
+                                     chosenFile.GetLength() > 0)
+                                   StageReverbIR(chosenFile.Get());
+                               });
+    });
 }
 
 int DropbearLoader::ReverbIRFileCount() const

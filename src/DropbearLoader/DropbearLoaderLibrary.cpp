@@ -11,6 +11,7 @@
 
 #include "IconsFontRemix.h"
 #include "LibrarySession.h"
+#include "Sha256.h"
 #include "UiLibraryBrowserPopup.h"
 
 #if defined(_WIN32)
@@ -103,6 +104,41 @@ void DropbearLoader::OpenLibrary()
   }
 
   RefreshLibraryUi();
+  mLibraryPopup->SetManageMode();
+  mLibraryPopup->Open();
+}
+
+void DropbearLoader::OpenLibraryPicker(bool allowModels,
+                                      bool allowIRs,
+                                      const char* title,
+                                      std::function<void(const std::string&)> onSelected,
+                                      std::function<void()> onBrowse)
+{
+  IGraphics* pGraphics = GetUI();
+
+  if (pGraphics == nullptr || mLibraryPopup == nullptr)
+    return;
+
+  CloseSettingsPopups();
+
+  if (!mLibrarySession)
+  {
+    mLibrarySession = std::make_unique<LibrarySession>();
+    mLibrarySession->Load();
+  }
+
+  mLibraryPopup->SetPickMode(
+    allowModels, allowIRs, title,
+    [this, onSelected = std::move(onSelected)](const std::string& hash) {
+      if (!mLibrarySession || !onSelected)
+        return;
+
+      if (const LibraryItem* item = mLibrarySession->FindByHash(hash))
+        onSelected(LibraryLocation::PathToUtf8(item->path));
+    },
+    std::move(onBrowse));
+
+  RefreshLibraryUi();
   mLibraryPopup->Open();
 }
 
@@ -126,6 +162,12 @@ void DropbearLoader::RefreshLibraryUi()
 {
   if (mLibrarySession == nullptr || mLibraryPopup == nullptr)
     return;
+
+  // Publish a copy for preset save/restore, which may run on another thread.
+  {
+    std::lock_guard<std::mutex> lock(mLibrarySnapshotMutex);
+    mLibrarySnapshot = std::make_shared<const LibraryIndex>(mLibrarySession->Index());
+  }
 
   std::vector<LibraryBrowserPopupControl::Item> items;
   items.reserve(mLibrarySession->Index().Items().size());
@@ -245,6 +287,59 @@ void DropbearLoader::CancelLibraryImport()
     mLibrarySession->Cancel();
 }
 
+void DropbearLoader::ChooseLibraryFolder()
+{
+  IGraphics* pGraphics = GetUI();
+
+  if (pGraphics == nullptr || mLibrarySession == nullptr)
+    return;
+
+  WDL_String directory;
+  directory.Set(LibraryLocation::PathToUtf8(mLibrarySession->Root()).c_str());
+
+  pGraphics->PromptForDirectory(directory, [this](const WDL_String& chosenDir, const WDL_String&) {
+    if (chosenDir.GetLength() == 0 || !mLibrarySession)
+      return;
+
+    const auto root = std::filesystem::u8path(chosenDir.Get());
+    std::string reason;
+
+    if (!LibraryLocation::IsValidRoot(root, &reason))
+    {
+      ReportLoadError("Could not use that library folder", reason);
+      return;
+    }
+
+    IGraphics* graphics = GetUI();
+
+    if (graphics == nullptr)
+      return;
+
+    const auto guard = mPresetChangeAlive;
+    graphics->ShowMessageBox(
+      "Use this folder for the library?\n\nPresets resolve imported files by content hash, so they keep working "
+      "after the move. Presets that reference files outside any library keep their absolute paths.",
+      "Change library folder", kMB_YESNO, [this, guard, root](EMsgBoxResult result) {
+        if (result != kYES)
+          return;
+
+        guard->Invoke([this, root]() {
+          if (mLibrarySession == nullptr)
+            return;
+
+          if (!mLibrarySession->SetRoot(root))
+          {
+            ReportLoadError("Could not change library folder",
+                            "The settings file could not be written, or a library task is still running.");
+            return;
+          }
+
+          RefreshLibraryUi();
+        });
+      });
+  });
+}
+
 void DropbearLoader::RenameLibraryItem(const std::string& hash, const std::string& displayName)
 {
   if (mLibrarySession != nullptr && mLibrarySession->Rename(hash, displayName))
@@ -313,4 +408,50 @@ void DropbearLoader::DeleteLibraryItem(const std::string& hash)
                                 RefreshLibraryUi();
                               });
                             });
+}
+
+std::shared_ptr<const LibraryIndex> DropbearLoader::LibrarySnapshot() const
+{
+  std::lock_guard<std::mutex> lock(mLibrarySnapshotMutex);
+
+  if (mLibrarySnapshot)
+    return mLibrarySnapshot;
+
+  // No library UI has opened yet (or this runs before the editor exists):
+  // read the index once from the configured root instead of starting a worker.
+  LibraryIndex loaded;
+  const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
+  const auto root = settings.libraryRoot.empty() ? LibraryLocation::DefaultRoot() : settings.libraryRoot;
+
+  if (loaded.Load(root / "library.json", root))
+    mLibrarySnapshot = std::make_shared<const LibraryIndex>(std::move(loaded));
+  else
+    mLibrarySnapshot = std::make_shared<const LibraryIndex>();
+
+  return mLibrarySnapshot;
+}
+
+std::optional<StateFormat::ContentHash> DropbearLoader::LibraryHashForPath(const std::string& path) const
+{
+  if (path.empty())
+    return std::nullopt;
+
+  const auto snapshot = LibrarySnapshot();
+  const LibraryItem* item = snapshot->FindByPath(LibraryLocation::PathFromUtf8(path));
+
+  if (item == nullptr)
+    return std::nullopt;
+
+  StateFormat::ContentHash hash{};
+
+  if (!Sha256::FromHex(item->hash, hash))
+    return std::nullopt;
+
+  return hash;
+}
+
+std::string DropbearLoader::ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const
+{
+  const auto snapshot = LibrarySnapshot();
+  return ResolveContentPath(path, Sha256::ToHex(hash), *snapshot);
 }

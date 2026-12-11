@@ -61,6 +61,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [Code]
 var
   Vst3DirPage: TInputDirWizardPage;
+  LibraryDirPage: TInputDirWizardPage;
   RemoveUserData: Boolean;
 
 procedure InitializeWizard;
@@ -75,6 +76,18 @@ begin
     False, '');
   Vst3DirPage.Add('VST3 folder:');
   Vst3DirPage.Values[0] := ExpandConstant('{commoncf64}\VST3');
+
+  { Imported NAM models and IRs live in a user library. The app reads this from
+    %LOCALAPPDATA%\Dropbear Loader\settings.json; the library browser can change
+    it later. }
+  LibraryDirPage := CreateInputDirPage(Vst3DirPage.ID,
+    'Library Location',
+    'Where should imported NAM models and IRs be stored?',
+    'Dropbear Loader copies files you import into this library.' + #13#10 +
+    'You can change this later from the library browser.',
+    False, '');
+  LibraryDirPage.Add('Library folder:');
+  LibraryDirPage.Values[0] := ExpandConstant('{localappdata}\Dropbear Loader\Library');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -88,16 +101,56 @@ begin
   Result := Vst3DirPage.Values[0];
 end;
 
+function JsonEscape(const Value: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(Value) do
+  begin
+    if Value[I] = '\' then
+      Result := Result + '\\'
+    else if Value[I] = '"' then
+      Result := Result + '\"'
+    else
+      Result := Result + Value[I];
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  SettingsDir: String;
+  SettingsFile: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    SettingsDir := ExpandConstant('{localappdata}\Dropbear Loader');
+    SettingsFile := SettingsDir + '\settings.json';
+
+    { Keep an existing configuration: it may already point at a moved library. }
+    if not FileExists(SettingsFile) then
+    begin
+      ForceDirectories(SettingsDir);
+      SaveStringToFile(SettingsFile,
+        '{"schemaVersion": 1, "libraryRoot": "' + JsonEscape(LibraryDirPage.Values[0]) +
+        '", "lastImportDir": ""}',
+        False);
+    end;
+  end;
+end;
+
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
   RemoveUserData := False;
 
-  { Presets and settings live in %LOCALAPPDATA%\Dropbear Loader and are created
-    by the app at runtime, so Inno Setup does not track them. Offer to remove
-    them explicitly; default to keeping them. }
-  if MsgBox('Also remove Dropbear Loader presets and settings for the current user?' + #13#10 + #13#10 +
-            'This deletes %LOCALAPPDATA%\Dropbear Loader and cannot be undone.',
+  { Presets, settings and the default library live in %LOCALAPPDATA%\Dropbear
+    Loader and are created by the app at runtime, so Inno Setup does not track
+    them. Offer to remove them explicitly; default to keeping them. }
+  if MsgBox('Also remove Dropbear Loader presets, settings and the imported library for the current user?' +
+            #13#10 + #13#10 +
+            'This deletes %LOCALAPPDATA%\Dropbear Loader and cannot be undone.' + #13#10 +
+            'A library stored in another folder is kept.',
             mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     RemoveUserData := True;
 end;

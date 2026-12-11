@@ -191,3 +191,32 @@ std::string Sha256::ToHex(const Digest& digest)
 
   return result;
 }
+
+bool Sha256::FromHex(const std::string& hex, Digest& digest)
+{
+  if (hex.size() != digest.size() * 2)
+    return false;
+
+  const auto nibble = [](char c) -> int {
+    if (c >= '0' && c <= '9')
+      return c - '0';
+    if (c >= 'a' && c <= 'f')
+      return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+      return c - 'A' + 10;
+    return -1;
+  };
+
+  for (std::size_t i = 0; i < digest.size(); i++)
+  {
+    const int high = nibble(hex[i * 2]);
+    const int low = nibble(hex[i * 2 + 1]);
+
+    if (high < 0 || low < 0)
+      return false;
+
+    digest[i] = static_cast<std::uint8_t>((high << 4) | low);
+  }
+
+  return true;
+}

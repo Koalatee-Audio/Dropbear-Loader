@@ -32,6 +32,8 @@ public:
 
   static Digest Hash(const void* data, std::size_t size);
   static std::string ToHex(const Digest& digest);
+  /** Parses 64 lowercase/uppercase hex characters. */
+  static bool FromHex(const std::string& hex, Digest& digest);
 
 private:
   void Transform(const std::uint8_t* block);

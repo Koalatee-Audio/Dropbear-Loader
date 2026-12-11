@@ -18,9 +18,10 @@ well. People direct the work, review the output and test the result.
    **AMP** is the default and sends full range to one, two or three parallel NAM
    blocks. **SPLIT** uses one, two or three frequency bands.
 3. Pick **1 / 2 / 3** for the number of active blocks.
-4. In each active block, click **LOAD NAM MODEL** and choose a `.nam` file.
-   Leave **NAM** enabled in the footer's **OUTPUT MATCH** group unless you want to
-   set levels manually.
+4. In each active block, click **LOAD NAM MODEL** and choose a `.nam` file,
+   either from the library or with **Browse Files**. Import models first with
+   the header **LIBRARY** button. Leave **NAM** enabled in the footer's
+   **OUTPUT MATCH** group unless you want to set levels manually.
 5. Optionally load cabinet/mic IRs with **LOAD IR A** / **LOAD IR B**. Use **MIX**
    (or **L MIX** / **R MIX** in stereo) to balance them.
 6. Optionally load a room IR in the separate **REVERB** block. Leave
@@ -195,6 +196,24 @@ Old `.apreset` files and old host state chunks are not loaded. Keep them as a
 backup if needed; start a new preset in Dropbear Loader and save it as
 `.dlpreset`. Old presets under `%LOCALAPPDATA%\AudioPlugin\Presets` are not
 discovered by the new preset browser.
+
+## Library
+
+The library keeps NAM models and IR WAVs in one place, so the load buttons can show a ready list instead of opening a file dialog every time.
+
+- Open it with **LIBRARY** in the top strip. From there you can:
+  - **IMPORT FILES** (one or more) or **IMPORT FOLDER** (recursively).
+  - **RESCAN** if files were added or removed on disk; **CANCEL** stops a running job.
+  - **SET FOLDER** to move the library somewhere else.
+  - Select an entry and **RENAME**, **FAV** (favourite), **TAG** (Amp / Cab / Reverb / Other), **REVEAL** it in Explorer, or **DELETE** it.
+- Filter with All / Models / IRs / Favourites or search by name.
+- Every NAM or IR load button opens the same list filtered to the right type. **BROWSE FILES...** still loads a file without importing it.
+- Imported files are copied into the library and deduplicated by content. The same file is never stored twice.
+- The library lives in `%LOCALAPPDATA%\Dropbear Loader\Library` by default. The installer asks for a location, and **SET FOLDER** changes it later.
+- Presets store a content hash next to each file path. If the library moved or an imported file was renamed, the preset still finds the same content. Files outside the library still resolve by their original path.
+- Deleting a library entry can break presets that reference it; the confirmation warns first.
+
+Keep the licensing of your captures and IRs in mind: commercial NAM models and IRs are usually licensed to one user, so do not share them.
 
 ## File requirements and limitations
 

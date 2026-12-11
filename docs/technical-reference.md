@@ -147,6 +147,43 @@ glyphs in 20 px square icon buttons that grey out when disabled.
   Confirmation dialogs guard leaving a changed preset, starting a new preset,
   resetting a changed preset, deleting a preset and deleting a folder.
 
+## User library
+
+The library is an optional managed store for imported NAM models and IR WAVs.
+Files can still be loaded from anywhere; importing copies them into the
+library so they are easy to find and can travel with presets.
+
+- **Root**: `%LOCALAPPDATA%\Dropbear Loader\Library` by default. It is machine
+  configuration, stored in `%LOCALAPPDATA%\Dropbear Loader\settings.json`
+  (`libraryRoot`, `lastImportDir`), not in preset state. The library browser
+  has a **SET FOLDER** button, and the installer offers the same choice.
+- **Layout**: `Models/` for `.nam`, `IRs/` for `.wav`, plus `library.json`.
+- **Naming**: `<readable name>-<16 hex hash>.<ext>`. The physical filename never
+  changes after import: presets store absolute paths, so renaming on disk would
+  break them. Editable display names live in `library.json`.
+- **Identity**: the full SHA-256 of the file bytes. Importing the same bytes
+  again reports a duplicate instead of storing a second copy.
+- **Index**: `library.json` is a cache, keyed by schema version. Paths are
+  stored relative to the root so moving the root does not invalidate it. A
+  missing/corrupt index triggers a background rescan; the filesystem is the
+  source of truth.
+- **Import**: single file, multi-select (Win32 dialog) or a folder scanned
+  recursively. The worker streams each file through SHA-256 while copying to a
+  temp file in the destination, validates the content lightly (NAM starts with
+  `{`; WAV has a RIFF/WAVE header), then renames atomically. Cancelling removes
+  the temp file. `.nam` goes to `Models/`, `.wav` to `IRs/`.
+- **Worker**: one owned thread per plugin instance, with atomic progress and a
+  mutex-protected completed-result slot. The UI thread owns the index and
+  commits finished items from `OnIdle()`; the audio thread is never involved.
+- **Browser**: opened from the header **LIBRARY** button. Filters All / Models /
+  IRs / Favourites, name search, and actions Import Files, Import Folder,
+  Rescan/Cancel, Set Folder, Rename, Favourite, Tag (Amp/Cab/Reverb/Other),
+  Reveal and Delete. Deleting warns that presets may reference the file.
+- **Pick mode**: the NAM, IR A/B, reverb IR and IR Reverb pedal load buttons open
+  the same browser filtered to the right file type. Choosing a row returns the
+  absolute path to the existing staging function; **BROWSE FILES...** keeps the
+  native dialog available.
+
 ## Model loading and gain matching
 
 - Each band's model button turns blue and shows the loaded filename, or stays
@@ -432,6 +469,14 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   24-chain count). This build writes it and verifies it when present, so a
   mismatched build is rejected instead of silently reinterpreting the chain
   bytes; older v3 chunks and host payloads with trailing data still load.
+- After the layout tag, an optional `HASH` section can store (path, SHA-256)
+  pairs for referenced files (main models/IRs and chain IR Reverb paths). It is
+  versioned, length-prefixed and ignored when malformed or from an unknown
+  version, so v3 chunks without it load unchanged. Older builds ignore it as
+  trailing data. On restore an existing path wins; a missing path is resolved
+  against the library by hash, which keeps presets working after a file rename
+  or a library-root change. The section is not part of the preset dirty
+  snapshot.
   Effect type ids and enum ids are validated, never clamped into a different
   effect.
 - Preset files are capped at 8 MB on read. Names count UTF-16 units (255 max)

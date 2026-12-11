@@ -320,7 +320,6 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
     return;
 
   const int b = std::clamp(band, 0, kNumBands - 1);
-  WDL_String fileName;
   WDL_String initialDir;
   const EffectChainDescription chain = FxChainFor(scope, b);
   if (nodeIndex >= 0 && nodeIndex < static_cast<int>(chain.nodes.size()))
@@ -338,22 +337,35 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
   // The plugin owns the result. The board that asked for the dialog may be
   // destroyed by an editor rebuild while the modal dialog is open, so nothing
   // here captures it; the board is rebound from the mirror instead.
-  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "wav",
-    [this, scope, b, nodeIndex](const WDL_String& chosenFile, const WDL_String&) {
-      if (mShuttingDown.load(std::memory_order_acquire) || chosenFile.GetLength() == 0)
-        return;
+  const auto applyPath = [this, scope, b, nodeIndex](const char* path) {
+    if (path == nullptr || mShuttingDown.load(std::memory_order_acquire))
+      return;
 
-      EffectChainDescription edited = FxChainFor(scope, b);
-      if (nodeIndex < 0 || nodeIndex >= static_cast<int>(edited.nodes.size()))
-        return;
+    EffectChainDescription edited = FxChainFor(scope, b);
+    if (nodeIndex < 0 || nodeIndex >= static_cast<int>(edited.nodes.size()))
+      return;
 
-      auto* rp = std::get_if<ConvolutionReverbParams>(&edited.nodes[static_cast<size_t>(nodeIndex)].params);
-      if (rp == nullptr)
-        return;
+    auto* rp = std::get_if<ConvolutionReverbParams>(&edited.nodes[static_cast<size_t>(nodeIndex)].params);
+    if (rp == nullptr)
+      return;
 
-      rp->irPath = chosenFile.Get();
-      ApplyFxChainEdit(scope, b, edited, true);
-      mNeedsFxBoardRebind.store(true, std::memory_order_release);
+    rp->irPath = path;
+    ApplyFxChainEdit(scope, b, edited, true);
+    mNeedsFxBoardRebind.store(true, std::memory_order_release);
+  };
+
+  OpenLibraryPicker(
+    false, true, "SELECT IR",
+    [applyPath](const std::string& path) { applyPath(path.c_str()); },
+    [pGraphics, initialDir, applyPath]() {
+      WDL_String fileName;
+      WDL_String dir;
+      dir.Set(initialDir.Get());
+      pGraphics->PromptForFile(fileName, dir, EFileAction::Open, "wav",
+                               [applyPath](const WDL_String& chosenFile, const WDL_String&) {
+                                 if (chosenFile.GetLength() > 0)
+                                   applyPath(chosenFile.Get());
+                               });
     });
 }
 

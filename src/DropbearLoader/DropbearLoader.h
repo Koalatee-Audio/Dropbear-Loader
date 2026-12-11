@@ -47,6 +47,7 @@ class FxPedalBoardControl;
 struct FxBoardCallbacks;
 class FooterSplitMethodControl;
 class LibraryBrowserPopupControl;
+class LibraryIndex;
 class LibrarySession;
 class OutputWidenSplitControl;
 class PresetCreateFolderPopupControl;
@@ -424,17 +425,32 @@ private:
   // User library of imported NAM/IR files. The session owns the index and its
   // background worker; the popup is the manage-mode browser.
   void OpenLibrary();
+  /** Opens the browser in pick mode; onSelected receives an absolute path. */
+  void OpenLibraryPicker(bool allowModels,
+                         bool allowIRs,
+                         const char* title,
+                         std::function<void(const std::string&)> onSelected,
+                         std::function<void()> onBrowse);
   void PumpLibraryWorker();
   void RefreshLibraryUi();
   void ImportLibraryFiles();
   void ImportLibraryFolder();
   void RescanLibrary();
   void CancelLibraryImport();
+  void ChooseLibraryFolder();
   void RenameLibraryItem(const std::string& hash, const std::string& displayName);
   void ToggleLibraryFavourite(const std::string& hash);
   void CycleLibraryCategory(const std::string& hash);
   void RevealLibraryItem(const std::string& hash);
   void DeleteLibraryItem(const std::string& hash);
+  /**
+   * Content-hash resolution for preset save/restore. The snapshot is a copy of
+   * the library index so restore can run off the UI thread without touching
+   * the live session.
+   */
+  std::shared_ptr<const LibraryIndex> LibrarySnapshot() const;
+  std::string ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const;
+  std::optional<StateFormat::ContentHash> LibraryHashForPath(const std::string& path) const;
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
   bool WriteState(IByteChunk& chunk) const;
   bool SerializePresetState(IByteChunk& chunk, const std::string& folder, const std::string& name) const;
@@ -677,5 +693,10 @@ private:
   // Lazily created on the first library open. Defined in
   // DropbearLoaderLibrary.cpp; the out-of-line destructor sees its full type.
   std::unique_ptr<LibrarySession> mLibrarySession;
+
+  // Path resolution snapshot shared with preset serialization. Mutex-protected
+  // because host state callbacks may not run on the editor thread.
+  mutable std::mutex mLibrarySnapshotMutex;
+  mutable std::shared_ptr<const LibraryIndex> mLibrarySnapshot;
 
 };

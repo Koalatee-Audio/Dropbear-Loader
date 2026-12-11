@@ -1256,6 +1256,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       actions.onImportFolder = [this]() { ImportLibraryFolder(); };
       actions.onRescan = [this]() { RescanLibrary(); };
       actions.onCancelImport = [this]() { CancelLibraryImport(); };
+      actions.onChooseRoot = [this]() { ChooseLibraryFolder(); };
       actions.onRename = [this](const std::string& hash, const std::string& name) {
         RenameLibraryItem(hash, name);
       };

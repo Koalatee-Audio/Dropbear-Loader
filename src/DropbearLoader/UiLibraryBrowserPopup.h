@@ -35,6 +35,7 @@ public:
     std::function<void()> onImportFolder;
     std::function<void()> onRescan;
     std::function<void()> onCancelImport;
+    std::function<void()> onChooseRoot;
     std::function<void(const std::string& hash, const std::string& name)> onRename;    std::function<void(const std::string& hash)> onFavourite;
     std::function<void(const std::string& hash)> onCategory;
     std::function<void(const std::string& hash)> onReveal;
@@ -73,13 +74,44 @@ public:
     SetDirty(false);
   }
 
+  /** Manage mode: import/rename/tag/delete/rescan. */
+  void SetManageMode()
+  {
+    mMode = Mode::Manage;
+    mTitle = "LIBRARY";
+    mAllowModels = true;
+    mAllowIRs = true;
+    mPickHandler = nullptr;
+    mBrowseHandler = nullptr;
+    UpdateMode();
+  }
+
+  /** Pick mode: single click returns the chosen hash through onPick. */
+  void SetPickMode(bool allowModels,
+                   bool allowIRs,
+                   const char* title,
+                   std::function<void(const std::string&)> onPick,
+                   std::function<void()> onBrowse)
+  {
+    mMode = Mode::Pick;
+    mAllowModels = allowModels;
+    mAllowIRs = allowIRs;
+    mTitle = title != nullptr ? title : "SELECT FILE";
+    mPickHandler = std::move(onPick);
+    mBrowseHandler = std::move(onBrowse);
+    mFilter = Filter::All;
+    mSearch.clear();
+    mFirst = 0;
+    UpdateMode();
+  }
+
   void Draw(IGraphics& g) override
   {
     DrawChrome(g);
 
     const IText title(UiFont::kPopupTitle, EAlign::Center, COLOR_WHITE);
-    g.DrawText(title, "LIBRARY", IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f,
-                                       mPanelBounds.T + 38.f));
+    g.DrawText(title, mTitle.c_str(), IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f,
+                                            mPanelBounds.T + 38.f));
 
     const IText headerText(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
     g.DrawText(headerText, "FILTER", IRECT(mFilterList.L + 8.f, mFilterList.T - 18.f, mFilterList.R, mFilterList.T));
@@ -120,7 +152,7 @@ public:
 
     const int filterRow = FilterRowAt(x, y);
 
-    if (filterRow >= 0 && filterRow < static_cast<int>(std::size(kFilters)))
+    if (filterRow >= 0 && filterRow < static_cast<int>(mActiveFilters.size()))
     {
       mRowPress.action = RowAction::Filter;
       mRowPress.row = filterRow;
@@ -177,7 +209,7 @@ public:
 
       if (row == press.row)
       {
-        mFilter = kFilters[static_cast<std::size_t>(row)];
+        mFilter = mActiveFilters[static_cast<std::size_t>(row)];
         mFirst = 0;
         RebuildVisible();
       }
@@ -191,7 +223,17 @@ public:
         const int index = PresetList::ItemIndex(mFirst, row);
 
         if (index >= 0 && index < static_cast<int>(mVisible.size()))
+        {
           mSelectedHash = mVisible[static_cast<std::size_t>(index)]->hash;
+
+          if (mMode == Mode::Pick)
+          {
+            Hide(true);
+
+            if (mPickHandler)
+              mPickHandler(mSelectedHash);
+          }
+        }
 
         UpdateButtonState();
       }
@@ -234,6 +276,12 @@ public:
   }
 
 private:
+  enum class Mode
+  {
+    Manage,
+    Pick
+  };
+
   enum class Filter
   {
     All,
@@ -241,8 +289,6 @@ private:
     IRs,
     Favourites
   };
-
-  static constexpr Filter kFilters[] = {Filter::All, Filter::Models, Filter::IRs, Filter::Favourites};
 
   enum class RowAction
   {
@@ -301,6 +347,12 @@ private:
 
     for (const auto& item : mItems)
     {
+      if (item.isModel && !mAllowModels)
+        continue;
+
+      if (!item.isModel && !mAllowIRs)
+        continue;
+
       if (filter == Filter::All ||
           (filter == Filter::Models && item.isModel) ||
           (filter == Filter::IRs && !item.isModel) ||
@@ -317,6 +369,12 @@ private:
 
     for (const auto& item : mItems)
     {
+      if (item.isModel && !mAllowModels)
+        continue;
+
+      if (!item.isModel && !mAllowIRs)
+        continue;
+
       const bool matchesFilter =
         mFilter == Filter::All ||
         (mFilter == Filter::Models && item.isModel) ||
@@ -349,6 +407,34 @@ private:
     }
 
     return nullptr;
+  }
+
+  void UpdateMode()
+  {
+    mActiveFilters.clear();
+    mActiveFilters.push_back(Filter::All);
+
+    if (mAllowModels)
+      mActiveFilters.push_back(Filter::Models);
+
+    if (mAllowIRs)
+      mActiveFilters.push_back(Filter::IRs);
+
+    mActiveFilters.push_back(Filter::Favourites);
+
+    if (std::find(mActiveFilters.begin(), mActiveFilters.end(), mFilter) == mActiveFilters.end())
+      mFilter = Filter::All;
+
+    for (ActionButtonControl* button : mSelectionButtons)
+      if (button != nullptr)
+        button->Hide(mMode != Mode::Manage);
+
+    for (ActionButtonControl* button : mPickButtons)
+      if (button != nullptr)
+        button->Hide(mMode != Mode::Pick);
+
+    RebuildVisible();
+    SetDirty(false);
   }
 
   void UpdateButtonState()
@@ -495,6 +581,25 @@ private:
               },
               &mSelectionButtons);
 
+    x = itemRow.L;
+    addButton(IRECT(x, itemRow.T, x + 160.f, itemRow.B), "BROWSE FILES...",
+              [this](IControl*) {
+                if (mBrowseHandler)
+                  mBrowseHandler();
+              },
+              &mPickButtons);
+    x += 168.f;
+    addButton(IRECT(x, itemRow.T, x + 90.f, itemRow.B), "CANCEL",
+              [this](IControl*) { Hide(true); }, &mPickButtons);
+
+    // Root configuration lives here until the app has a general settings UI.
+    addButton(IRECT(left, mFilterList.B + 8.f, left + filterWidth, mFilterList.B + 32.f), "SET FOLDER",
+              [this](IControl*) {
+                if (mActions.onChooseRoot)
+                  mActions.onChooseRoot();
+              },
+              &mImportButtons);
+
     AddChildControl(new PresetTextEntryControl(
       mSearchRect, "", "Search name...",
       IText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near),
@@ -508,7 +613,7 @@ private:
       CloseButtonRect(), [this](IControl*) { Hide(true); }, ICON_RI_CLOSE_FILL, kPresetButtonOffColor,
       kPresetCloseIconText, false));
 
-    UpdateButtonState();
+    UpdateMode();
   }
 
   IRECT FilterRowRect(int row) const
@@ -543,9 +648,9 @@ private:
   {
     const IText rowText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
 
-    for (std::size_t i = 0; i < std::size(kFilters); i++)
+    for (std::size_t i = 0; i < mActiveFilters.size(); i++)
     {
-      const Filter filter = kFilters[i];
+      const Filter filter = mActiveFilters[i];
       const IRECT cell = FilterRowRect(static_cast<int>(i));
       const bool selected = filter == mFilter;
 
@@ -612,15 +717,23 @@ private:
   std::vector<const Item*> mVisible;
   std::vector<ActionButtonControl*> mImportButtons;
   std::vector<ActionButtonControl*> mSelectionButtons;
+  std::vector<ActionButtonControl*> mPickButtons;
+  std::vector<Filter> mActiveFilters;
+  std::function<void(const std::string&)> mPickHandler;
+  std::function<void()> mBrowseHandler;
   ActionButtonControl* mRescanButton = nullptr;
   PresetScrollDragState mScrollDrag;
   RowPress mRowPress;
+  Mode mMode = Mode::Manage;
   Filter mFilter = Filter::All;
+  std::string mTitle = "LIBRARY";
   std::string mSearch;
   std::string mSelectedHash;
   std::string mStatus;
   std::size_t mProgressDone = 0;
   std::size_t mProgressTotal = 0;
+  bool mAllowModels = true;
+  bool mAllowIRs = true;
   bool mBusy = false;
   bool mPressOutside = false;
   float mWheelAccumulator = 0.f;
