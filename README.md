@@ -179,7 +179,8 @@ changes add a `*` until saved.
 - The browser includes folder and preset lists, **All Presets**, folder creation,
   rename and delete actions.
 - Presets are shared by the standalone app and VST3 and live in:
-  `%LOCALAPPDATA%\Dropbear Loader\Presets` on Windows.
+  `Documents\Dropbear Loader\Presets` on Windows by default. The data folder
+  is configurable from the library browser.
 
 Preset files are `.dlpreset` state chunks. Host state stores all parameters and
 file paths, but not the preset folder or name. There is no preset migration:
@@ -202,15 +203,16 @@ discovered by the new preset browser.
 The library keeps NAM models and IR WAVs in one place, so the load buttons can show a ready list instead of opening a file dialog every time.
 
 - Open it with **LIBRARY** in the top strip. From there you can:
-  - **IMPORT FILES** (one or more) or **IMPORT FOLDER** (recursively).
+  - **IMPORT FILES** (one or more) or **IMPORT FOLDER** (including subfolders).
   - **RESCAN** if files were added or removed on disk; **CANCEL** stops a running job.
-  - **SET FOLDER** to move the library somewhere else.
-  - Select an entry and **RENAME**, **FAV** (favourite), **TAG** (Amp / Cab / Reverb / Other), **REVEAL** it in Explorer, or **DELETE** it.
-- Filter with All / Models / IRs / Favourites or search by name.
+  - **SET FOLDER** to change the shared data folder.
+  - Select an entry and **RENAME**, **FAV** (favourite), **REVEAL** it in Explorer, or **DELETE** it.
+  - Use the tag row for **INST** (Guitar / Bass / Other), **TYPE** (Head / Full Rig), **GEAR**, **TONE** and **ROLE** (cab vs reverb IR).
+- Filter columns cover kind, instrument, model type, gear type and tone type; the search field filters by name. Gear and tone tags are read from NAM metadata when the file provides them.
 - Every NAM or IR load button opens the same list filtered to the right type. **BROWSE FILES...** still loads a file without importing it.
-- Imported files are copied into the library and deduplicated by content. The same file is never stored twice.
-- The library lives in `%LOCALAPPDATA%\Dropbear Loader\Library` by default. The installer asks for a location, and **SET FOLDER** changes it later.
-- Presets store a content hash next to each file path. If the library moved or an imported file was renamed, the preset still finds the same content. Files outside the library still resolve by their original path.
+- Imported files are copied into the library and deduplicated by content. The same file is never stored twice. Cabinet IRs and reverb IRs live in separate folders.
+- Presets and library files share one data folder: `Documents\Dropbear Loader` by default on Windows. The installer asks for a location, and **SET FOLDER** changes it later.
+- Presets store a content hash next to each file path. If the data folder moved or an imported file was renamed, the preset still finds the same content. Files outside the library still resolve by their original path.
 - Deleting a library entry can break presets that reference it; the confirmation warns first.
 
 Keep the licensing of your captures and IRs in mind: commercial NAM models and IRs are usually licensed to one user, so do not share them.
