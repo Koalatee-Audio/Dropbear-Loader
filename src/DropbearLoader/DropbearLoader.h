@@ -438,6 +438,13 @@ private:
   void ImportLibraryFiles(bool reverbIr);
   void ImportLibraryFolder(bool reverbIr);
   void ImportLibraryFolderSources(const std::filesystem::path& folder, bool reverbIr);
+  /** Holds chosen sources and opens the tag editor before importing. */
+  void BeginLibraryImport(std::vector<std::filesystem::path> sources, bool reverbIr);
+  void ApplyLibraryImport(const std::string& instrument,
+                          const std::string& modelType,
+                          const std::string& gearType,
+                          const std::string& toneType,
+                          bool reverbIr);
   void RescanLibrary();
   void CancelLibraryImport();
   void ChooseLibraryFolder();

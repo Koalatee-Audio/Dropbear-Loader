@@ -265,6 +265,9 @@ private:
     if (mImportButton != nullptr)
       mImportButton->Hide(mMode != Mode::Import);
 
+    if (mCancelButton != nullptr)
+      mCancelButton->Hide(mMode != Mode::Import);
+
     if (mCloseButton != nullptr)
       mCloseButton->Hide(mMode != Mode::Edit);
 
@@ -293,6 +296,11 @@ private:
       },
       "IMPORT", kPrimaryAccentColor, buttonText);
     AddChildControl(mImportButton);
+
+    mCancelButton = new ActionButtonControl(
+      IRECT(footer.R - 208.f, footer.T, footer.R - 108.f, footer.B), [this](IControl*) { Hide(true); },
+      "CANCEL", kPresetButtonOffColor, buttonText);
+    AddChildControl(mCancelButton);
 
     mCloseButton = new ActionButtonControl(
       IRECT(footer.R - 100.f, footer.T, footer.R, footer.B), [this](IControl*) { Hide(true); }, "CLOSE",
@@ -382,6 +390,7 @@ private:
   std::vector<FieldRow> mFields;
   Values mValues;
   ActionButtonControl* mImportButton = nullptr;
+  ActionButtonControl* mCancelButton = nullptr;
   ActionButtonControl* mCloseButton = nullptr;
   Mode mMode = Mode::Edit;
   std::string mHash;

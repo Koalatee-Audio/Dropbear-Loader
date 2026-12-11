@@ -367,6 +367,10 @@ inline std::vector<std::filesystem::path> CollectFolderSources(const std::filesy
 struct ImportOptions
 {
   IrRole irRole = IrRole::Cab; // destination for WAV files
+  std::string instrument;      // tags applied to imported items
+  std::string modelType;
+  std::string gearType;
+  std::string toneType;
   std::atomic<bool>* cancel = nullptr;
   ProgressCallback progress;
 };
@@ -604,6 +608,7 @@ inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
             item.kind = isNam ? LibraryKind::Model : LibraryKind::Ir;
             item.irRole = isNam ? IrRole::Cab : irRole;
             item.category = isNam ? "Amp" : "";
+            item.instrument = options.instrument;
             item.size = std::filesystem::file_size(finalPath, error);
             item.importedAt = LibraryLocation::UnixTimeNow();
 
@@ -612,9 +617,9 @@ inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
             else
             {
               const Detail::NamMetadata metadata = Detail::ProbeNamMetadata(finalPath);
-              item.gearType = metadata.gearType;
-              item.toneType = metadata.toneType;
-              item.modelType = metadata.modelType;
+              item.gearType = metadata.gearType.empty() ? options.gearType : metadata.gearType;
+              item.toneType = metadata.toneType.empty() ? options.toneType : metadata.toneType;
+              item.modelType = metadata.modelType.empty() ? options.modelType : metadata.modelType;
             }
 
             result.status = ImportStatus::Imported;

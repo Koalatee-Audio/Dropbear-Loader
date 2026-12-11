@@ -32,6 +32,10 @@ public:
     std::vector<std::filesystem::path> sources;
     std::unordered_set<std::string> knownHashes;
     IrRole irRole = IrRole::Cab;
+    std::string instrument;
+    std::string modelType;
+    std::string gearType;
+    std::string toneType;
   };
 
   struct RescanRequest
@@ -214,6 +218,10 @@ private:
 
         LibraryManager::ImportOptions options;
         options.irRole = importRequest.irRole;
+        options.instrument = importRequest.instrument;
+        options.modelType = importRequest.modelType;
+        options.gearType = importRequest.gearType;
+        options.toneType = importRequest.toneType;
         options.cancel = &mCancel;
         options.progress = progress;
 

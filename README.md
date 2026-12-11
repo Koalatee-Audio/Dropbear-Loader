@@ -203,12 +203,11 @@ discovered by the new preset browser.
 The library keeps NAM models and IR WAVs in one place, so the load buttons can show a ready list instead of opening a file dialog every time.
 
 - Open it with **LIBRARY** in the top strip. From there you can:
-  - **IMPORT FILES** (one or more) or **IMPORT FOLDER** (including subfolders).
+  - **IMPORT FILES** (one or more) or **IMPORT FOLDER** (including subfolders). The tag editor opens before the import starts, so you can set instrument, type, gear, tone and IR role for the batch.
   - **RESCAN** if files were added or removed on disk; **CANCEL** stops a running job.
   - **SET FOLDER** to change the shared data folder.
-  - Select an entry and **RENAME**, **FAV** (favourite), **REVEAL** it in Explorer, or **DELETE** it.
-  - Use the tag row for **INST** (Guitar / Bass / Other), **TYPE** (Head / Full Rig), **GEAR**, **TONE** and **ROLE** (cab vs reverb IR).
-- Filter columns cover kind, instrument, model type, gear type and tone type; the search field filters by name. Gear and tone tags are read from NAM metadata when the file provides them.
+  - Select an entry and **RENAME**, **FAV** (favourite), **DETAILS** (edit every tag), **REVEAL** it in Explorer, or **DELETE** it.
+- The filter chips beside the search cover kind, instrument, model type, gear type and tone type; the search field filters by name. Gear and tone tags are read from NAM metadata when the file provides them.
 - Every NAM or IR load button opens the same list filtered to the right type. **BROWSE FILES...** still loads a file without importing it.
 - Imported files are copied into the library and deduplicated by content. The same file is never stored twice. Cabinet IRs and reverb IRs live in separate folders.
 - Presets and library files share one data folder: `Documents\Dropbear Loader` by default on Windows. The installer asks for a location, and **SET FOLDER** changes it later.

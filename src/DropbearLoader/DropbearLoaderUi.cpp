@@ -1289,6 +1289,10 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         }
       };
 
+      actions.onImport = [this](const LibraryDetailsPopupControl::Values& values, bool reverbIr) {
+        ApplyLibraryImport(values.instrument, values.modelType, values.gear, values.tone, reverbIr);
+      };
+
       mLibraryDetailsPopup = new LibraryDetailsPopupControl(rects.bounds, panel, std::move(actions));
       pGraphics->AttachControl(mLibraryDetailsPopup, kCtrlLibraryDetails);
       mLibraryDetailsPopup->Hide(true);

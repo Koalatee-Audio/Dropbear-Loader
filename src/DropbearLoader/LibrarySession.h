@@ -19,6 +19,14 @@
  * All index mutations happen on the UI thread. The worker only reads/writes
  * files and hands finished results back through Pump().
  */
+struct LibraryImportTags
+{
+  std::string instrument;
+  std::string modelType;
+  std::string gearType;
+  std::string toneType;
+};
+
 class LibrarySession
 {
 public:
@@ -112,7 +120,9 @@ public:
 
   const LibraryItem* FindByHash(const std::string& hash) const { return mIndex.FindByHash(hash); }
 
-  bool ImportFiles(const std::vector<std::filesystem::path>& sources, IrRole irRole = IrRole::Cab)
+  bool ImportFiles(const std::vector<std::filesystem::path>& sources,
+                   IrRole irRole = IrRole::Cab,
+                   const LibraryImportTags& tags = {})
   {
     if (sources.empty())
       return false;
@@ -122,12 +132,18 @@ public:
     request.sources = sources;
     request.knownHashes = KnownHashes();
     request.irRole = irRole;
+    request.instrument = tags.instrument;
+    request.modelType = tags.modelType;
+    request.gearType = tags.gearType;
+    request.toneType = tags.toneType;
     return mWorker.StartImport(std::move(request));
   }
 
-  bool ImportFolder(const std::filesystem::path& folder, IrRole irRole = IrRole::Cab)
+  bool ImportFolder(const std::filesystem::path& folder,
+                    IrRole irRole = IrRole::Cab,
+                    const LibraryImportTags& tags = {})
   {
-    return ImportFiles(LibraryManager::CollectFolderSources(folder), irRole);
+    return ImportFiles(LibraryManager::CollectFolderSources(folder), irRole, tags);
   }
 
   bool Rescan()

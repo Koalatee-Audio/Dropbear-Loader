@@ -5,7 +5,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 #include "DropbearConstants.h"
 #include "FxRuntimeState.h" // FxChainScope
@@ -111,6 +113,8 @@ struct EditorControls
   PresetCreateFolderPopupControl* mCreateFolderPopup = nullptr;
   LibraryBrowserPopupControl* mLibraryPopup = nullptr;
   LibraryDetailsPopupControl* mLibraryDetailsPopup = nullptr;
+  // Sources chosen in the file dialog while the import-tags popup is open.
+  std::vector<std::filesystem::path> mPendingLibraryImport;
   // UI-only: the library popup shows live progress only across a busy edge.
   bool mLibraryWasBusy = false;
 };

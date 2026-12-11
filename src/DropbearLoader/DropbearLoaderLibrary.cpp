@@ -299,9 +299,7 @@ void DropbearLoader::ImportLibraryFiles(bool reverbIr)
     LibraryLocation::SaveSettings(settings);
   }
 
-  mLibrarySession->ClearLastImport();
-  if (!mLibrarySession->ImportFiles(files, reverbIr ? IrRole::Reverb : IrRole::Cab))
-    ReportLoadError("Could not import files", "A library task is already running.");
+  BeginLibraryImport(files, reverbIr);
 #else
   WDL_String fileName;
   WDL_String initialDir;
@@ -312,8 +310,7 @@ void DropbearLoader::ImportLibraryFiles(bool reverbIr)
                                return;
 
                              mLibrarySession->ClearLastImport();
-                             mLibrarySession->ImportFiles({std::filesystem::u8path(chosenFile.Get())},
-                                                          reverbIr ? IrRole::Reverb : IrRole::Cab);
+                             BeginLibraryImport({std::filesystem::u8path(chosenFile.Get())}, reverbIr);
                            });
 #endif
 }
@@ -363,10 +360,44 @@ void DropbearLoader::ImportLibraryFolderSources(const std::filesystem::path& fol
   settings.lastImportDir = LibraryLocation::PathToUtf8(folder);
   LibraryLocation::SaveSettings(settings);
 
+  BeginLibraryImport(sources, reverbIr);
+}
+
+void DropbearLoader::BeginLibraryImport(std::vector<std::filesystem::path> sources, bool reverbIr)
+{
+  if (sources.empty() || mLibrarySession == nullptr || mLibraryDetailsPopup == nullptr)
+    return;
+
+  mPendingLibraryImport = std::move(sources);
+
+  LibraryDetailsPopupControl::Values defaults;
+  defaults.role = reverbIr ? "Reverb" : "Cab";
+
+  CloseSettingsPopups();
+  mLibraryDetailsPopup->OpenForImport(defaults);
+}
+
+void DropbearLoader::ApplyLibraryImport(const std::string& instrument,
+                                        const std::string& modelType,
+                                        const std::string& gearType,
+                                        const std::string& toneType,
+                                        bool reverbIr)
+{
+  if (mLibrarySession == nullptr || mPendingLibraryImport.empty())
+    return;
+
+  LibraryImportTags tags;
+  tags.instrument = instrument;
+  tags.modelType = modelType;
+  tags.gearType = gearType;
+  tags.toneType = toneType;
+
   mLibrarySession->ClearLastImport();
 
-  if (!mLibrarySession->ImportFiles(sources, reverbIr ? IrRole::Reverb : IrRole::Cab))
-    ReportLoadError("Could not import folder", "A library task is already running.");
+  if (!mLibrarySession->ImportFiles(mPendingLibraryImport, reverbIr ? IrRole::Reverb : IrRole::Cab, tags))
+    ReportLoadError("Could not import files", "A library task is already running.");
+
+  mPendingLibraryImport.clear();
 }
 
 void DropbearLoader::RescanLibrary()
