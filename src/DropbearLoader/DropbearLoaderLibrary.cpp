@@ -24,12 +24,10 @@ namespace
 {
 std::string FormatItemDetail(const LibraryItem& item)
 {
-  const std::string prefix = item.category.empty() ? "" : item.category + " ";
-
   if (item.kind == LibraryKind::Model)
-    return prefix + "NAM";
+    return item.category.empty() ? "NAM" : item.category + " NAM";
 
-  std::string detail = prefix + "WAV";
+  std::string detail = item.irRole == IrRole::Reverb ? "Reverb WAV" : "Cab WAV";
 
   if (item.sampleRate > 0.0)
     detail += " " + std::to_string(static_cast<int>(std::lround(item.sampleRate / 1000.0))) + "k";
@@ -110,6 +108,7 @@ void DropbearLoader::OpenLibrary()
 
 void DropbearLoader::OpenLibraryPicker(bool allowModels,
                                       bool allowIRs,
+                                      bool reverbIRsOnly,
                                       const char* title,
                                       std::function<void(const std::string&)> onSelected,
                                       std::function<void()> onBrowse)
@@ -128,7 +127,7 @@ void DropbearLoader::OpenLibraryPicker(bool allowModels,
   }
 
   mLibraryPopup->SetPickMode(
-    allowModels, allowIRs, title,
+    allowModels, allowIRs, reverbIRsOnly, title,
     [this, onSelected = std::move(onSelected)](const std::string& hash) {
       if (!mLibrarySession || !onSelected)
         return;
@@ -180,6 +179,7 @@ void DropbearLoader::RefreshLibraryUi()
     item.detail = FormatItemDetail(entry);
     item.favourite = entry.favourite;
     item.isModel = entry.kind == LibraryKind::Model;
+    item.isReverbIr = entry.irRole == IrRole::Reverb;
     items.push_back(std::move(item));
   }
 
@@ -215,7 +215,7 @@ void DropbearLoader::RefreshLibraryUi()
   mLibraryPopup->SetProgress(progress.busy, progress.filesDone, progress.filesTotal, status);
 }
 
-void DropbearLoader::ImportLibraryFiles()
+void DropbearLoader::ImportLibraryFiles(bool reverbIr)
 {
   IGraphics* pGraphics = GetUI();
 
@@ -238,24 +238,25 @@ void DropbearLoader::ImportLibraryFiles()
   }
 
   mLibrarySession->ClearLastImport();
-  if (!mLibrarySession->ImportFiles(files))
+  if (!mLibrarySession->ImportFiles(files, reverbIr ? IrRole::Reverb : IrRole::Cab))
     ReportLoadError("Could not import files", "A library task is already running.");
 #else
   WDL_String fileName;
   WDL_String initialDir;
 
   pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "nam wav",
-                           [this](const WDL_String& chosenFile, const WDL_String&) {
+                           [this, reverbIr](const WDL_String& chosenFile, const WDL_String&) {
                              if (chosenFile.GetLength() == 0 || !mLibrarySession)
                                return;
 
                              mLibrarySession->ClearLastImport();
-                             mLibrarySession->ImportFiles({std::filesystem::u8path(chosenFile.Get())});
+                             mLibrarySession->ImportFiles({std::filesystem::u8path(chosenFile.Get())},
+                                                          reverbIr ? IrRole::Reverb : IrRole::Cab);
                            });
 #endif
 }
 
-void DropbearLoader::ImportLibraryFolder()
+void DropbearLoader::ImportLibraryFolder(bool reverbIr)
 {
   IGraphics* pGraphics = GetUI();
 
@@ -264,7 +265,7 @@ void DropbearLoader::ImportLibraryFolder()
 
   WDL_String directory;
 
-  pGraphics->PromptForDirectory(directory, [this](const WDL_String&, const WDL_String& chosenDir) {
+  pGraphics->PromptForDirectory(directory, [this, reverbIr](const WDL_String&, const WDL_String& chosenDir) {
     if (chosenDir.GetLength() == 0 || !mLibrarySession)
       return;
 
@@ -279,7 +280,7 @@ void DropbearLoader::ImportLibraryFolder()
 
     mLibrarySession->ClearLastImport();
 
-    if (!mLibrarySession->ImportFiles(sources))
+    if (!mLibrarySession->ImportFiles(sources, reverbIr ? IrRole::Reverb : IrRole::Cab))
       ReportLoadError("Could not import folder", "A library task is already running.");
   });
 }
@@ -329,9 +330,9 @@ void DropbearLoader::ChooseLibraryFolder()
 
     const auto guard = mPresetChangeAlive;
     graphics->ShowMessageBox(
-      "Use this folder for the library?\n\nPresets resolve imported files by content hash, so they keep working "
-      "after the move. Presets that reference files outside any library keep their absolute paths.",
-      "Change library folder", kMB_YESNO, [this, guard, root](EMsgBoxResult result) {
+      "Use this folder for presets and the library?\n\nPresets resolve imported files by content hash, so they keep "
+      "working after the move. Presets in the old folder are not moved automatically.",
+      "Change data folder", kMB_YESNO, [this, guard, root](EMsgBoxResult result) {
         if (result != kYES)
           return;
 
@@ -341,12 +342,13 @@ void DropbearLoader::ChooseLibraryFolder()
 
           if (!mLibrarySession->SetRoot(root))
           {
-            ReportLoadError("Could not change library folder",
+            ReportLoadError("Could not change data folder",
                             "The settings file could not be written, or a library task is still running.");
             return;
           }
 
           RefreshLibraryUi();
+          mNeedsPresetUiUpdate.store(true, std::memory_order_release);
         });
       });
   });
@@ -433,7 +435,7 @@ std::shared_ptr<const LibraryIndex> DropbearLoader::LibrarySnapshot() const
   // read the index once from the configured root instead of starting a worker.
   LibraryIndex loaded;
   const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
-  const auto root = settings.libraryRoot.empty() ? LibraryLocation::DefaultRoot() : settings.libraryRoot;
+  const auto root = settings.dataRoot.empty() ? LibraryLocation::DefaultRoot() : settings.dataRoot;
 
   if (loaded.Load(root / "library.json", root))
     mLibrarySnapshot = std::make_shared<const LibraryIndex>(std::move(loaded));

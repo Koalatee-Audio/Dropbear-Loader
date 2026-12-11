@@ -20,12 +20,19 @@ enum class LibraryKind
   Ir
 };
 
+enum class IrRole
+{
+  Cab,
+  Reverb
+};
+
 struct LibraryItem
 {
   std::string hash;         // full SHA-256, lowercase hex
   std::filesystem::path path; // absolute path on disk
   std::string displayName;  // user-facing alias, editable
   LibraryKind kind = LibraryKind::Model;
+  IrRole irRole = IrRole::Cab; // meaningful for Ir items only
   std::string category;     // Amp / Cab / Reverb / Other
   std::uint64_t size = 0;
   std::int64_t importedAt = 0;
@@ -60,6 +67,28 @@ inline bool IsValidContentHash(const std::string& hash)
 inline const char* KindToString(LibraryKind kind)
 {
   return kind == LibraryKind::Model ? "model" : "ir";
+}
+
+inline const char* IrRoleToString(IrRole role)
+{
+  return role == IrRole::Reverb ? "reverb" : "cab";
+}
+
+inline bool IrRoleFromString(const std::string& text, IrRole& role)
+{
+  if (text == "cab")
+  {
+    role = IrRole::Cab;
+    return true;
+  }
+
+  if (text == "reverb")
+  {
+    role = IrRole::Reverb;
+    return true;
+  }
+
+  return false;
 }
 
 inline bool KindFromString(const std::string& text, LibraryKind& kind)
@@ -122,7 +151,7 @@ inline bool PathsEqual(const std::filesystem::path& a, const std::filesystem::pa
 inline bool ItemsEqual(const LibraryItem& a, const LibraryItem& b)
 {
   return a.hash == b.hash && PathsEqual(a.path, b.path) && a.displayName == b.displayName && a.kind == b.kind &&
-         a.category == b.category && a.size == b.size && a.importedAt == b.importedAt &&
+         a.irRole == b.irRole && a.category == b.category && a.size == b.size && a.importedAt == b.importedAt &&
          a.sampleRate == b.sampleRate && a.channels == b.channels && a.favourite == b.favourite &&
          a.lastUsedAt == b.lastUsedAt;
 }
@@ -185,6 +214,13 @@ inline bool ItemFromJson(const nlohmann::json& entry, const std::filesystem::pat
         return false;
     }
 
+    if (entry.contains("irRole") && entry["irRole"].is_string())
+    {
+      IrRole role = IrRole::Cab;
+      if (IrRoleFromString(entry["irRole"].get<std::string>(), role))
+        item.irRole = role;
+    }
+
     if (entry.contains("category") && entry["category"].is_string())
       item.category = entry["category"].get<std::string>();
 
@@ -229,6 +265,7 @@ inline nlohmann::json ItemToJson(const LibraryItem& item, const std::filesystem:
   entry["path"] = StorePath(item.path, root);
   entry["displayName"] = item.displayName;
   entry["kind"] = KindToString(item.kind);
+  entry["irRole"] = IrRoleToString(item.irRole);
   entry["category"] = item.category;
   entry["size"] = item.size;
   entry["importedAt"] = item.importedAt;
@@ -315,6 +352,7 @@ public:
         merged.category = item.category;
 
       merged.kind = item.kind;
+      merged.irRole = item.irRole;
       merged.size = item.size;
       merged.importedAt = item.importedAt != 0 ? item.importedAt : existing.importedAt;
       merged.sampleRate = item.sampleRate;
@@ -502,12 +540,14 @@ public:
     {
       const char* folder;
       LibraryKind kind;
+      IrRole irRole;
       const char* extension;
     };
 
     static constexpr ScanTarget kTargets[] = {
-      {"Models", LibraryKind::Model, ".nam"},
-      {"IRs", LibraryKind::Ir, ".wav"},
+      {"Models", LibraryKind::Model, IrRole::Cab, ".nam"},
+      {"Cab IRs", LibraryKind::Ir, IrRole::Cab, ".wav"},
+      {"Reverb IRs", LibraryKind::Ir, IrRole::Reverb, ".wav"},
     };
 
     for (const ScanTarget& target : kTargets)
@@ -541,6 +581,7 @@ public:
         item.hash = hash;
         item.path = entry.path();
         item.kind = target.kind;
+        item.irRole = target.irRole;
         item.size = entry.file_size(error);
         item.displayName =
           LibraryIndexDetail::DisplayNameFromFileName(LibraryLocation::PathToUtf8(entry.path().stem()));

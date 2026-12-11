@@ -1253,8 +1253,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
                         rects.bounds.MW() + 330.f, rects.bounds.MH() + 170.f);
 
       LibraryBrowserPopupControl::Actions actions;
-      actions.onImportFiles = [this]() { ImportLibraryFiles(); };
-      actions.onImportFolder = [this]() { ImportLibraryFolder(); };
+      actions.onImportFiles = [this](bool reverbIr) { ImportLibraryFiles(reverbIr); };
+      actions.onImportFolder = [this](bool reverbIr) { ImportLibraryFolder(reverbIr); };
       actions.onRescan = [this]() { RescanLibrary(); };
       actions.onCancelImport = [this]() { CancelLibraryImport(); };
       actions.onChooseRoot = [this]() { ChooseLibraryFolder(); };

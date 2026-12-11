@@ -2160,7 +2160,7 @@ void DropbearLoader::LoadFile(int band)
     initialDir.remove_filepart();
 
   OpenLibraryPicker(
-    true, false, "SELECT NAM MODEL",
+    true, false, false, "SELECT NAM MODEL",
     [this, band](const std::string& path) {
       if (!mShuttingDown.load(std::memory_order_acquire))
         StageFile(band, path.c_str());
@@ -2200,7 +2200,7 @@ void DropbearLoader::LoadSharedIR(int slot)
     initialDir.remove_filepart();
 
   OpenLibraryPicker(
-    false, true, "SELECT IR",
+    false, true, false, "SELECT IR",
     [this, slot](const std::string& path) {
       if (!mShuttingDown.load(std::memory_order_acquire))
         StageSharedIR(slot, path.c_str());
@@ -2511,7 +2511,7 @@ void DropbearLoader::LoadReverbIR()
     initialDir.remove_filepart();
 
   OpenLibraryPicker(
-    false, true, "SELECT REVERB IR",
+    false, true, true, "SELECT REVERB IR",
     [this](const std::string& path) {
       if (!mShuttingDown.load(std::memory_order_acquire))
         StageReverbIR(path.c_str());

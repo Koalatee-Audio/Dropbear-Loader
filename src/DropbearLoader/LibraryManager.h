@@ -245,18 +245,27 @@ inline std::vector<std::filesystem::path> CollectFolderSources(const std::filesy
   return sources;
 }
 
+struct ImportOptions
+{
+  IrRole irRole = IrRole::Cab; // destination for WAV files
+  std::atomic<bool>* cancel = nullptr;
+  ProgressCallback progress;
+};
+
 /**
- * Imports each source into Models/ or IRs/.
+ * Imports each source into Models/, Cab IRs/ or Reverb IRs/.
  *
  * knownHashes is the dedupe set (from the index); hashes imported during this
  * batch are added to it as well. The caller commits the returned items.
  */
-inline ImportSummary ImportFiles(const std::filesystem::path& libraryRoot,
+inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
                                  const std::vector<std::filesystem::path>& sources,
                                  const std::unordered_set<std::string>& knownHashes,
-                                 std::atomic<bool>* cancel = nullptr,
-                                 const ProgressCallback& progress = {})
+                                 ImportOptions options = {})
 {
+  std::atomic<bool>* cancel = options.cancel;
+  const ProgressCallback& progress = options.progress;
+  const IrRole irRole = options.irRole;
   ImportSummary summary;
   std::unordered_set<std::string> hashes = knownHashes;
   ImportProgress state;
@@ -316,7 +325,7 @@ inline ImportSummary ImportFiles(const std::filesystem::path& libraryRoot,
     }
 
     const bool isNam = extension == ".nam";
-    const auto directory = libraryRoot / (isNam ? "Models" : "IRs");
+    const auto directory = dataRoot / (isNam ? "Models" : (irRole == IrRole::Reverb ? "Reverb IRs" : "Cab IRs"));
 
     if (!LibraryLocation::EnsureDirectory(directory))
     {
@@ -474,6 +483,7 @@ inline ImportSummary ImportFiles(const std::filesystem::path& libraryRoot,
             item.path = finalPath;
             item.displayName = displayName;
             item.kind = isNam ? LibraryKind::Model : LibraryKind::Ir;
+            item.irRole = isNam ? IrRole::Cab : irRole;
             item.category = isNam ? "Amp" : "";
             item.size = std::filesystem::file_size(finalPath, error);
             item.importedAt = LibraryLocation::UnixTimeNow();
@@ -501,12 +511,11 @@ inline ImportSummary ImportFiles(const std::filesystem::path& libraryRoot,
 }
 
 /** Expands a folder recursively and imports every .nam/.wav inside it. */
-inline ImportSummary ImportFolder(const std::filesystem::path& libraryRoot,
+inline ImportSummary ImportFolder(const std::filesystem::path& dataRoot,
                                   const std::filesystem::path& folder,
                                   const std::unordered_set<std::string>& knownHashes,
-                                  std::atomic<bool>* cancel = nullptr,
-                                  const ProgressCallback& progress = {})
+                                  ImportOptions options = {})
 {
-  return ImportFiles(libraryRoot, CollectFolderSources(folder), knownHashes, cancel, progress);
+  return ImportFiles(dataRoot, CollectFolderSources(folder), knownHashes, options);
 }
 } // namespace LibraryManager

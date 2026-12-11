@@ -428,13 +428,14 @@ private:
   /** Opens the browser in pick mode; onSelected receives an absolute path. */
   void OpenLibraryPicker(bool allowModels,
                          bool allowIRs,
+                         bool reverbIRsOnly,
                          const char* title,
                          std::function<void(const std::string&)> onSelected,
                          std::function<void()> onBrowse);
   void PumpLibraryWorker();
   void RefreshLibraryUi();
-  void ImportLibraryFiles();
-  void ImportLibraryFolder();
+  void ImportLibraryFiles(bool reverbIr);
+  void ImportLibraryFolder(bool reverbIr);
   void RescanLibrary();
   void CancelLibraryImport();
   void ChooseLibraryFolder();

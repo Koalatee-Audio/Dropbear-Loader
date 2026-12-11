@@ -355,7 +355,7 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
   };
 
   OpenLibraryPicker(
-    false, true, "SELECT IR",
+    false, true, true, "SELECT IR",
     [applyPath](const std::string& path) { applyPath(path.c_str()); },
     [this, pGraphics, initialDir, applyPath]() {
       WDL_String fileName;

@@ -27,12 +27,13 @@ public:
     std::string detail;
     bool favourite = false;
     bool isModel = false;
+    bool isReverbIr = false;
   };
 
   struct Actions
   {
-    std::function<void()> onImportFiles;
-    std::function<void()> onImportFolder;
+    std::function<void(bool reverbIr)> onImportFiles;
+    std::function<void(bool reverbIr)> onImportFolder;
     std::function<void()> onRescan;
     std::function<void()> onCancelImport;
     std::function<void()> onChooseRoot;
@@ -81,6 +82,8 @@ public:
     mTitle = "LIBRARY";
     mAllowModels = true;
     mAllowIRs = true;
+    mIrRoleFiltered = false;
+    mReverbIRsOnly = false;
     mPickHandler = nullptr;
     mBrowseHandler = nullptr;
     UpdateMode();
@@ -89,6 +92,7 @@ public:
   /** Pick mode: single click returns the chosen hash through onPick. */
   void SetPickMode(bool allowModels,
                    bool allowIRs,
+                   bool reverbIRsOnly,
                    const char* title,
                    std::function<void(const std::string&)> onPick,
                    std::function<void()> onBrowse)
@@ -96,6 +100,8 @@ public:
     mMode = Mode::Pick;
     mAllowModels = allowModels;
     mAllowIRs = allowIRs;
+    mIrRoleFiltered = allowIRs;
+    mReverbIRsOnly = reverbIRsOnly;
     mTitle = title != nullptr ? title : "SELECT FILE";
     mPickHandler = std::move(onPick);
     mBrowseHandler = std::move(onBrowse);
@@ -353,6 +359,9 @@ private:
       if (!item.isModel && !mAllowIRs)
         continue;
 
+      if (!item.isModel && mIrRoleFiltered && item.isReverbIr != mReverbIRsOnly)
+        continue;
+
       if (filter == Filter::All ||
           (filter == Filter::Models && item.isModel) ||
           (filter == Filter::IRs && !item.isModel) ||
@@ -373,6 +382,9 @@ private:
         continue;
 
       if (!item.isModel && !mAllowIRs)
+        continue;
+
+      if (!item.isModel && mIrRoleFiltered && item.isReverbIr != mReverbIRsOnly)
         continue;
 
       const bool matchesFilter =
@@ -524,14 +536,14 @@ private:
     addButton(IRECT(x, importRow.T, x + 130.f, importRow.B), "IMPORT FILES",
               [this](IControl*) {
                 if (mActions.onImportFiles)
-                  mActions.onImportFiles();
+                  mActions.onImportFiles(mMode == Mode::Pick && mIrRoleFiltered && mReverbIRsOnly);
               },
               &mImportButtons);
     x += 138.f;
     addButton(IRECT(x, importRow.T, x + 140.f, importRow.B), "IMPORT FOLDER",
               [this](IControl*) {
                 if (mActions.onImportFolder)
-                  mActions.onImportFolder();
+                  mActions.onImportFolder(mMode == Mode::Pick && mIrRoleFiltered && mReverbIRsOnly);
               },
               &mImportButtons);
     x += 148.f;
@@ -734,6 +746,8 @@ private:
   std::size_t mProgressTotal = 0;
   bool mAllowModels = true;
   bool mAllowIRs = true;
+  bool mIrRoleFiltered = false;
+  bool mReverbIRsOnly = false;
   bool mBusy = false;
   bool mPressOutside = false;
   float mWheelAccumulator = 0.f;

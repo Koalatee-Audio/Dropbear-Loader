@@ -34,7 +34,7 @@ public:
       return true;
 
     const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
-    mRoot = settings.libraryRoot;
+    mRoot = settings.dataRoot;
 
     if (mRoot.empty())
       mRoot = LibraryLocation::DefaultRoot();
@@ -79,7 +79,7 @@ public:
     mLastImport.reset();
 
     LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
-    settings.libraryRoot = root;
+    settings.dataRoot = root;
 
     if (!LibraryLocation::SaveSettings(settings))
       return false;
@@ -112,27 +112,28 @@ public:
 
   const LibraryItem* FindByHash(const std::string& hash) const { return mIndex.FindByHash(hash); }
 
-  bool ImportFiles(const std::vector<std::filesystem::path>& sources)
+  bool ImportFiles(const std::vector<std::filesystem::path>& sources, IrRole irRole = IrRole::Cab)
   {
     if (sources.empty())
       return false;
 
     LibraryWorker::ImportRequest request;
-    request.libraryRoot = mRoot;
+    request.dataRoot = mRoot;
     request.sources = sources;
     request.knownHashes = KnownHashes();
+    request.irRole = irRole;
     return mWorker.StartImport(std::move(request));
   }
 
-  bool ImportFolder(const std::filesystem::path& folder)
+  bool ImportFolder(const std::filesystem::path& folder, IrRole irRole = IrRole::Cab)
   {
-    return ImportFiles(LibraryManager::CollectFolderSources(folder));
+    return ImportFiles(LibraryManager::CollectFolderSources(folder), irRole);
   }
 
   bool Rescan()
   {
     LibraryWorker::RescanRequest request;
-    request.libraryRoot = mRoot;
+    request.dataRoot = mRoot;
     request.current = mIndex;
     return mWorker.StartRescan(std::move(request));
   }
@@ -232,15 +233,55 @@ public:
     return changed;
   }
 
-  /** Cycles Amp -> Cab -> Reverb -> Other (an empty tag starts by kind). */
+  /** For IRs this toggles Cab/Reverb and moves the file; models cycle a tag. */
   bool CycleCategory(const std::string& hash)
   {
-    static constexpr const char* kCategories[] = {"Amp", "Cab", "Reverb", "Other"};
-
     const LibraryItem* item = mIndex.FindByHash(hash);
 
     if (item == nullptr)
       return false;
+
+    if (item->kind == LibraryKind::Ir)
+    {
+      LibraryItem updated = *item;
+      updated.irRole = item->irRole == IrRole::Cab ? IrRole::Reverb : IrRole::Cab;
+
+      const auto folder = mRoot / (updated.irRole == IrRole::Reverb ? "Reverb IRs" : "Cab IRs");
+
+      if (!LibraryLocation::EnsureDirectory(folder))
+        return false;
+
+      const auto target = folder / item->path.filename();
+
+      if (LibraryIndexDetail::PathsEqual(item->path, target))
+        return false;
+
+      std::error_code error;
+
+      if (std::filesystem::exists(target, error) && !error)
+      {
+        // Content-addressed names mean an existing target is the same bytes;
+        // drop the duplicate copy.
+        std::filesystem::remove(item->path, error);
+      }
+      else
+      {
+        std::filesystem::rename(item->path, target, error);
+
+        if (error)
+          return false;
+      }
+
+      updated.path = target;
+      const bool changed = mIndex.Replace(updated);
+
+      if (changed)
+        Save();
+
+      return changed;
+    }
+
+    static constexpr const char* kCategories[] = {"Amp", "Cab", "Reverb", "Other"};
 
     int current = -1;
 

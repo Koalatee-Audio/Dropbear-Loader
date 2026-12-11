@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -13,6 +14,7 @@
 #include "json.hpp"
 
 #if defined(_WIN32)
+#include <shlobj.h>
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -28,7 +30,7 @@
  */
 namespace LibraryLocation
 {
-constexpr const char* kLibraryFolderName = "Library";
+constexpr const char* kDataFolderName = "Dropbear Loader";
 constexpr const char* kSettingsFileName = "settings.json";
 constexpr int kSettingsSchemaVersion = 1;
 
@@ -41,7 +43,7 @@ constexpr std::uintmax_t kMaxSettingsBytes = 1024 * 1024;
 
 struct Settings
 {
-  std::filesystem::path libraryRoot;
+  std::filesystem::path dataRoot;
   std::string lastImportDir;
 };
 
@@ -76,14 +78,40 @@ inline std::filesystem::path AppDataDirectory()
   return std::filesystem::u8path(support.Get()) / "Dropbear Loader";
 }
 
-inline std::filesystem::path DefaultRootFor(const std::filesystem::path& appDataDirectory)
+inline std::filesystem::path DefaultRootFor(const std::filesystem::path& documentsDirectory)
 {
-  return appDataDirectory / kLibraryFolderName;
+  return documentsDirectory / kDataFolderName;
+}
+
+/** The user's Documents folder, resolved through the Windows known folder. */
+inline std::filesystem::path DocumentsPath()
+{
+#if defined(_WIN32)
+  PWSTR raw = nullptr;
+
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &raw)) && raw != nullptr)
+  {
+    const std::filesystem::path result(raw);
+    CoTaskMemFree(raw);
+    return result;
+  }
+
+  if (raw != nullptr)
+    CoTaskMemFree(raw);
+
+  if (const char* profile = std::getenv("USERPROFILE"))
+    return std::filesystem::u8path(profile) / "Documents";
+
+  return {};
+#else
+  const char* home = std::getenv("HOME");
+  return home != nullptr ? std::filesystem::path(home) / "Documents" : std::filesystem::path();
+#endif
 }
 
 inline std::filesystem::path DefaultRoot()
 {
-  return DefaultRootFor(AppDataDirectory());
+  return DefaultRootFor(DocumentsPath());
 }
 
 inline std::filesystem::path SettingsFilePath()
@@ -222,18 +250,18 @@ inline bool IsValidRoot(const std::filesystem::path& root, std::string* reason =
   };
 
   if (root.empty())
-    return fail("Choose a library folder.");
+    return fail("Choose a data folder.");
 
   if (!root.is_absolute())
-    return fail("The library folder must be an absolute path.");
+    return fail("The data folder must be an absolute path.");
 
   std::error_code error;
 
   if (std::filesystem::exists(root, error) && !error && !std::filesystem::is_directory(root, error))
-    return fail("The library path points at a file, not a folder.");
+    return fail("The data path points at a file, not a folder.");
 
   if (root.wstring().size() > kMaxRootPathUnits)
-    return fail("The library folder path is too long.");
+    return fail("The data folder path is too long.");
 
   return true;
 }
@@ -304,8 +332,10 @@ inline bool ReadSettingsFile(const std::filesystem::path& file, Settings& out)
     if (!document.is_object())
       return false;
 
-    if (document.contains("libraryRoot") && document["libraryRoot"].is_string())
-      out.libraryRoot = PathFromUtf8(document["libraryRoot"].get<std::string>());
+    if (document.contains("dataRoot") && document["dataRoot"].is_string())
+      out.dataRoot = PathFromUtf8(document["dataRoot"].get<std::string>());
+    else if (document.contains("libraryRoot") && document["libraryRoot"].is_string())
+      out.dataRoot = PathFromUtf8(document["libraryRoot"].get<std::string>()); // pre-1.5 settings
 
     if (document.contains("lastImportDir") && document["lastImportDir"].is_string())
       out.lastImportDir = document["lastImportDir"].get<std::string>();
@@ -325,7 +355,7 @@ inline bool WriteSettingsFile(const std::filesystem::path& file, const Settings&
   {
     nlohmann::json document;
     document["schemaVersion"] = kSettingsSchemaVersion;
-    document["libraryRoot"] = PathToUtf8(settings.libraryRoot);
+    document["dataRoot"] = PathToUtf8(settings.dataRoot);
     document["lastImportDir"] = settings.lastImportDir;
 
     return WriteFileAtomically(file, document.dump(2));
@@ -341,8 +371,8 @@ inline Settings LoadSettings()
 {
   Settings settings;
 
-  if (!ReadSettingsFile(SettingsFilePath(), settings) || settings.libraryRoot.empty())
-    settings.libraryRoot = DefaultRoot();
+  if (!ReadSettingsFile(SettingsFilePath(), settings) || settings.dataRoot.empty())
+    settings.dataRoot = DefaultRoot();
 
   return settings;
 }

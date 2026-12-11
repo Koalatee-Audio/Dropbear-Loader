@@ -61,7 +61,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [Code]
 var
   Vst3DirPage: TInputDirWizardPage;
-  LibraryDirPage: TInputDirWizardPage;
+  DataDirPage: TInputDirWizardPage;
   RemoveUserData: Boolean;
 
 procedure InitializeWizard;
@@ -77,17 +77,17 @@ begin
   Vst3DirPage.Add('VST3 folder:');
   Vst3DirPage.Values[0] := ExpandConstant('{commoncf64}\VST3');
 
-  { Imported NAM models and IRs live in a user library. The app reads this from
-    %LOCALAPPDATA%\Dropbear Loader\settings.json; the library browser can change
-    it later. }
-  LibraryDirPage := CreateInputDirPage(Vst3DirPage.ID,
-    'Library Location',
-    'Where should imported NAM models and IRs be stored?',
-    'Dropbear Loader copies files you import into this library.' + #13#10 +
+  { Presets and imported NAM/IR files live together in one user data folder.
+    The app reads it from %LOCALAPPDATA%\Dropbear Loader\settings.json; the
+    library browser can change it later. }
+  DataDirPage := CreateInputDirPage(Vst3DirPage.ID,
+    'Data Location',
+    'Where should Dropbear Loader keep presets and imported files?',
+    'Presets, NAM models and IRs are stored together in this folder.' + #13#10 +
     'You can change this later from the library browser.',
     False, '');
-  LibraryDirPage.Add('Library folder:');
-  LibraryDirPage.Values[0] := ExpandConstant('{localappdata}\Dropbear Loader\Library');
+  DataDirPage.Add('Data folder:');
+  DataDirPage.Values[0] := ExpandConstant('{userdocs}\Dropbear Loader');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -132,7 +132,7 @@ begin
     begin
       ForceDirectories(SettingsDir);
       SaveStringToFile(SettingsFile,
-        '{"schemaVersion": 1, "libraryRoot": "' + JsonEscape(LibraryDirPage.Values[0]) +
+        '{"schemaVersion": 1, "dataRoot": "' + JsonEscape(DataDirPage.Values[0]) +
         '", "lastImportDir": ""}',
         False);
     end;
@@ -148,7 +148,7 @@ begin
     Loader and are created by the app at runtime, so Inno Setup does not track
     them. Offer to remove them explicitly; default to keeping them. }
   if MsgBox('Also remove Dropbear Loader presets, settings and the imported library for the current user?' + #13#10 + #13#10 +
-            'This deletes %LOCALAPPDATA%\Dropbear Loader and cannot be undone.' + #13#10 +
+            'This deletes %LOCALAPPDATA%\Dropbear Loader and the default data folder in Documents, and cannot be undone.' + #13#10 +
             'A library stored in another folder is kept.',
             mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     RemoveUserData := True;
@@ -157,5 +157,8 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and RemoveUserData then
+  begin
     DelTree(ExpandConstant('{localappdata}\Dropbear Loader'), True, True, True);
+    DelTree(ExpandConstant('{userdocs}\Dropbear Loader'), True, True, True);
+  end;
 end;

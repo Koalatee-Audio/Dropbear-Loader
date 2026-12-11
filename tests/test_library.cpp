@@ -190,20 +190,20 @@ void TestSha256Vectors()
 void TestLibraryLocation()
 {
   ScopedTempDir directory;
-  const auto appData = directory.Path() / "AppData" / "Dropbear Loader";
+  const auto documents = directory.Path() / "Documents";
 
-  CHECK(LibraryLocation::DefaultRootFor(appData) == appData / "Library");
+  CHECK(LibraryLocation::DefaultRootFor(documents) == documents / "Dropbear Loader");
 
   const auto settingsFile = directory.Path() / "settings.json";
   LibraryLocation::Settings settings;
-  settings.libraryRoot = directory.Path() / "M\u00FAsica" / "Library";
+  settings.dataRoot = directory.Path() / "M\u00FAsica" / "Dropbear Loader";
   settings.lastImportDir = "C:/Users/Numy/Music/Captures";
 
   CHECK(LibraryLocation::WriteSettingsFile(settingsFile, settings));
 
   LibraryLocation::Settings loaded;
   CHECK(LibraryLocation::ReadSettingsFile(settingsFile, loaded));
-  CHECK(loaded.libraryRoot == settings.libraryRoot);
+  CHECK(loaded.dataRoot == settings.dataRoot);
   CHECK(loaded.lastImportDir == settings.lastImportDir);
 
   // Missing and corrupt files fail without throwing.
@@ -356,7 +356,7 @@ void TestLibraryIndex()
   // Rebuild from the filesystem preserves metadata for known hashes.
   const auto rebuildRoot = directory.Path() / "Rebuild";
   CHECK(WriteTextFile(rebuildRoot / "Models" / "Amp - aaaaaaaaaaaaaaaa.nam", "amp"));
-  CHECK(WriteTextFile(rebuildRoot / "IRs" / "Cab - cccccccccccccccc.wav", "cab"));
+  CHECK(WriteTextFile(rebuildRoot / "Cab IRs" / "Cab - cccccccccccccccc.wav", "cab"));
 
   LibraryIndex rebuilt;
   LibraryItem knownAmp = MakeItem(rebuildRoot, 'a', "My Amp");
@@ -386,6 +386,7 @@ void TestLibraryImport()
   CHECK(WriteTextFile(sourceDir / "Amp One.nam", "{\"architecture\":\"WaveNet\"}"));
   CHECK(WriteTextFile(sourceDir / "Amp Copy.nam", "{\"architecture\":\"WaveNet\"}"));
   CHECK(WriteTextFile(sourceDir / "Cab.wav", MakeWav(2, 48000, 16)));
+  CHECK(WriteTextFile(sourceDir / "Room.wav", MakeWav(1, 44100, 32)));
   CHECK(WriteTextFile(sourceDir / "Bad.wav", "not a wav"));
   CHECK(WriteTextFile(sourceDir / "Empty.nam", ""));
   CHECK(WriteTextFile(sourceDir / "Notes.txt", "ignore me"));
@@ -432,6 +433,19 @@ void TestLibraryImport()
   {
     CHECK(wav->sampleRate == 48000.0);
     CHECK(wav->channels == 2);
+    CHECK(wav->irRole == IrRole::Cab);
+    CHECK(wav->path.parent_path().filename().string() == "Cab IRs");
+  }
+
+  // A WAV imported for the reverb role lands in Reverb IRs.
+  LibraryManager::ImportOptions reverbOptions;
+  reverbOptions.irRole = IrRole::Reverb;
+  const auto reverbSummary = LibraryManager::ImportFiles(root, {sourceDir / "Room.wav"}, {}, reverbOptions);
+  CHECK(reverbSummary.imported == 1);
+  if (!reverbSummary.results.empty())
+  {
+    CHECK(reverbSummary.results[0].item.irRole == IrRole::Reverb);
+    CHECK(reverbSummary.results[0].item.path.parent_path().filename().string() == "Reverb IRs");
   }
 
   // Re-importing against known hashes reports duplicates.
@@ -468,7 +482,9 @@ void TestLibraryImportCancellation()
 
   // Pre-cancelled: nothing is copied.
   std::atomic<bool> cancel{true};
-  const auto first = LibraryManager::ImportFiles(root, {source}, {}, &cancel);
+  LibraryManager::ImportOptions cancelOptions;
+  cancelOptions.cancel = &cancel;
+  const auto first = LibraryManager::ImportFiles(root, {source}, {}, cancelOptions);
   CHECK(first.cancelled == 1);
   CHECK(first.imported == 0);
 
@@ -483,7 +499,10 @@ void TestLibraryImportCancellation()
     }
   };
 
-  const auto second = LibraryManager::ImportFiles(root, {source}, {}, &cancel, progress);
+  LibraryManager::ImportOptions progressOptions;
+  progressOptions.cancel = &cancel;
+  progressOptions.progress = progress;
+  const auto second = LibraryManager::ImportFiles(root, {source}, {}, progressOptions);
   CHECK(second.cancelled == 1);
   CHECK(second.imported == 0);
 
@@ -504,7 +523,7 @@ void TestLibraryWorker()
 
   LibraryWorker worker;
   LibraryWorker::ImportRequest request;
-  request.libraryRoot = root;
+  request.dataRoot = root;
   request.sources = {source};
   CHECK(worker.StartImport(std::move(request)));
 
@@ -537,7 +556,7 @@ void TestLibraryWorker()
   }
 
   LibraryWorker::RescanRequest rescan;
-  rescan.libraryRoot = root;
+  rescan.dataRoot = root;
   rescan.current = index;
   CHECK(worker.StartRescan(std::move(rescan)));
 
@@ -558,7 +577,7 @@ void TestLibraryWorker()
   // A second request can be cancelled without leaving the worker stuck.
   CHECK(WriteTextFile(source, "{\"worker\":2}"));
   LibraryWorker::ImportRequest second;
-  second.libraryRoot = root;
+  second.dataRoot = root;
   second.sources = {source};
   CHECK(worker.StartImport(std::move(second)));
   worker.Cancel();
@@ -602,6 +621,28 @@ void TestResolveContentPath()
   CHECK(ResolveContentPath(LibraryLocation::PathToUtf8(missing), std::string(64, 'f'), index) ==
         LibraryLocation::PathToUtf8(missing));
 }
+void TestLibraryIrRolePersistence()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Data";
+  const auto file = root / "Reverb IRs" / "Room-aaaaaaaaaaaaaaaa.wav";
+  CHECK(WriteTextFile(file, "room"));
+
+  LibraryIndex index;
+  LibraryItem item = MakeItem(root, 'a', "Room");
+  item.kind = LibraryKind::Ir;
+  item.irRole = IrRole::Reverb;
+  item.path = file;
+  CHECK(index.AddOrUpdate(item));
+
+  const auto indexFile = root / "library.json";
+  CHECK(index.Save(indexFile, root));
+
+  LibraryIndex loaded;
+  CHECK(loaded.Load(indexFile, root));
+  CHECK(loaded.Items().size() == 1);
+  CHECK(loaded.Items()[0].irRole == IrRole::Reverb);
+}
 } // namespace
 
 void RunLibraryTests()
@@ -609,6 +650,7 @@ void RunLibraryTests()
   TestSha256Vectors();
   TestLibraryLocation();
   TestLibraryIndex();
+  TestLibraryIrRolePersistence();
   TestResolveContentPath();
   TestLibraryImport();
   TestLibraryImportCancellation();

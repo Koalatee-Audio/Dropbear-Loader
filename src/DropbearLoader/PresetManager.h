@@ -21,6 +21,7 @@
 
 #include "IPlugPaths.h"
 #include "IPlugStructs.h"
+#include "LibraryLocation.h"
 #include "PresetList.h"
 
 /**
@@ -320,13 +321,11 @@ inline bool GetRootPath(WDL_String& path)
     return path.GetLength() > 0;
   }
 
-  iplug::AppSupportPath(path);
-
-  if (path.GetLength() == 0)
-    return false;
-
-  path.Append("/Dropbear Loader/Presets");
-  return true;
+  // Presets live beside the library under the one configurable data root.
+  const auto settings = LibraryLocation::LoadSettings();
+  const auto root = settings.dataRoot / "Presets";
+  path.Set(ToUtf8(root).c_str());
+  return path.GetLength() > 0;
 }
 
 inline std::filesystem::path PresetDirectory(const std::string& folder)

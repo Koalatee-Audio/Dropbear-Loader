@@ -28,14 +28,15 @@ class LibraryWorker
 public:
   struct ImportRequest
   {
-    std::filesystem::path libraryRoot;
+    std::filesystem::path dataRoot;
     std::vector<std::filesystem::path> sources;
     std::unordered_set<std::string> knownHashes;
+    IrRole irRole = IrRole::Cab;
   };
 
   struct RescanRequest
   {
-    std::filesystem::path libraryRoot;
+    std::filesystem::path dataRoot;
     LibraryIndex current; // metadata (names, favourites) is preserved
   };
 
@@ -211,8 +212,13 @@ private:
           mBytesTotal.store(state.bytesTotal, std::memory_order_relaxed);
         };
 
-        auto summary = LibraryManager::ImportFiles(importRequest.libraryRoot, importRequest.sources,
-                                                  importRequest.knownHashes, &mCancel, progress);
+        LibraryManager::ImportOptions options;
+        options.irRole = importRequest.irRole;
+        options.cancel = &mCancel;
+        options.progress = progress;
+
+        auto summary = LibraryManager::ImportFiles(importRequest.dataRoot, importRequest.sources,
+                                                  importRequest.knownHashes, options);
 
         {
           std::lock_guard<std::mutex> lock(mResultMutex);
@@ -223,7 +229,7 @@ private:
       else
       {
         LibraryIndex rebuilt = std::move(rescanRequest.current);
-        rebuilt.RebuildFromFiles(rescanRequest.libraryRoot, [this](const std::filesystem::path& path) {
+        rebuilt.RebuildFromFiles(rescanRequest.dataRoot, [this](const std::filesystem::path& path) {
           return LibraryManager::HashFile(path, &mCancel);
         });
 
