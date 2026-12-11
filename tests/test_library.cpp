@@ -1,17 +1,23 @@
 // Library foundations: SHA-256, library locations/settings and the index.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "LibraryIndex.h"
 #include "LibraryLocation.h"
+#include "LibraryManager.h"
+#include "LibraryWorker.h"
 #include "Sha256.h"
 
 #include "test_harness.h"
@@ -102,6 +108,38 @@ bool IsValidUtf8(const std::string& text)
   }
 
   return true;
+}
+
+std::string MakeWav(int channels, int sampleRate, std::size_t frames)
+{
+  const std::size_t dataSize = frames * static_cast<std::size_t>(channels) * 2;
+  std::string wav;
+
+  const auto append16 = [&wav](std::uint16_t value) {
+    wav.push_back(static_cast<char>(value & 0xFFu));
+    wav.push_back(static_cast<char>((value >> 8) & 0xFFu));
+  };
+
+  const auto append32 = [&wav](std::uint32_t value) {
+    for (int i = 0; i < 4; i++)
+      wav.push_back(static_cast<char>((value >> (8 * i)) & 0xFFu));
+  };
+
+  wav += "RIFF";
+  append32(static_cast<std::uint32_t>(36 + dataSize));
+  wav += "WAVE";
+  wav += "fmt ";
+  append32(16);
+  append16(1);
+  append16(static_cast<std::uint16_t>(channels));
+  append32(static_cast<std::uint32_t>(sampleRate));
+  append32(static_cast<std::uint32_t>(sampleRate * channels * 2));
+  append16(static_cast<std::uint16_t>(channels * 2));
+  append16(16);
+  wav += "data";
+  append32(static_cast<std::uint32_t>(dataSize));
+  wav.append(dataSize, '\0');
+  return wav;
 }
 
 void TestSha256Vectors()
@@ -326,6 +364,174 @@ void TestLibraryIndex()
   CHECK(rebuiltAmp->favourite);
   CHECK(rebuilt.FindByHash(std::string(64, 'c')) != nullptr);
 }
+void TestLibraryImport()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Library";
+  const auto sourceDir = directory.Path() / "Sources";
+  std::filesystem::create_directories(sourceDir);
+
+  CHECK(WriteTextFile(sourceDir / "Amp One.nam", "{\"architecture\":\"WaveNet\"}"));
+  CHECK(WriteTextFile(sourceDir / "Amp Copy.nam", "{\"architecture\":\"WaveNet\"}"));
+  CHECK(WriteTextFile(sourceDir / "Cab.wav", MakeWav(2, 48000, 16)));
+  CHECK(WriteTextFile(sourceDir / "Bad.wav", "not a wav"));
+  CHECK(WriteTextFile(sourceDir / "Empty.nam", ""));
+  CHECK(WriteTextFile(sourceDir / "Notes.txt", "ignore me"));
+
+  const std::vector<std::filesystem::path> sources = {
+    sourceDir / "Amp One.nam", sourceDir / "Amp Copy.nam", sourceDir / "Cab.wav",
+    sourceDir / "Bad.wav",     sourceDir / "Empty.nam",    sourceDir / "Notes.txt",
+  };
+
+  std::unordered_set<std::string> known;
+  const auto summary = LibraryManager::ImportFiles(root, sources, known);
+
+  CHECK(summary.imported == 2);
+  CHECK(summary.alreadyPresent == 1); // the second copy of the same NAM bytes
+  CHECK(summary.invalid == 3);        // bad WAV, empty NAM, unsupported extension
+  CHECK(summary.failed == 0);
+
+  // No temp files remain after a successful batch.
+  if (std::filesystem::exists(root))
+  {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
+      CHECK(entry.path().filename().string().find(".tmp-") == std::string::npos);
+  }
+
+  // Imported items commit to the index and carry WAV metadata.
+  LibraryIndex index;
+  for (const auto& result : summary.results)
+  {
+    if (result.status == LibraryManager::ImportStatus::Imported)
+      CHECK(index.AddOrUpdate(result.item));
+  }
+
+  CHECK(index.Items().size() == 2);
+
+  const LibraryItem* wav = nullptr;
+  for (const auto& item : index.Items())
+  {
+    if (item.kind == LibraryKind::Ir)
+      wav = &item;
+  }
+
+  CHECK(wav != nullptr);
+  if (wav != nullptr)
+  {
+    CHECK(wav->sampleRate == 48000.0);
+    CHECK(wav->channels == 2);
+  }
+
+  // Re-importing against known hashes reports duplicates.
+  std::unordered_set<std::string> hashes;
+  for (const auto& item : index.Items())
+    hashes.insert(item.hash);
+
+  const auto again = LibraryManager::ImportFiles(root, sources, hashes);
+  CHECK(again.imported == 0);
+  CHECK(again.alreadyPresent == 3);
+  CHECK(again.invalid == 3);
+
+  // Folder import recurses and filters by extension.
+  const auto packDir = directory.Path() / "Pack" / "Nested";
+  CHECK(WriteTextFile(packDir / "Pack Amp.nam", "{\"pack\":1}"));
+  CHECK(WriteTextFile(packDir / "Pack Cab.wav", MakeWav(1, 44100, 8)));
+  CHECK(WriteTextFile(packDir / "readme.txt", "x"));
+
+  CHECK(LibraryManager::CollectFolderSources(directory.Path() / "Pack").size() == 2);
+
+  const auto folderSummary = LibraryManager::ImportFolder(root, directory.Path() / "Pack", hashes);
+  CHECK(folderSummary.imported == 2);
+}
+
+void TestLibraryImportCancellation()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Library";
+  const auto source = directory.Path() / "Large.nam";
+
+  std::string content(4 * 1024 * 1024, 'a');
+  content[0] = '{';
+  CHECK(WriteTextFile(source, content));
+
+  // Pre-cancelled: nothing is copied.
+  std::atomic<bool> cancel{true};
+  const auto first = LibraryManager::ImportFiles(root, {source}, {}, &cancel);
+  CHECK(first.cancelled == 1);
+  CHECK(first.imported == 0);
+
+  // Cancel from the progress callback after the first copied chunk.
+  cancel.store(false);
+  bool requested = false;
+  const auto progress = [&](const LibraryManager::ImportProgress& state) {
+    if (!requested && state.bytesDone > 0)
+    {
+      requested = true;
+      cancel.store(true);
+    }
+  };
+
+  const auto second = LibraryManager::ImportFiles(root, {source}, {}, &cancel, progress);
+  CHECK(second.cancelled == 1);
+  CHECK(second.imported == 0);
+
+  // The partial temp file was cleaned up.
+  if (std::filesystem::exists(root))
+  {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
+      CHECK(entry.path().filename().string().rfind("import.tmp-", 0) != 0);
+  }
+}
+
+void TestLibraryWorker()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Library";
+  const auto source = directory.Path() / "Worker Amp.nam";
+  CHECK(WriteTextFile(source, "{\"worker\":true}"));
+
+  LibraryWorker worker;
+  LibraryWorker::ImportRequest request;
+  request.libraryRoot = root;
+  request.sources = {source};
+  CHECK(worker.StartImport(std::move(request)));
+
+  std::optional<LibraryManager::ImportSummary> completed;
+
+  for (int i = 0; i < 2000 && !completed; i++)
+  {
+    completed = worker.TakeCompleted();
+
+    if (!completed)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+
+  CHECK(completed.has_value());
+  if (completed)
+    CHECK(completed->imported == 1);
+
+  CHECK(!worker.IsBusy());
+
+  // A second request can be cancelled without leaving the worker stuck.
+  CHECK(WriteTextFile(source, "{\"worker\":2}"));
+  LibraryWorker::ImportRequest second;
+  second.libraryRoot = root;
+  second.sources = {source};
+  CHECK(worker.StartImport(std::move(second)));
+  worker.Cancel();
+
+  std::optional<LibraryManager::ImportSummary> secondResult;
+
+  for (int i = 0; i < 2000 && !secondResult; i++)
+  {
+    secondResult = worker.TakeCompleted();
+
+    if (!secondResult)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+
+  CHECK(secondResult.has_value());
+}
 } // namespace
 
 void RunLibraryTests()
@@ -333,4 +539,7 @@ void RunLibraryTests()
   TestSha256Vectors();
   TestLibraryLocation();
   TestLibraryIndex();
+  TestLibraryImport();
+  TestLibraryImportCancellation();
+  TestLibraryWorker();
 }

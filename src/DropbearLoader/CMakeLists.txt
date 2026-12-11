@@ -81,6 +81,8 @@ iplug_add_plugin(DropbearLoader
     FxNodeParams.cpp
     LibraryIndex.h
     LibraryLocation.h
+    LibraryManager.h
+    LibraryWorker.h
     MatchConstants.h
     IconsFontaudio.h
     IconsFontRemix.h
