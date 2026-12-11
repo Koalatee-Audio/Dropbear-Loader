@@ -584,6 +584,8 @@ private:
     x = itemRow.L;
     addButton(IRECT(x, itemRow.T, x + 160.f, itemRow.B), "BROWSE FILES...",
               [this](IControl*) {
+                Hide(true);
+
                 if (mBrowseHandler)
                   mBrowseHandler();
               },

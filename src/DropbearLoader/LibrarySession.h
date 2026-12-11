@@ -72,6 +72,12 @@ public:
     if (mWorker.IsBusy())
       return false;
 
+    // Discard finished-but-unpumped work from the old root so it cannot be
+    // applied to the new index.
+    mWorker.TakeCompletedImport();
+    mWorker.TakeCompletedRescan();
+    mLastImport.reset();
+
     LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
     settings.libraryRoot = root;
 
