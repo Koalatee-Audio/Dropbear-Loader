@@ -147,8 +147,7 @@ begin
   { Presets, settings and the default library live in %LOCALAPPDATA%\Dropbear
     Loader and are created by the app at runtime, so Inno Setup does not track
     them. Offer to remove them explicitly; default to keeping them. }
-  if MsgBox('Also remove Dropbear Loader presets, settings and the imported library for the current user?' +
-            #13#10 + #13#10 +
+  if MsgBox('Also remove Dropbear Loader presets, settings and the imported library for the current user?' + #13#10 + #13#10 +
             'This deletes %LOCALAPPDATA%\Dropbear Loader and cannot be undone.' + #13#10 +
             'A library stored in another folder is kept.',
             mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
