@@ -13,4 +13,5 @@
 #include "UiPresetControls.h"
 #include "UiEffectPickerPopup.h"
 #include "UiLibraryBrowserPopup.h"
+#include "UiLibraryDetailsPopup.h"
 #include "UiPresetPopups.h"

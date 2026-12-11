@@ -241,33 +241,44 @@ public:
     if (item == nullptr || item->kind != LibraryKind::Ir)
       return false;
 
-    LibraryItem updated = *item;
-    updated.irRole = item->irRole == IrRole::Cab ? IrRole::Reverb : IrRole::Cab;
+    return SetIrRole(hash, item->irRole == IrRole::Cab ? IrRole::Reverb : IrRole::Cab);
+  }
 
-    const auto folder = mRoot / (updated.irRole == IrRole::Reverb ? "Reverb IRs" : "Cab IRs");
+  /** Moves an IR between the cab and reverb folders. Presets resolve by hash. */
+  bool SetIrRole(const std::string& hash, IrRole role)
+  {
+    const LibraryItem* item = mIndex.FindByHash(hash);
+
+    if (item == nullptr || item->kind != LibraryKind::Ir || item->irRole == role)
+      return false;
+
+    LibraryItem updated = *item;
+    updated.irRole = role;
+
+    const auto folder = mRoot / (role == IrRole::Reverb ? "Reverb IRs" : "Cab IRs");
 
     if (!LibraryLocation::EnsureDirectory(folder))
       return false;
 
     const auto target = folder / item->path.filename();
 
-    if (LibraryIndexDetail::PathsEqual(item->path, target))
-      return false;
-
-    std::error_code error;
-
-    if (std::filesystem::exists(target, error) && !error)
+    if (!LibraryIndexDetail::PathsEqual(item->path, target))
     {
-      // Content-addressed names mean an existing target is the same bytes;
-      // drop the duplicate copy.
-      std::filesystem::remove(item->path, error);
-    }
-    else
-    {
-      std::filesystem::rename(item->path, target, error);
+      std::error_code error;
 
-      if (error)
-        return false;
+      if (std::filesystem::exists(target, error) && !error)
+      {
+        // Content-addressed names mean an existing target is the same bytes;
+        // drop the duplicate copy.
+        std::filesystem::remove(item->path, error);
+      }
+      else
+      {
+        std::filesystem::rename(item->path, target, error);
+
+        if (error)
+          return false;
+      }
     }
 
     updated.path = target;
@@ -277,6 +288,26 @@ public:
       Save();
 
     return changed;
+  }
+
+  bool SetInstrument(const std::string& hash, const std::string& value)
+  {
+    return SetStringTag(hash, &LibraryItem::instrument, value);
+  }
+
+  bool SetModelType(const std::string& hash, const std::string& value)
+  {
+    return SetStringTag(hash, &LibraryItem::modelType, value);
+  }
+
+  bool SetGear(const std::string& hash, const std::string& value)
+  {
+    return SetStringTag(hash, &LibraryItem::gearType, value);
+  }
+
+  bool SetTone(const std::string& hash, const std::string& value)
+  {
+    return SetStringTag(hash, &LibraryItem::toneType, value);
   }
 
   bool CycleInstrument(const std::string& hash)
@@ -304,6 +335,29 @@ public:
   }
 
 private:
+  template <typename Member>
+  bool SetStringTag(const std::string& hash, Member LibraryItem::*member, const std::string& value)
+  {
+    const LibraryItem* item = mIndex.FindByHash(hash);
+
+    if (item == nullptr)
+      return false;
+
+    LibraryItem updated = *item;
+    std::string& field = updated.*member;
+
+    if (field == value)
+      return false;
+
+    field = value;
+    const bool changed = mIndex.Replace(updated);
+
+    if (changed)
+      Save();
+
+    return changed;
+  }
+
   template <typename Member>
   bool CycleStringTag(const std::string& hash, Member LibraryItem::*member, const char* const* values, int count)
   {

@@ -1,10 +1,9 @@
 #pragma once
 
-// Library browser/manager popup: filters, search, item list and file actions.
+// Library browser/manager popup: search, filter chips, item list and actions.
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <functional>
 #include <iterator>
 #include <string>
@@ -44,13 +43,9 @@ public:
     std::function<void()> onChooseRoot;
     std::function<void(const std::string& hash, const std::string& name)> onRename;
     std::function<void(const std::string& hash)> onFavourite;
+    std::function<void(const std::string& hash)> onDetails;
     std::function<void(const std::string& hash)> onReveal;
     std::function<void(const std::string& hash)> onDelete;
-    std::function<void(const std::string& hash)> onCycleInstrument;
-    std::function<void(const std::string& hash)> onCycleModelType;
-    std::function<void(const std::string& hash)> onCycleGear;
-    std::function<void(const std::string& hash)> onCycleTone;
-    std::function<void(const std::string& hash)> onCycleIrRole;
   };
 
   LibraryBrowserPopupControl(const IRECT& bounds, const IRECT& panelBounds, Actions actions)
@@ -58,7 +53,7 @@ public:
   , mActions(std::move(actions))
   {
     SetIgnoreMouse(false);
-    BuildFilterRows();
+    InitChips();
     mAttachFunc = [this, panelBounds](IContainerBase*, const IRECT&) { Build(panelBounds); };
   }
 
@@ -71,10 +66,8 @@ public:
   void SetProgress(bool busy, std::size_t done, std::size_t total, const std::string& status)
   {
     mBusy = busy;
-    mProgressDone = done;
-    mProgressTotal = total;
     mStatus = status;
-    UpdateButtonState();
+    UpdateActionButtons();
     SetDirty(false);
   }
 
@@ -82,11 +75,10 @@ public:
   {
     Hide(false);
     mFirst = 0;
-    UpdateButtonState();
+    UpdateActionButtons();
     SetDirty(false);
   }
 
-  /** Manage mode: import/rename/tag/delete/rescan. */
   void SetManageMode()
   {
     mMode = Mode::Manage;
@@ -100,7 +92,6 @@ public:
     UpdateMode();
   }
 
-  /** Pick mode: single click returns the chosen hash through onPick. */
   void SetPickMode(bool allowModels,
                    bool allowIRs,
                    bool reverbIRsOnly,
@@ -116,7 +107,15 @@ public:
     mTitle = title != nullptr ? title : "SELECT FILE";
     mPickHandler = std::move(onPick);
     mBrowseHandler = std::move(onBrowse);
+
+    // A filter from the previous view must never hide the files this picker
+    // exists to show.
     mSearch.clear();
+    mKindFilter.clear();
+    mInstrumentFilter.clear();
+    mModelTypeFilter.clear();
+    mGearFilter.clear();
+    mToneFilter.clear();
     mFirst = 0;
     UpdateMode();
   }
@@ -129,8 +128,6 @@ public:
     g.DrawText(title, mTitle.c_str(),
                IRECT(mPanelBounds.L + 8.f, mPanelBounds.T + 10.f, mPanelBounds.R - 44.f, mPanelBounds.T + 38.f));
 
-    DrawFilterColumn(g, mFilterListA, mFilterRowsA);
-    DrawFilterColumn(g, mFilterListB, mFilterRowsB);
     DrawItemList(g);
 
     const IText statusText(UiFont::kSmallLabel, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
@@ -139,7 +136,7 @@ public:
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
-    mRowPress.Clear();
+    mRowPress = -1;
     mPressOutside = false;
     mScrollDrag.Clear();
 
@@ -163,34 +160,7 @@ public:
       return;
     }
 
-    int row = FilterRowAt(x, y, mFilterListA);
-
-    if (row >= 0)
-    {
-      mRowPress.action = RowAction::FilterA;
-      mRowPress.row = row;
-      SetDirty(false);
-      return;
-    }
-
-    row = FilterRowAt(x, y, mFilterListB);
-
-    if (row >= 0)
-    {
-      mRowPress.action = RowAction::FilterB;
-      mRowPress.row = row;
-      SetDirty(false);
-      return;
-    }
-
-    row = ItemRowAt(x, y);
-
-    if (row >= 0)
-    {
-      mRowPress.action = RowAction::Item;
-      mRowPress.row = row;
-    }
-
+    mRowPress = ItemRowAt(x, y);
     SetDirty(false);
   }
 
@@ -206,12 +176,12 @@ public:
   {
     mScrollDrag.Clear();
 
-    const RowPress press = mRowPress;
-    mRowPress.Clear();
+    const int press = mRowPress;
+    mRowPress = -1;
     const bool pressedOutside = mPressOutside;
     mPressOutside = false;
 
-    if (press.action == RowAction::None)
+    if (press < 0)
     {
       if (pressedOutside && mRECT.Contains(x, y) && !mPanelBounds.Contains(x, y))
         Hide(true);
@@ -220,57 +190,35 @@ public:
       return;
     }
 
-    if (!mRECT.Contains(x, y) || !mPanelBounds.Contains(x, y))
+    if (!mRECT.Contains(x, y) || !mPanelBounds.Contains(x, y) || ItemRowAt(x, y) != press)
     {
       SetDirty(false);
       return;
     }
 
-    if (press.action == RowAction::FilterA || press.action == RowAction::FilterB)
+    const int index = PresetList::ItemIndex(mFirst, press);
+
+    if (index >= 0 && index < static_cast<int>(mVisible.size()))
     {
-      const IRECT& list = press.action == RowAction::FilterA ? mFilterListA : mFilterListB;
-      const auto& rows = press.action == RowAction::FilterA ? mFilterRowsA : mFilterRowsB;
-      const int row = FilterRowAt(x, y, list);
+      mSelectedHash = mVisible[static_cast<std::size_t>(index)]->hash;
 
-      if (row == press.row && row >= 0 && row < static_cast<int>(rows.size()) && !rows[static_cast<size_t>(row)].header)
+      if (mMode == Mode::Pick)
       {
-        ApplyFilter(rows[static_cast<size_t>(row)]);
-        mFirst = 0;
-        RebuildVisible();
-      }
-    }
-    else if (press.action == RowAction::Item)
-    {
-      const int row = ItemRowAt(x, y);
+        Hide(true);
 
-      if (row == press.row)
-      {
-        const int index = PresetList::ItemIndex(mFirst, row);
-
-        if (index >= 0 && index < static_cast<int>(mVisible.size()))
-        {
-          mSelectedHash = mVisible[static_cast<std::size_t>(index)]->hash;
-
-          if (mMode == Mode::Pick)
-          {
-            Hide(true);
-
-            if (mPickHandler)
-              mPickHandler(mSelectedHash);
-          }
-        }
-
-        UpdateButtonState();
+        if (mPickHandler)
+          mPickHandler(mSelectedHash);
       }
     }
 
+    UpdateActionButtons();
     SetDirty(false);
   }
 
   void OnMouseOut() override
   {
     IContainerBase::OnMouseOut();
-    mRowPress.Clear();
+    mRowPress = -1;
     mScrollDrag.Clear();
     mPressOutside = false;
   }
@@ -285,7 +233,6 @@ public:
     SetDirty(false);
   }
 
-  /** Commits the inline rename started by BeginRename(). */
   void OnTextEntryCompletion(const char* str, int valIdx) override
   {
     if (valIdx != kRenameEntryIndex || mSelectedHash.empty())
@@ -307,41 +254,12 @@ private:
     Pick
   };
 
-  enum class FilterGroup
+  struct FilterChip
   {
-    Kind,
-    Instrument,
-    ModelType,
-    Gear,
-    Tone
-  };
-
-  struct FilterRow
-  {
-    bool header = false;
-    std::string label;
-    FilterGroup group = FilterGroup::Kind;
-    std::string value;
-  };
-
-  enum class RowAction
-  {
-    None,
-    FilterA,
-    FilterB,
-    Item
-  };
-
-  struct RowPress
-  {
-    RowAction action = RowAction::None;
-    int row = -1;
-
-    void Clear()
-    {
-      action = RowAction::None;
-      row = -1;
-    }
+    ActionButtonControl* button = nullptr;
+    std::string prefix;
+    std::vector<std::string> values;
+    std::string* value = nullptr;
   };
 
   static constexpr int kRows = 26;
@@ -363,83 +281,93 @@ private:
     return lower(text).find(lower(query)) != std::string::npos;
   }
 
-  void BuildFilterRows()
+  static std::string PrettyTag(std::string value)
   {
-    mFilterRowsA = {
-      {true, "BROWSE"},
-      {false, "All", FilterGroup::Kind, "0"},
-      {false, "Models", FilterGroup::Kind, "1"},
-      {false, "IRs", FilterGroup::Kind, "2"},
-      {false, "Favourites", FilterGroup::Kind, "3"},
-      {true, "INSTRUMENT"},
-      {false, "All", FilterGroup::Instrument, ""},
-      {false, "Guitar", FilterGroup::Instrument, "Guitar"},
-      {false, "Bass", FilterGroup::Instrument, "Bass"},
-      {false, "Other", FilterGroup::Instrument, "Other"},
-      {true, "MODEL TYPE"},
-      {false, "All", FilterGroup::ModelType, ""},
-      {false, "Head", FilterGroup::ModelType, "Head"},
-      {false, "Full Rig", FilterGroup::ModelType, "Full Rig"},
-    };
+    std::replace(value.begin(), value.end(), '_', ' ');
+    return value;
+  }
 
-    mFilterRowsB = {
-      {true, "GEAR TYPE"},
-      {false, "All", FilterGroup::Gear, ""},
-      {false, "Amp", FilterGroup::Gear, "amp"},
-      {false, "Pedal", FilterGroup::Gear, "pedal"},
-      {false, "Pedal + Amp", FilterGroup::Gear, "pedal_amp"},
-      {false, "Amp + Cab", FilterGroup::Gear, "amp_cab"},
-      {false, "Amp + Pedal + Cab", FilterGroup::Gear, "amp_pedal_cab"},
-      {false, "Preamp", FilterGroup::Gear, "preamp"},
-      {false, "Studio", FilterGroup::Gear, "studio"},
-      {true, "TONE TYPE"},
-      {false, "All", FilterGroup::Tone, ""},
-      {false, "Clean", FilterGroup::Tone, "clean"},
-      {false, "Overdrive", FilterGroup::Tone, "overdrive"},
-      {false, "Crunch", FilterGroup::Tone, "crunch"},
-      {false, "Hi Gain", FilterGroup::Tone, "hi_gain"},
-      {false, "Fuzz", FilterGroup::Tone, "fuzz"},
+  void InitChips()
+  {
+    mChips = {
+      {nullptr, "KIND", {"", "model", "ir", "fav"}, &mKindFilter},
+      {nullptr, "INST", {"", "Guitar", "Bass", "Other"}, &mInstrumentFilter},
+      {nullptr, "TYPE", {"", "Head", "Full Rig"}, &mModelTypeFilter},
+      {nullptr, "GEAR", {"", "amp", "pedal", "pedal_amp", "amp_cab", "amp_pedal_cab", "preamp", "studio"}, &mGearFilter},
+      {nullptr, "TONE", {"", "clean", "overdrive", "crunch", "hi_gain", "fuzz"}, &mToneFilter},
     };
   }
 
-  bool IsActive(const FilterRow& row) const
+  void CycleChip(std::size_t index)
   {
-    switch (row.group)
-    {
-      case FilterGroup::Kind: return std::to_string(mKindFilter) == row.value;
-      case FilterGroup::Instrument: return mInstrumentFilter == row.value;
-      case FilterGroup::ModelType: return mModelTypeFilter == row.value;
-      case FilterGroup::Gear: return mGearFilter == row.value;
-      case FilterGroup::Tone: return mToneFilter == row.value;
-    }
+    if (index >= mChips.size())
+      return;
 
-    return false;
+    FilterChip& chip = mChips[index];
+    const auto it = std::find(chip.values.begin(), chip.values.end(), *chip.value);
+    const std::size_t next =
+      (it == chip.values.end() || std::next(it) == chip.values.end()) ? 0 : static_cast<std::size_t>(std::distance(chip.values.begin(), it)) + 1;
+
+    *chip.value = chip.values[next];
+    mFirst = 0;
+    RefreshChipLabels();
+    RebuildVisible();
   }
 
-  void ApplyFilter(const FilterRow& row)
+  void RefreshChipLabels()
   {
-    switch (row.group)
+    for (FilterChip& chip : mChips)
     {
-      case FilterGroup::Kind: mKindFilter = std::atoi(row.value.c_str()); break;
-      case FilterGroup::Instrument: mInstrumentFilter = row.value; break;
-      case FilterGroup::ModelType: mModelTypeFilter = row.value; break;
-      case FilterGroup::Gear: mGearFilter = row.value; break;
-      case FilterGroup::Tone: mToneFilter = row.value; break;
+      if (chip.button == nullptr)
+        continue;
+
+      const std::string label =
+        chip.prefix + ": " + (chip.value->empty() ? "All" : PrettyTag(*chip.value));
+      chip.button->SetLabel(label.c_str());
     }
+  }
+
+  void UpdateChips()
+  {
+    const bool manage = mMode == Mode::Manage;
+    const bool modelFields = manage || mAllowModels;
+    const bool instrumentField = manage || (mAllowIRs && !mReverbIRsOnly) || mAllowModels;
+    const bool roleField = manage || mAllowIRs;
+
+    const bool visible[5] = {manage, instrumentField, modelFields, modelFields, modelFields};
+
+    for (std::size_t i = 0; i < mChips.size(); i++)
+    {
+      if (mChips[i].button != nullptr)
+        mChips[i].button->Hide(!visible[i]);
+
+      if (!visible[i])
+        mChips[i].value->clear();
+    }
+
+    (void)roleField;
+    RefreshChipLabels();
   }
 
   bool Matches(const Item& item) const
   {
-    if (mKindFilter == 1 && !item.isModel)
+    // The picker's own restrictions come first: no stale filter may bypass them.
+    if (item.isModel && !mAllowModels)
       return false;
 
-    if (mKindFilter == 2 && item.isModel)
-      return false;
-
-    if (mKindFilter == 3 && !item.favourite)
+    if (!item.isModel && !mAllowIRs)
       return false;
 
     if (!item.isModel && mIrRoleFiltered && item.isReverbIr != mReverbIRsOnly)
+      return false;
+
+    if (mKindFilter == "model" && !item.isModel)
+      return false;
+
+    if (mKindFilter == "ir" && item.isModel)
+      return false;
+
+    if (mKindFilter == "fav" && !item.favourite)
       return false;
 
     if (!mInstrumentFilter.empty() && item.instrument != mInstrumentFilter)
@@ -475,7 +403,7 @@ private:
       mSelectedHash.clear();
 
     mFirst = PresetList::ClampFirst(mFirst, kRows, mVisible.size());
-    UpdateButtonState();
+    UpdateActionButtons();
     SetDirty(false);
   }
 
@@ -492,66 +420,68 @@ private:
 
   void UpdateMode()
   {
-    for (ActionButtonControl* button : mSelectionButtons)
-      if (button != nullptr)
-        button->Hide(mMode != Mode::Manage);
-
-    for (ActionButtonControl* button : mPickButtons)
-      if (button != nullptr)
-        button->Hide(mMode != Mode::Pick);
-
-    for (ActionButtonControl* button : mTagButtons)
-      if (button != nullptr)
-        button->Hide(mMode != Mode::Manage);
-
+    UpdateChips();
+    UpdateActionButtons();
     RebuildVisible();
     SetDirty(false);
   }
 
-  void UpdateButtonState()
+  void UpdateActionButtons()
   {
-    const Item* selected = SelectedItem();
-    const bool hasSelection = selected != nullptr;
-    const bool canStartJob = !mBusy;
+    const bool hasSelection = SelectedItem() != nullptr;
 
-    for (ActionButtonControl* button : mSelectionButtons)
-      if (button != nullptr)
-        button->SetDisabled(!hasSelection);
+    if (mMode == Mode::Manage)
+    {
+      static const char* kLabels[5] = {"RENAME", "FAV", "DETAILS", "REVEAL", "DELETE"};
 
-    for (ActionButtonControl* button : mImportButtons)
-      if (button != nullptr)
-        button->SetDisabled(!canStartJob);
+      for (int i = 0; i < 5; i++)
+      {
+        if (mActionButtons[i] == nullptr)
+          continue;
+
+        mActionButtons[i]->SetLabel(kLabels[i]);
+        mActionButtons[i]->Hide(false);
+        mActionButtons[i]->SetDisabled(!hasSelection);
+      }
+    }
+    else
+    {
+      if (mActionButtons[0] != nullptr)
+      {
+        mActionButtons[0]->SetLabel("BROWSE FILES...");
+        mActionButtons[0]->Hide(false);
+        mActionButtons[0]->SetDisabled(false);
+      }
+
+      if (mActionButtons[1] != nullptr)
+      {
+        mActionButtons[1]->SetLabel("CANCEL");
+        mActionButtons[1]->Hide(false);
+        mActionButtons[1]->SetDisabled(false);
+      }
+
+      for (int i = 2; i < 5; i++)
+      {
+        if (mActionButtons[i] != nullptr)
+          mActionButtons[i]->Hide(true);
+      }
+    }
 
     if (mRescanButton != nullptr)
     {
-      // Stays enabled during a job: it turns into CANCEL.
       mRescanButton->SetDisabled(false);
       mRescanButton->SetLabel(mBusy ? "CANCEL" : "RESCAN");
     }
 
-    const auto value = [](const std::string& text) { return text.empty() ? std::string("-") : text; };
-
-    if (mInstrumentButton != nullptr)
-      mInstrumentButton->SetLabel(("INST: " + (selected ? value(selected->instrument) : "-")).c_str());
-
-    if (mModelTypeButton != nullptr)
-      mModelTypeButton->SetLabel(("TYPE: " + (selected ? value(selected->modelType) : "-")).c_str());
-
-    if (mGearButton != nullptr)
-      mGearButton->SetLabel(("GEAR: " + (selected ? value(selected->gearType) : "-")).c_str());
-
-    if (mToneButton != nullptr)
-      mToneButton->SetLabel(("TONE: " + (selected ? value(selected->toneType) : "-")).c_str());
-
-    if (mRoleButton != nullptr)
+    for (ActionButtonControl* button : mImportButtons)
     {
-      mRoleButton->SetDisabled(selected == nullptr || selected->isModel);
-      mRoleButton->SetLabel(
-        ("ROLE: " + (selected == nullptr ? std::string("-")
-                                         : (selected->isModel ? std::string("n/a")
-                                                              : std::string(selected->isReverbIr ? "Reverb" : "Cab"))))
-          .c_str());
+      if (button != nullptr)
+        button->SetDisabled(mBusy);
     }
+
+    // RESCAN stays enabled while busy: it becomes CANCEL.
+    if (mRescanButton != nullptr)
+      mRescanButton->SetDisabled(false);
   }
 
   void BeginRename()
@@ -587,31 +517,24 @@ private:
   {
     const float left = panel.L + 18.f;
     const float right = panel.R - 18.f;
-    const float gap = 12.f;
-    const float filterWidth = 190.f;
-    const float columnBLeft = left + filterWidth + gap;
-    const float listLeft = columnBLeft + filterWidth + gap;
 
     const float headerTop = panel.T + 48.f;
-    mSearchRect = IRECT(listLeft, headerTop, right, headerTop + 22.f);
-    const float listTop = headerTop + 28.f;
+    mSearchRect = IRECT(left, headerTop, right, headerTop + 22.f);
+    mChipRow = IRECT(left, headerTop + 28.f, right, headerTop + 52.f);
+    const float listTop = headerTop + 58.f;
     const float listBottom = listTop + kRows * kRowHeight;
 
-    mFilterListA = IRECT(left, listTop, left + filterWidth, listBottom);
-    mFilterListB = IRECT(columnBLeft, listTop, columnBLeft + filterWidth, listBottom);
-    mList = IRECT(listLeft, listTop, right, listBottom);
+    mList = IRECT(left, listTop, right, listBottom);
 
-    const IRECT importRow(listLeft, listBottom + 8.f, right, listBottom + 32.f);
-    const IRECT itemRow(listLeft, listBottom + 38.f, right, listBottom + 62.f);
-    const IRECT tagRow(listLeft, listBottom + 68.f, right, listBottom + 92.f);
-    mStatusRect = IRECT(left, tagRow.B + 4.f, right, tagRow.B + 20.f);
+    const IRECT importRow(left, listBottom + 8.f, right, listBottom + 32.f);
+    const IRECT actionRow(left, listBottom + 38.f, right, listBottom + 62.f);
+    mStatusRect = IRECT(left, actionRow.B + 4.f, right, actionRow.B + 20.f);
 
     const IText buttonText(UiFont::kFlag, kPresetPrimaryTextColor, nullptr, EAlign::Center);
-    const IText tagText(UiFont::kSmallLabel, kPresetPrimaryTextColor, nullptr, EAlign::Center);
 
-    auto addButton = [this](const IRECT& bounds, const char* label, const IText& text, IActionFunction action,
-                            std::vector<ActionButtonControl*>* group) {
-      auto* button = new ActionButtonControl(bounds, std::move(action), label, kPresetButtonOffColor, text);
+    auto addButton = [this, &buttonText](const IRECT& bounds, const char* label, IActionFunction action,
+                                        std::vector<ActionButtonControl*>* group) {
+      auto* button = new ActionButtonControl(bounds, std::move(action), label, kPresetButtonOffColor, buttonText);
       AddChildControl(button);
 
       if (group != nullptr)
@@ -621,21 +544,21 @@ private:
     };
 
     float x = importRow.L;
-    addButton(IRECT(x, importRow.T, x + 130.f, importRow.B), "IMPORT FILES", buttonText,
+    addButton(IRECT(x, importRow.T, x + 130.f, importRow.B), "IMPORT FILES",
               [this](IControl*) {
                 if (mActions.onImportFiles)
                   mActions.onImportFiles(mMode == Mode::Pick && mIrRoleFiltered && mReverbIRsOnly);
               },
               &mImportButtons);
     x += 138.f;
-    addButton(IRECT(x, importRow.T, x + 140.f, importRow.B), "IMPORT FOLDER", buttonText,
+    addButton(IRECT(x, importRow.T, x + 140.f, importRow.B), "IMPORT FOLDER",
               [this](IControl*) {
                 if (mActions.onImportFolder)
                   mActions.onImportFolder(mMode == Mode::Pick && mIrRoleFiltered && mReverbIRsOnly);
               },
               &mImportButtons);
     x += 148.f;
-    mRescanButton = addButton(IRECT(x, importRow.T, x + 100.f, importRow.B), "RESCAN", buttonText,
+    mRescanButton = addButton(IRECT(x, importRow.T, x + 100.f, importRow.B), "RESCAN",
                               [this](IControl*) {
                                 if (mBusy)
                                 {
@@ -648,87 +571,68 @@ private:
                                 }
                               },
                               nullptr);
-
-    x = itemRow.L;
-    addButton(IRECT(x, itemRow.T, x + 80.f, itemRow.B), "RENAME", buttonText,
-              [this](IControl*) { BeginRename(); }, &mSelectionButtons);
-    x += 88.f;
-    addButton(IRECT(x, itemRow.T, x + 64.f, itemRow.B), "FAV", buttonText,
-              [this](IControl*) {
-                if (!mSelectedHash.empty() && mActions.onFavourite)
-                  mActions.onFavourite(mSelectedHash);
-              },
-              &mSelectionButtons);
-    x += 72.f;
-    addButton(IRECT(x, itemRow.T, x + 80.f, itemRow.B), "REVEAL", buttonText,
-              [this](IControl*) {
-                if (!mSelectedHash.empty() && mActions.onReveal)
-                  mActions.onReveal(mSelectedHash);
-              },
-              &mSelectionButtons);
-    x += 88.f;
-    addButton(IRECT(x, itemRow.T, x + 80.f, itemRow.B), "DELETE", buttonText,
-              [this](IControl*) {
-                if (!mSelectedHash.empty() && mActions.onDelete)
-                  mActions.onDelete(mSelectedHash);
-              },
-              &mSelectionButtons);
-
-    x = itemRow.L;
-    addButton(IRECT(x, itemRow.T, x + 160.f, itemRow.B), "BROWSE FILES...", buttonText,
-              [this](IControl*) {
-                if (mBrowseHandler)
-                  mBrowseHandler();
-              },
-              &mPickButtons);
-    x += 168.f;
-    addButton(IRECT(x, itemRow.T, x + 90.f, itemRow.B), "CANCEL", buttonText,
-              [this](IControl*) { Hide(true); }, &mPickButtons);
-
-    x = tagRow.L;
-    mInstrumentButton = addButton(IRECT(x, tagRow.T, x + 100.f, tagRow.B), "INST: -", tagText,
-                                  [this](IControl*) {
-                                    if (!mSelectedHash.empty() && mActions.onCycleInstrument)
-                                      mActions.onCycleInstrument(mSelectedHash);
-                                  },
-                                  &mTagButtons);
-    x += 106.f;
-    mModelTypeButton = addButton(IRECT(x, tagRow.T, x + 110.f, tagRow.B), "TYPE: -", tagText,
-                                 [this](IControl*) {
-                                   if (!mSelectedHash.empty() && mActions.onCycleModelType)
-                                     mActions.onCycleModelType(mSelectedHash);
-                                 },
-                                 &mTagButtons);
-    x += 116.f;
-    mGearButton = addButton(IRECT(x, tagRow.T, x + 110.f, tagRow.B), "GEAR: -", tagText,
-                            [this](IControl*) {
-                              if (!mSelectedHash.empty() && mActions.onCycleGear)
-                                mActions.onCycleGear(mSelectedHash);
-                            },
-                            &mTagButtons);
-    x += 116.f;
-    mToneButton = addButton(IRECT(x, tagRow.T, x + 110.f, tagRow.B), "TONE: -", tagText,
-                            [this](IControl*) {
-                              if (!mSelectedHash.empty() && mActions.onCycleTone)
-                                mActions.onCycleTone(mSelectedHash);
-                            },
-                            &mTagButtons);
-    x += 116.f;
-    mRoleButton = addButton(IRECT(x, tagRow.T, x + 100.f, tagRow.B), "ROLE: -", tagText,
-                            [this](IControl*) {
-                              if (!mSelectedHash.empty() && mActions.onCycleIrRole)
-                                mActions.onCycleIrRole(mSelectedHash);
-                            },
-                            &mTagButtons);
-
-    // Root configuration lives here until the app has a general settings UI.
-    addButton(IRECT(left, mFilterListB.B + 8.f, left + filterWidth, mFilterListB.B + 32.f), "SET FOLDER",
-              buttonText,
+    x += 108.f;
+    addButton(IRECT(x, importRow.T, x + 110.f, importRow.B), "SET FOLDER",
               [this](IControl*) {
                 if (mActions.onChooseRoot)
                   mActions.onChooseRoot();
               },
               &mImportButtons);
+
+    const float actionWidths[5] = {150.f, 90.f, 90.f, 80.f, 80.f};
+    x = actionRow.L;
+
+    for (int i = 0; i < 5; i++)
+    {
+      mActionButtons[i] = addButton(IRECT(x, actionRow.T, x + actionWidths[i], actionRow.B), "", nullptr, nullptr);
+      x += actionWidths[i] + 8.f;
+    }
+
+    mActionButtons[0]->SetActionFunction([this](IControl*) {
+      if (mMode == Mode::Pick)
+      {
+        if (mBrowseHandler)
+          mBrowseHandler();
+      }
+      else
+      {
+        BeginRename();
+      }
+    });
+
+    mActionButtons[1]->SetActionFunction([this](IControl*) {
+      if (mMode == Mode::Pick)
+        Hide(true);
+      else if (!mSelectedHash.empty() && mActions.onFavourite)
+        mActions.onFavourite(mSelectedHash);
+    });
+
+    mActionButtons[2]->SetActionFunction([this](IControl*) {
+      if (mMode == Mode::Manage && !mSelectedHash.empty() && mActions.onDetails)
+        mActions.onDetails(mSelectedHash);
+    });
+
+    mActionButtons[3]->SetActionFunction([this](IControl*) {
+      if (mMode == Mode::Manage && !mSelectedHash.empty() && mActions.onReveal)
+        mActions.onReveal(mSelectedHash);
+    });
+
+    mActionButtons[4]->SetActionFunction([this](IControl*) {
+      if (mMode == Mode::Manage && !mSelectedHash.empty() && mActions.onDelete)
+        mActions.onDelete(mSelectedHash);
+    });
+
+    const float chipGap = 8.f;
+    const float chipWidth = (mChipRow.W() - chipGap * 4.f) / 5.f;
+
+    for (std::size_t i = 0; i < mChips.size(); i++)
+    {
+      const float chipLeft = mChipRow.L + static_cast<float>(i) * (chipWidth + chipGap);
+      mChips[i].button =
+        addButton(IRECT(chipLeft, mChipRow.T, chipLeft + chipWidth, mChipRow.B), "", [this, i](IControl*) {
+          CycleChip(i);
+        }, nullptr);
+    }
 
     AddChildControl(new PresetTextEntryControl(
       mSearchRect, "", "Search name...",
@@ -746,22 +650,9 @@ private:
     UpdateMode();
   }
 
-  IRECT FilterRowRect(const IRECT& list, int row) const
-  {
-    return IRECT(list.L, list.T + row * kRowHeight, list.R, list.T + (row + 1) * kRowHeight);
-  }
-
   IRECT ItemRowRect(int row) const
   {
     return IRECT(mList.L, mList.T + row * kRowHeight, mList.R, mList.T + (row + 1) * kRowHeight);
-  }
-
-  int FilterRowAt(float x, float y, const IRECT& list) const
-  {
-    if (!list.Contains(x, y))
-      return -1;
-
-    return static_cast<int>((y - list.T) / kRowHeight);
   }
 
   int ItemRowAt(float x, float y) const
@@ -771,31 +662,6 @@ private:
 
     const int row = static_cast<int>((y - mList.T) / kRowHeight);
     return row >= 0 && row < kRows ? row : -1;
-  }
-
-  void DrawFilterColumn(IGraphics& g, const IRECT& list, const std::vector<FilterRow>& rows) const
-  {
-    const IText optionText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
-    const IText headerText(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
-
-    for (std::size_t i = 0; i < rows.size(); i++)
-    {
-      const FilterRow& row = rows[i];
-      const IRECT cell = FilterRowRect(list, static_cast<int>(i));
-
-      if (row.header)
-      {
-        g.DrawText(headerText, row.label.c_str(),
-                   IRECT(cell.L + 8.f, cell.T + 4.f, cell.R - 4.f, cell.B));
-        continue;
-      }
-
-      if (IsActive(row))
-        g.FillRoundRect(kPresetSelectedFillColor, IRECT(cell.L, cell.T + 1.f, cell.R - 2.f, cell.B - 1.f), 3.f);
-
-      const IRECT text(cell.L + 18.f, cell.T, cell.R - 6.f, cell.B);
-      g.DrawText(optionText, FitPresetText(g, row.label.c_str(), optionText, text.W()).Get(), text);
-    }
   }
 
   void DrawItemList(IGraphics& g) const
@@ -834,7 +700,7 @@ private:
           nameLeft += 4.f;
         }
 
-        const IRECT detail(contentRight - 260.f, cell.T, contentRight - 4.f, cell.B);
+        const IRECT detail(contentRight - 300.f, cell.T, contentRight - 4.f, cell.B);
         const IRECT name(nameLeft, cell.T, detail.L - 6.f, cell.B);
         g.DrawText(rowText, FitPresetText(g, item.name.c_str(), rowText, name.W()).Get(), name);
         g.DrawText(detailText, FitPresetText(g, item.detail.c_str(), detailText, detail.W()).Get(), detail);
@@ -845,41 +711,29 @@ private:
   }
 
   IRECT mSearchRect;
-  IRECT mFilterListA;
-  IRECT mFilterListB;
+  IRECT mChipRow;
   IRECT mList;
   IRECT mStatusRect;
   Actions mActions;
   std::vector<Item> mItems;
   std::vector<const Item*> mVisible;
-  std::vector<FilterRow> mFilterRowsA;
-  std::vector<FilterRow> mFilterRowsB;
+  std::vector<FilterChip> mChips;
   std::vector<ActionButtonControl*> mImportButtons;
-  std::vector<ActionButtonControl*> mSelectionButtons;
-  std::vector<ActionButtonControl*> mPickButtons;
-  std::vector<ActionButtonControl*> mTagButtons;
+  ActionButtonControl* mActionButtons[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+  ActionButtonControl* mRescanButton = nullptr;
   std::function<void(const std::string&)> mPickHandler;
   std::function<void()> mBrowseHandler;
-  ActionButtonControl* mRescanButton = nullptr;
-  ActionButtonControl* mInstrumentButton = nullptr;
-  ActionButtonControl* mModelTypeButton = nullptr;
-  ActionButtonControl* mGearButton = nullptr;
-  ActionButtonControl* mToneButton = nullptr;
-  ActionButtonControl* mRoleButton = nullptr;
   PresetScrollDragState mScrollDrag;
-  RowPress mRowPress;
   Mode mMode = Mode::Manage;
   std::string mTitle = "LIBRARY";
   std::string mSearch;
   std::string mSelectedHash;
   std::string mStatus;
+  std::string mKindFilter;
   std::string mInstrumentFilter;
   std::string mModelTypeFilter;
   std::string mGearFilter;
   std::string mToneFilter;
-  std::size_t mProgressDone = 0;
-  std::size_t mProgressTotal = 0;
-  int mKindFilter = 0;
   bool mAllowModels = true;
   bool mAllowIRs = true;
   bool mIrRoleFiltered = false;
@@ -887,5 +741,6 @@ private:
   bool mBusy = false;
   bool mPressOutside = false;
   float mWheelAccumulator = 0.f;
+  int mRowPress = -1;
   int mFirst = 0;
 };

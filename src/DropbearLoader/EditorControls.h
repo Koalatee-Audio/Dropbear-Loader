@@ -28,6 +28,7 @@ class FxChainGainControl;
 class FxEffectPickerPopupControl;
 class FxPedalBoardControl;
 class LibraryBrowserPopupControl;
+class LibraryDetailsPopupControl;
 class OutputWidenSplitControl;
 class PresetCreateFolderPopupControl;
 class PresetManagerPopupControl;
@@ -109,6 +110,7 @@ struct EditorControls
   PresetRenamePopupControl* mRenamePopup = nullptr;
   PresetCreateFolderPopupControl* mCreateFolderPopup = nullptr;
   LibraryBrowserPopupControl* mLibraryPopup = nullptr;
+  LibraryDetailsPopupControl* mLibraryDetailsPopup = nullptr;
   // UI-only: the library popup shows live progress only across a busy edge.
   bool mLibraryWasBusy = false;
 };

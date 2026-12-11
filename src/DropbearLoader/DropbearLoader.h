@@ -247,9 +247,10 @@ enum ECtrlTags
   kCtrlPresetNew,
   kCtrlPresetReset,
   kCtrlPresetRenameButton,
-  // Library browser entry point and the popup layer itself.
+  // Library browser entry point and the popup layers themselves.
   kCtrlLibraryButton,
-  kCtrlLibraryManager
+  kCtrlLibraryManager,
+  kCtrlLibraryDetails
 };
 
 class DropbearLoader final : public iplug::Plugin, private AudioBuffers, private EditorControls,
@@ -436,16 +437,19 @@ private:
   void RefreshLibraryUi();
   void ImportLibraryFiles(bool reverbIr);
   void ImportLibraryFolder(bool reverbIr);
+  void ImportLibraryFolderSources(const std::filesystem::path& folder, bool reverbIr);
   void RescanLibrary();
   void CancelLibraryImport();
   void ChooseLibraryFolder();
+  void ChooseLibraryFolderAt(const std::filesystem::path& root);
   void RenameLibraryItem(const std::string& hash, const std::string& displayName);
   void ToggleLibraryFavourite(const std::string& hash);
-  void CycleLibraryInstrument(const std::string& hash);
-  void CycleLibraryModelType(const std::string& hash);
-  void CycleLibraryGear(const std::string& hash);
-  void CycleLibraryTone(const std::string& hash);
-  void CycleLibraryIrRole(const std::string& hash);
+  void OpenLibraryDetails(const std::string& hash);
+  void SetLibraryInstrument(const std::string& hash, const std::string& value);
+  void SetLibraryModelType(const std::string& hash, const std::string& value);
+  void SetLibraryGear(const std::string& hash, const std::string& value);
+  void SetLibraryTone(const std::string& hash, const std::string& value);
+  void SetLibraryIrRole(const std::string& hash, const std::string& value);
   void RevealLibraryItem(const std::string& hash);
   void DeleteLibraryItem(const std::string& hash);
   /**

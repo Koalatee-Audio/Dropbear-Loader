@@ -2820,6 +2820,7 @@ void DropbearLoader::CloseSettingsPopups()
   if (mRenamePopup) mRenamePopup->Hide(true);
   if (mCreateFolderPopup) mCreateFolderPopup->Hide(true);
   if (mLibraryPopup) mLibraryPopup->Hide(true);
+  if (mLibraryDetailsPopup) mLibraryDetailsPopup->Hide(true);
 }
 
 // Shared by the topology refresh and the file-label refresh: both need the

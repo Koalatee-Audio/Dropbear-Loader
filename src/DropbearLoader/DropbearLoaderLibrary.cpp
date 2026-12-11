@@ -13,10 +13,12 @@
 #include "LibrarySession.h"
 #include "Sha256.h"
 #include "UiLibraryBrowserPopup.h"
+#include "UiLibraryDetailsPopup.h"
 
 #if defined(_WIN32)
 #include <commdlg.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <windows.h>
 #endif
 
@@ -101,7 +103,45 @@ std::vector<std::filesystem::path> PromptForImportFiles(HWND owner, const std::f
 
   return files;
 }
+
+int CALLBACK BrowseFolderCallback(HWND hwnd, UINT message, LPARAM, LPARAM data)
+{
+  if (message == BFFM_INITIALIZED && data != 0)
+    SendMessageW(hwnd, BFFM_SETSELECTIONW, TRUE, data);
+
+  return 0;
+}
+
+/** Folder picker that actually opens at \p initial (iPlug2's ignores it). */
+bool PromptForDirectoryAt(HWND owner, const std::filesystem::path& initial, std::filesystem::path& out)
+{
+  wchar_t display[MAX_PATH] = {};
+  const std::wstring initialText = initial.wstring();
+
+  BROWSEINFOW info{};
+  info.hwndOwner = owner;
+  info.pszDisplayName = display;
+  info.lpszTitle = L"Choose a folder";
+  info.ulFlags = BIF_USENEWUI | BIF_RETURNONLYFSDIRS;
+  info.lpfn = BrowseFolderCallback;
+  info.lParam = reinterpret_cast<LPARAM>(initialText.c_str());
+
+  PIDLIST_ABSOLUTE idList = SHBrowseForFolderW(&info);
+
+  if (idList == nullptr)
+    return false;
+
+  wchar_t path[MAX_PATH] = {};
+  const bool ok = SHGetPathFromIDListW(idList, path) != FALSE;
+  CoTaskMemFree(idList);
+
+  if (ok)
+    out = std::filesystem::path(path);
+
+  return ok;
+}
 #endif
+
 } // namespace
 
 void DropbearLoader::OpenLibrary()
@@ -285,26 +325,48 @@ void DropbearLoader::ImportLibraryFolder(bool reverbIr)
   if (pGraphics == nullptr || mLibrarySession == nullptr)
     return;
 
+  std::filesystem::path folder;
+  const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
+  const auto initial = settings.lastImportDir.empty() ? mLibrarySession->Root()
+                                                      : std::filesystem::u8path(settings.lastImportDir);
+
+#if defined(_WIN32)
+  if (!PromptForDirectoryAt(static_cast<HWND>(pGraphics->GetWindow()), initial, folder))
+    return;
+#else
   WDL_String directory;
-
+  directory.Set(LibraryLocation::PathToUtf8(initial).c_str());
   pGraphics->PromptForDirectory(directory, [this, reverbIr](const WDL_String&, const WDL_String& chosenDir) {
-    if (chosenDir.GetLength() == 0 || !mLibrarySession)
-      return;
-
-    const auto folder = std::filesystem::u8path(chosenDir.Get());
-    const auto sources = LibraryManager::CollectFolderSources(folder);
-
-    if (sources.empty())
-    {
-      ReportLoadError("Nothing to import", "No .nam or .wav files were found in that folder.");
-      return;
-    }
-
-    mLibrarySession->ClearLastImport();
-
-    if (!mLibrarySession->ImportFiles(sources, reverbIr ? IrRole::Reverb : IrRole::Cab))
-      ReportLoadError("Could not import folder", "A library task is already running.");
+    if (chosenDir.GetLength() > 0 && mLibrarySession)
+      ImportLibraryFolderSources(std::filesystem::u8path(chosenDir.Get()), reverbIr);
   });
+  return;
+#endif
+
+  ImportLibraryFolderSources(folder, reverbIr);
+}
+
+void DropbearLoader::ImportLibraryFolderSources(const std::filesystem::path& folder, bool reverbIr)
+{
+  if (mLibrarySession == nullptr)
+    return;
+
+  const auto sources = LibraryManager::CollectFolderSources(folder);
+
+  if (sources.empty())
+  {
+    ReportLoadError("Nothing to import", "No .nam or .wav files were found in that folder.");
+    return;
+  }
+
+  LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
+  settings.lastImportDir = LibraryLocation::PathToUtf8(folder);
+  LibraryLocation::SaveSettings(settings);
+
+  mLibrarySession->ClearLastImport();
+
+  if (!mLibrarySession->ImportFiles(sources, reverbIr ? IrRole::Reverb : IrRole::Cab))
+    ReportLoadError("Could not import folder", "A library task is already running.");
 }
 
 void DropbearLoader::RescanLibrary()
@@ -329,51 +391,65 @@ void DropbearLoader::ChooseLibraryFolder()
   if (pGraphics == nullptr || mLibrarySession == nullptr)
     return;
 
+#if defined(_WIN32)
+  std::filesystem::path root;
+
+  if (!PromptForDirectoryAt(static_cast<HWND>(pGraphics->GetWindow()), mLibrarySession->Root(), root))
+    return;
+
+  ChooseLibraryFolderAt(root);
+#else
   WDL_String directory;
   directory.Set(LibraryLocation::PathToUtf8(mLibrarySession->Root()).c_str());
 
   pGraphics->PromptForDirectory(directory, [this](const WDL_String&, const WDL_String& chosenDir) {
-    if (chosenDir.GetLength() == 0 || !mLibrarySession)
-      return;
+    if (chosenDir.GetLength() > 0 && mLibrarySession)
+      ChooseLibraryFolderAt(std::filesystem::u8path(chosenDir.Get()));
+  });
+#endif
+}
 
-    const auto root = std::filesystem::u8path(chosenDir.Get());
-    std::string reason;
+void DropbearLoader::ChooseLibraryFolderAt(const std::filesystem::path& root)
+{
+  if (mLibrarySession == nullptr)
+    return;
 
-    if (!LibraryLocation::IsValidRoot(root, &reason))
-    {
-      ReportLoadError("Could not use that library folder", reason);
-      return;
-    }
+  std::string reason;
 
-    IGraphics* graphics = GetUI();
+  if (!LibraryLocation::IsValidRoot(root, &reason))
+  {
+    ReportLoadError("Could not use that data folder", reason);
+    return;
+  }
 
-    if (graphics == nullptr)
-      return;
+  IGraphics* graphics = GetUI();
 
-    const auto guard = mPresetChangeAlive;
-    graphics->ShowMessageBox(
-      "Use this folder for presets and the library?\n\nPresets resolve imported files by content hash, so they keep "
-      "working after the move. Presets in the old folder are not moved automatically.",
-      "Change data folder", kMB_YESNO, [this, guard, root](EMsgBoxResult result) {
-        if (result != kYES)
+  if (graphics == nullptr)
+    return;
+
+  const auto guard = mPresetChangeAlive;
+  graphics->ShowMessageBox(
+    "Use this folder for presets and the library?\n\nPresets resolve imported files by content hash, so they keep "
+    "working after the move. Presets in the old folder are not moved automatically.",
+    "Change data folder", kMB_YESNO, [this, guard, root](EMsgBoxResult result) {
+      if (result != kYES)
+        return;
+
+      guard->Invoke([this, root]() {
+        if (mLibrarySession == nullptr)
           return;
 
-        guard->Invoke([this, root]() {
-          if (mLibrarySession == nullptr)
-            return;
+        if (!mLibrarySession->SetRoot(root))
+        {
+          ReportLoadError("Could not change data folder",
+                          "The settings file could not be written, or a library task is still running.");
+          return;
+        }
 
-          if (!mLibrarySession->SetRoot(root))
-          {
-            ReportLoadError("Could not change data folder",
-                            "The settings file could not be written, or a library task is still running.");
-            return;
-          }
-
-          RefreshLibraryUi();
-          mNeedsPresetUiUpdate.store(true, std::memory_order_release);
-        });
+        RefreshLibraryUi();
+        mNeedsPresetUiUpdate.store(true, std::memory_order_release);
       });
-  });
+    });
 }
 
 void DropbearLoader::RenameLibraryItem(const std::string& hash, const std::string& displayName)
@@ -388,34 +464,58 @@ void DropbearLoader::ToggleLibraryFavourite(const std::string& hash)
     RefreshLibraryUi();
 }
 
-void DropbearLoader::CycleLibraryInstrument(const std::string& hash)
+void DropbearLoader::OpenLibraryDetails(const std::string& hash)
 {
-  if (mLibrarySession != nullptr && mLibrarySession->CycleInstrument(hash))
+  if (mLibrarySession == nullptr || mLibraryDetailsPopup == nullptr)
+    return;
+
+  const LibraryItem* item = mLibrarySession->FindByHash(hash);
+
+  if (item == nullptr)
+    return;
+
+  LibraryDetailsPopupControl::Values values;
+  values.instrument = item->instrument;
+  values.modelType = item->modelType;
+  values.gear = item->gearType;
+  values.tone = item->toneType;
+  values.role = item->irRole == IrRole::Reverb ? "Reverb" : "Cab";
+
+  CloseSettingsPopups();
+  mLibraryDetailsPopup->OpenForItem(hash, item->kind == LibraryKind::Model, item->kind == LibraryKind::Ir, values);
+}
+
+void DropbearLoader::SetLibraryInstrument(const std::string& hash, const std::string& value)
+{
+  if (mLibrarySession != nullptr && mLibrarySession->SetInstrument(hash, value))
     RefreshLibraryUi();
 }
 
-void DropbearLoader::CycleLibraryModelType(const std::string& hash)
+void DropbearLoader::SetLibraryModelType(const std::string& hash, const std::string& value)
 {
-  if (mLibrarySession != nullptr && mLibrarySession->CycleModelType(hash))
+  if (mLibrarySession != nullptr && mLibrarySession->SetModelType(hash, value))
     RefreshLibraryUi();
 }
 
-void DropbearLoader::CycleLibraryGear(const std::string& hash)
+void DropbearLoader::SetLibraryGear(const std::string& hash, const std::string& value)
 {
-  if (mLibrarySession != nullptr && mLibrarySession->CycleGear(hash))
+  if (mLibrarySession != nullptr && mLibrarySession->SetGear(hash, value))
     RefreshLibraryUi();
 }
 
-void DropbearLoader::CycleLibraryTone(const std::string& hash)
+void DropbearLoader::SetLibraryTone(const std::string& hash, const std::string& value)
 {
-  if (mLibrarySession != nullptr && mLibrarySession->CycleTone(hash))
+  if (mLibrarySession != nullptr && mLibrarySession->SetTone(hash, value))
     RefreshLibraryUi();
 }
 
-void DropbearLoader::CycleLibraryIrRole(const std::string& hash)
+void DropbearLoader::SetLibraryIrRole(const std::string& hash, const std::string& value)
 {
-  if (mLibrarySession != nullptr && mLibrarySession->CycleIrRole(hash))
+  if (mLibrarySession != nullptr &&
+      mLibrarySession->SetIrRole(hash, value == "Reverb" ? IrRole::Reverb : IrRole::Cab))
+  {
     RefreshLibraryUi();
+  }
 }
 
 void DropbearLoader::RevealLibraryItem(const std::string& hash)

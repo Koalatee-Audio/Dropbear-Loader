@@ -1262,17 +1262,36 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         RenameLibraryItem(hash, name);
       };
       actions.onFavourite = [this](const std::string& hash) { ToggleLibraryFavourite(hash); };
-      actions.onCycleInstrument = [this](const std::string& hash) { CycleLibraryInstrument(hash); };
-      actions.onCycleModelType = [this](const std::string& hash) { CycleLibraryModelType(hash); };
-      actions.onCycleGear = [this](const std::string& hash) { CycleLibraryGear(hash); };
-      actions.onCycleTone = [this](const std::string& hash) { CycleLibraryTone(hash); };
-      actions.onCycleIrRole = [this](const std::string& hash) { CycleLibraryIrRole(hash); };
+      actions.onDetails = [this](const std::string& hash) { OpenLibraryDetails(hash); };
       actions.onReveal = [this](const std::string& hash) { RevealLibraryItem(hash); };
       actions.onDelete = [this](const std::string& hash) { DeleteLibraryItem(hash); };
 
       mLibraryPopup = new LibraryBrowserPopupControl(rects.bounds, panel, std::move(actions));
       pGraphics->AttachControl(mLibraryPopup, kCtrlLibraryManager);
       mLibraryPopup->Hide(true);
+    }
+
+    // Item details editor: attached after the browser so it draws above it.
+    {
+      const IRECT panel(rects.bounds.MW() - 360.f, rects.bounds.MH() - 260.f,
+                        rects.bounds.MW() + 360.f, rects.bounds.MH() + 260.f);
+
+      LibraryDetailsPopupControl::Actions actions;
+      actions.onChanged = [this](const std::string& hash, LibraryDetailsPopupControl::Field field,
+                                 const std::string& value) {
+        switch (field)
+        {
+          case LibraryDetailsPopupControl::Field::Instrument: SetLibraryInstrument(hash, value); break;
+          case LibraryDetailsPopupControl::Field::ModelType: SetLibraryModelType(hash, value); break;
+          case LibraryDetailsPopupControl::Field::Gear: SetLibraryGear(hash, value); break;
+          case LibraryDetailsPopupControl::Field::Tone: SetLibraryTone(hash, value); break;
+          case LibraryDetailsPopupControl::Field::Role: SetLibraryIrRole(hash, value); break;
+        }
+      };
+
+      mLibraryDetailsPopup = new LibraryDetailsPopupControl(rects.bounds, panel, std::move(actions));
+      pGraphics->AttachControl(mLibraryDetailsPopup, kCtrlLibraryDetails);
+      mLibraryDetailsPopup->Hide(true);
     }
 
     {

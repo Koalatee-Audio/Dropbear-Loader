@@ -105,6 +105,7 @@ iplug_add_plugin(DropbearLoader
     UiEffectPickerPopup.h
     UiFont.h
     UiLibraryBrowserPopup.h
+    UiLibraryDetailsPopup.h
     UiListingCache.h
     UiMeterControl.h
     UiModal.h
