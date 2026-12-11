@@ -366,6 +366,15 @@ void DropbearLoader::BuildHeader(IGraphics* pGraphics, const EditorRects& rects)
     pPresetDelete->SetTooltip("Delete the loaded preset");
     pGraphics->AttachControl(pPresetDelete, kCtrlPresetDelete);
 
+    // Library manager sits just past the preset actions: it is a user-data
+    // view, not a preset operation, so it gets its own gutter.
+    const IRECT libraryButton(presetDelete.R + 10.f, iconTop, presetDelete.R + 10.f + 78.f, iconBottom);
+    auto* pLibrary = new ActionButtonControl(
+      libraryButton, [this](IControl*) { OpenLibrary(); }, "LIBRARY", kPresetButtonOffColor,
+      IText(UiFont::kFlag, kPresetPrimaryTextColor, nullptr, EAlign::Center));
+    pLibrary->SetTooltip("Browse and manage imported NAM models and IRs");
+    pGraphics->AttachControl(pLibrary, kCtrlLibraryButton);
+
     // Standalone audio settings live at the far right of the header.
     const IRECT appSettings(rects.presetHeader.R - kFooterSidePadding - iconSize, iconTop,
                             rects.presetHeader.R - kFooterSidePadding, iconBottom);
@@ -1235,6 +1244,29 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       pGraphics->AttachControl(mPresetPopup, kCtrlPresetManager);
       mPresetPopup->Hide(true);
       UpdatePresetManagerLists();
+    }
+
+    // Library manager: same modal layer family as the preset browser.
+    {
+      const IRECT panel(rects.bounds.MW() - 330.f, rects.bounds.MH() - 170.f,
+                        rects.bounds.MW() + 330.f, rects.bounds.MH() + 170.f);
+
+      LibraryBrowserPopupControl::Actions actions;
+      actions.onImportFiles = [this]() { ImportLibraryFiles(); };
+      actions.onImportFolder = [this]() { ImportLibraryFolder(); };
+      actions.onRescan = [this]() { RescanLibrary(); };
+      actions.onCancelImport = [this]() { CancelLibraryImport(); };
+      actions.onRename = [this](const std::string& hash, const std::string& name) {
+        RenameLibraryItem(hash, name);
+      };
+      actions.onFavourite = [this](const std::string& hash) { ToggleLibraryFavourite(hash); };
+      actions.onCategory = [this](const std::string& hash) { CycleLibraryCategory(hash); };
+      actions.onReveal = [this](const std::string& hash) { RevealLibraryItem(hash); };
+      actions.onDelete = [this](const std::string& hash) { DeleteLibraryItem(hash); };
+
+      mLibraryPopup = new LibraryBrowserPopupControl(rects.bounds, panel, std::move(actions));
+      pGraphics->AttachControl(mLibraryPopup, kCtrlLibraryManager);
+      mLibraryPopup->Hide(true);
     }
 
     {

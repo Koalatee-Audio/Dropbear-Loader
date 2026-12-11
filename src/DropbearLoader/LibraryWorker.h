@@ -13,13 +13,14 @@
 #include <utility>
 #include <vector>
 
+#include "LibraryIndex.h"
 #include "LibraryManager.h"
 
 /**
  * Owns one background thread for library file work.
  *
- * The UI thread submits an import request, polls Progress (lock-free atomics)
- * and drains the finished ImportSummary from OnIdle(). The worker only performs
+ * The UI thread submits an import or rescan request, polls Progress (lock-free
+ * atomics) and drains finished results from OnIdle(). The worker only performs
  * file I/O; the index stays on the UI thread.
  */
 class LibraryWorker
@@ -30,6 +31,12 @@ public:
     std::filesystem::path libraryRoot;
     std::vector<std::filesystem::path> sources;
     std::unordered_set<std::string> knownHashes;
+  };
+
+  struct RescanRequest
+  {
+    std::filesystem::path libraryRoot;
+    LibraryIndex current; // metadata (names, favourites) is preserved
   };
 
   struct Progress
@@ -55,11 +62,30 @@ public:
       if (mStopping || mBusy.load(std::memory_order_acquire))
         return false;
 
-      mRequest = std::move(request);
-      mFilesDone.store(0, std::memory_order_relaxed);
-      mFilesTotal.store(0, std::memory_order_relaxed);
-      mBytesDone.store(0, std::memory_order_relaxed);
-      mBytesTotal.store(0, std::memory_order_relaxed);
+      mJobKind = JobKind::Import;
+      mImportRequest = std::move(request);
+      mRescanRequest = {};
+      ResetProgressLocked();
+      mCancel.store(false, std::memory_order_release);
+      mBusy.store(true, std::memory_order_release);
+    }
+
+    mCv.notify_one();
+    return true;
+  }
+
+  bool StartRescan(RescanRequest request)
+  {
+    {
+      std::lock_guard<std::mutex> lock(mMutex);
+
+      if (mStopping || mBusy.load(std::memory_order_acquire))
+        return false;
+
+      mJobKind = JobKind::Rescan;
+      mRescanRequest = std::move(request);
+      mImportRequest = {};
+      ResetProgressLocked();
       mCancel.store(false, std::memory_order_release);
       mBusy.store(true, std::memory_order_release);
     }
@@ -83,21 +109,35 @@ public:
     return progress;
   }
 
-  /** Called on the UI thread; returns the next completed batch, if any. */
-  std::optional<LibraryManager::ImportSummary> TakeCompleted()
+  /** Called on the UI thread; returns the next completed import, if any. */
+  std::optional<LibraryManager::ImportSummary> TakeCompletedImport()
   {
     std::lock_guard<std::mutex> lock(mResultMutex);
 
-    if (!mHasResult)
+    if (!mHasImportResult)
       return std::nullopt;
 
-    mHasResult = false;
-    auto result = std::move(mResult);
-    mResult = {};
+    mHasImportResult = false;
+    auto result = std::move(mImportResult);
+    mImportResult = {};
     return result;
   }
 
-  /** Cancels any running import and joins the thread. */
+  /** Called on the UI thread; returns the next completed rescan, if any. */
+  std::optional<LibraryIndex> TakeCompletedRescan()
+  {
+    std::lock_guard<std::mutex> lock(mResultMutex);
+
+    if (!mHasRescanResult)
+      return std::nullopt;
+
+    mHasRescanResult = false;
+    auto result = std::move(mRescanResult);
+    mRescanResult = {};
+    return result;
+  }
+
+  /** Cancels any running job and joins the thread. */
   void Stop()
   {
     {
@@ -117,11 +157,27 @@ public:
   }
 
 private:
+  enum class JobKind
+  {
+    Import,
+    Rescan
+  };
+
+  void ResetProgressLocked()
+  {
+    mFilesDone.store(0, std::memory_order_relaxed);
+    mFilesTotal.store(0, std::memory_order_relaxed);
+    mBytesDone.store(0, std::memory_order_relaxed);
+    mBytesTotal.store(0, std::memory_order_relaxed);
+  }
+
   void Run()
   {
     for (;;)
     {
-      ImportRequest request;
+      JobKind kind = JobKind::Import;
+      ImportRequest importRequest;
+      RescanRequest rescanRequest;
 
       {
         std::unique_lock<std::mutex> lock(mMutex);
@@ -132,24 +188,52 @@ private:
         if (mStopping)
           break;
 
-        request = std::move(mRequest);
-        mRequest = {};
+        kind = mJobKind;
+
+        if (kind == JobKind::Import)
+        {
+          importRequest = std::move(mImportRequest);
+          mImportRequest = {};
+        }
+        else
+        {
+          rescanRequest = std::move(mRescanRequest);
+          mRescanRequest = {};
+        }
       }
 
-      const auto progress = [this](const LibraryManager::ImportProgress& state) {
-        mFilesDone.store(state.filesDone, std::memory_order_relaxed);
-        mFilesTotal.store(state.filesTotal, std::memory_order_relaxed);
-        mBytesDone.store(state.bytesDone, std::memory_order_relaxed);
-        mBytesTotal.store(state.bytesTotal, std::memory_order_relaxed);
-      };
-
-      auto summary = LibraryManager::ImportFiles(request.libraryRoot, request.sources, request.knownHashes,
-                                                &mCancel, progress);
-
+      if (kind == JobKind::Import)
       {
-        std::lock_guard<std::mutex> lock(mResultMutex);
-        mResult = std::move(summary);
-        mHasResult = true;
+        const auto progress = [this](const LibraryManager::ImportProgress& state) {
+          mFilesDone.store(state.filesDone, std::memory_order_relaxed);
+          mFilesTotal.store(state.filesTotal, std::memory_order_relaxed);
+          mBytesDone.store(state.bytesDone, std::memory_order_relaxed);
+          mBytesTotal.store(state.bytesTotal, std::memory_order_relaxed);
+        };
+
+        auto summary = LibraryManager::ImportFiles(importRequest.libraryRoot, importRequest.sources,
+                                                  importRequest.knownHashes, &mCancel, progress);
+
+        {
+          std::lock_guard<std::mutex> lock(mResultMutex);
+          mImportResult = std::move(summary);
+          mHasImportResult = true;
+        }
+      }
+      else
+      {
+        LibraryIndex rebuilt = std::move(rescanRequest.current);
+        rebuilt.RebuildFromFiles(rescanRequest.libraryRoot, [this](const std::filesystem::path& path) {
+          return LibraryManager::HashFile(path, &mCancel);
+        });
+
+        // A cancelled scan is partial: discard it instead of dropping entries.
+        if (!mCancel.load(std::memory_order_acquire))
+        {
+          std::lock_guard<std::mutex> lock(mResultMutex);
+          mRescanResult = std::move(rebuilt);
+          mHasRescanResult = true;
+        }
       }
 
       mBusy.store(false, std::memory_order_release);
@@ -166,11 +250,15 @@ private:
   mutable std::mutex mMutex;
   std::condition_variable mCv;
   bool mStopping = false; // guarded by mMutex
-  ImportRequest mRequest; // guarded by mMutex
+  JobKind mJobKind = JobKind::Import; // guarded by mMutex
+  ImportRequest mImportRequest;      // guarded by mMutex
+  RescanRequest mRescanRequest;      // guarded by mMutex
 
   std::mutex mResultMutex;
-  LibraryManager::ImportSummary mResult; // guarded by mResultMutex
-  bool mHasResult = false;                // guarded by mResultMutex
+  LibraryManager::ImportSummary mImportResult; // guarded by mResultMutex
+  LibraryIndex mRescanResult;                  // guarded by mResultMutex
+  bool mHasImportResult = false;                // guarded by mResultMutex
+  bool mHasRescanResult = false;                // guarded by mResultMutex
 
   std::thread mThread; // declared last so all state is constructed before it starts
 };

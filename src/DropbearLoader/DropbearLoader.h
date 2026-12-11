@@ -46,6 +46,8 @@ class FxEffectPickerPopupControl;
 class FxPedalBoardControl;
 struct FxBoardCallbacks;
 class FooterSplitMethodControl;
+class LibraryBrowserPopupControl;
+class LibrarySession;
 class OutputWidenSplitControl;
 class PresetCreateFolderPopupControl;
 class PresetManagerPopupControl;
@@ -243,7 +245,10 @@ enum ECtrlTags
   // kCtrlPresetRename is the rename dialog's tag, not this button's.
   kCtrlPresetNew,
   kCtrlPresetReset,
-  kCtrlPresetRenameButton
+  kCtrlPresetRenameButton,
+  // Library browser entry point and the popup layer itself.
+  kCtrlLibraryButton,
+  kCtrlLibraryManager
 };
 
 class DropbearLoader final : public iplug::Plugin, private AudioBuffers, private EditorControls,
@@ -416,6 +421,20 @@ private:
   void CreatePresetFolder(const std::string& folder);
   void OpenPresetManager();
   void UpdatePresetManagerLists();
+  // User library of imported NAM/IR files. The session owns the index and its
+  // background worker; the popup is the manage-mode browser.
+  void OpenLibrary();
+  void PumpLibraryWorker();
+  void RefreshLibraryUi();
+  void ImportLibraryFiles();
+  void ImportLibraryFolder();
+  void RescanLibrary();
+  void CancelLibraryImport();
+  void RenameLibraryItem(const std::string& hash, const std::string& displayName);
+  void ToggleLibraryFavourite(const std::string& hash);
+  void CycleLibraryCategory(const std::string& hash);
+  void RevealLibraryItem(const std::string& hash);
+  void DeleteLibraryItem(const std::string& hash);
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
   bool WriteState(IByteChunk& chunk) const;
   bool SerializePresetState(IByteChunk& chunk, const std::string& folder, const std::string& name) const;
@@ -655,6 +674,8 @@ private:
   std::deque<FileLoadFailure> mFileRecoveryQueue;
   std::optional<FileLoadFailure> mActiveFileRecovery;
 
-
+  // Lazily created on the first library open. Defined in
+  // DropbearLoaderLibrary.cpp; the out-of-line destructor sees its full type.
+  std::unique_ptr<LibrarySession> mLibrarySession;
 
 };

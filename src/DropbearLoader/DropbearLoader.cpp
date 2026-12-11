@@ -1,5 +1,6 @@
 #include "DropbearLoader.h"
 #include "DropbearLoaderInternal.h"
+#include "LibrarySession.h"
 #include "AutoLevel.h"
 #include "DspUtils.h"
 #include "EffectChain.h"
@@ -1937,6 +1938,9 @@ void DropbearLoader::OnIdle()
   // Missing files are reported on the UI thread, one prompt per idle pass.
   FlushFileRecovery();
 
+  // Library imports/rescans finish off-thread; commit and refresh here.
+  PumpLibraryWorker();
+
   // Slimming and label updates touch the DSP/UI only from the UI thread.
   if (mNeedsSlimUpdate.exchange(false))
     ApplySlimming();
@@ -2770,6 +2774,7 @@ void DropbearLoader::CloseSettingsPopups()
   if (mSaveCopyPopup) mSaveCopyPopup->Hide(true);
   if (mRenamePopup) mRenamePopup->Hide(true);
   if (mCreateFolderPopup) mCreateFolderPopup->Hide(true);
+  if (mLibraryPopup) mLibraryPopup->Hide(true);
 }
 
 // Shared by the topology refresh and the file-label refresh: both need the

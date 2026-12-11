@@ -1,0 +1,316 @@
+// User library: import, browse and manage NAM/IR files.
+
+#include "DropbearLoader.h"
+#include "DropbearLoaderInternal.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "IconsFontRemix.h"
+#include "LibrarySession.h"
+#include "UiLibraryBrowserPopup.h"
+
+#if defined(_WIN32)
+#include <commdlg.h>
+#include <shellapi.h>
+#include <windows.h>
+#endif
+
+namespace
+{
+std::string FormatItemDetail(const LibraryItem& item)
+{
+  const std::string prefix = item.category.empty() ? "" : item.category + " ";
+
+  if (item.kind == LibraryKind::Model)
+    return prefix + "NAM";
+
+  std::string detail = prefix + "WAV";
+
+  if (item.sampleRate > 0.0)
+    detail += " " + std::to_string(static_cast<int>(std::lround(item.sampleRate / 1000.0))) + "k";
+
+  if (item.channels == 1)
+    detail += " mono";
+  else if (item.channels == 2)
+    detail += " stereo";
+  else if (item.channels > 2)
+    detail += " " + std::to_string(item.channels) + "ch";
+
+  return detail;
+}
+
+#if defined(_WIN32)
+/** Multi-select open dialog; iPlug2's PromptForFile only returns one file. */
+std::vector<std::filesystem::path> PromptForImportFiles(HWND owner, const std::filesystem::path& initialDir)
+{
+  std::vector<wchar_t> buffer(64 * 1024, 0);
+  const std::wstring initial = initialDir.wstring();
+
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = owner;
+  dialog.lpstrFilter = L"NAM and IR files\0*.nam;*.wav\0All files\0*.*\0";
+  dialog.lpstrFile = buffer.data();
+  dialog.nMaxFile = static_cast<DWORD>(buffer.size());
+  dialog.lpstrInitialDir = initial.empty() ? nullptr : initial.c_str();
+  dialog.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+  if (!GetOpenFileNameW(&dialog))
+    return {};
+
+  // Single selection: the buffer is one full path. Multi-selection: the first
+  // string is the directory, followed by each file name, then a double null.
+  const std::wstring directory = buffer.data();
+  const wchar_t* cursor = buffer.data() + directory.size() + 1;
+
+  std::vector<std::filesystem::path> files;
+
+  if (*cursor == L'\0')
+  {
+    files.emplace_back(directory);
+    return files;
+  }
+
+  while (*cursor != L'\0')
+  {
+    const std::wstring name = cursor;
+    cursor += name.size() + 1;
+    files.push_back(std::filesystem::path(directory) / name);
+  }
+
+  return files;
+}
+#endif
+} // namespace
+
+void DropbearLoader::OpenLibrary()
+{
+  IGraphics* pGraphics = GetUI();
+
+  if (pGraphics == nullptr || mLibraryPopup == nullptr)
+    return;
+
+  CloseSettingsPopups();
+
+  if (!mLibrarySession)
+  {
+    mLibrarySession = std::make_unique<LibrarySession>();
+    mLibrarySession->Load();
+  }
+
+  RefreshLibraryUi();
+  mLibraryPopup->Open();
+}
+
+void DropbearLoader::PumpLibraryWorker()
+{
+  if (!mLibrarySession)
+    return;
+
+  const bool busyBefore = mLibrarySession->Busy();
+  const bool changed = mLibrarySession->Pump();
+  const bool busyAfter = mLibrarySession->Busy();
+
+  // Refresh while a job runs (progress), once when it ends, and on index edits.
+  if (changed || busyBefore || busyAfter || mLibraryWasBusy != busyAfter)
+    RefreshLibraryUi();
+
+  mLibraryWasBusy = busyAfter;
+}
+
+void DropbearLoader::RefreshLibraryUi()
+{
+  if (mLibrarySession == nullptr || mLibraryPopup == nullptr)
+    return;
+
+  std::vector<LibraryBrowserPopupControl::Item> items;
+  items.reserve(mLibrarySession->Index().Items().size());
+
+  for (const auto& entry : mLibrarySession->Index().Items())
+  {
+    LibraryBrowserPopupControl::Item item;
+    item.hash = entry.hash;
+    item.name = entry.displayName;
+    item.detail = FormatItemDetail(entry);
+    item.favourite = entry.favourite;
+    item.isModel = entry.kind == LibraryKind::Model;
+    items.push_back(std::move(item));
+  }
+
+  mLibraryPopup->SetItems(std::move(items));
+
+  const LibraryWorker::Progress progress = mLibrarySession->Progress();
+  std::string status;
+
+  if (progress.busy)
+  {
+    const int percent =
+      progress.bytesTotal > 0
+        ? static_cast<int>((progress.bytesDone * 100u) / progress.bytesTotal)
+        : 0;
+    status = "Working " + std::to_string(progress.filesDone) + "/" +
+             std::to_string(progress.filesTotal) + " - " + std::to_string(percent) + "%";
+  }
+  else if (const auto& last = mLibrarySession->LastImport())
+  {
+    status = "Imported " + std::to_string(last->imported) + ", duplicates " +
+             std::to_string(last->alreadyPresent) + ", invalid " + std::to_string(last->invalid) +
+             ", failed " + std::to_string(last->failed);
+
+    if (last->WasCancelled())
+      status += ", cancelled";
+  }
+  else
+  {
+    status = std::to_string(mLibrarySession->Index().Items().size()) + " file(s) - " +
+             LibraryLocation::PathToUtf8(mLibrarySession->Root());
+  }
+
+  mLibraryPopup->SetProgress(progress.busy, progress.filesDone, progress.filesTotal, status);
+}
+
+void DropbearLoader::ImportLibraryFiles()
+{
+  IGraphics* pGraphics = GetUI();
+
+  if (pGraphics == nullptr || mLibrarySession == nullptr)
+    return;
+
+#if defined(_WIN32)
+  LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
+  const auto initialDir =
+    settings.lastImportDir.empty() ? std::filesystem::path() : std::filesystem::u8path(settings.lastImportDir);
+  const auto files = PromptForImportFiles(static_cast<HWND>(pGraphics->GetWindow()), initialDir);
+
+  if (files.empty())
+    return;
+
+  if (!initialDir.empty() || files.front().has_parent_path())
+  {
+    settings.lastImportDir = LibraryLocation::PathToUtf8(files.front().parent_path());
+    LibraryLocation::SaveSettings(settings);
+  }
+
+  mLibrarySession->ClearLastImport();
+  mLibrarySession->ImportFiles(files);
+#else
+  WDL_String fileName;
+  WDL_String initialDir;
+
+  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "nam wav",
+                           [this](const WDL_String& chosenFile, const WDL_String&) {
+                             if (chosenFile.GetLength() == 0 || !mLibrarySession)
+                               return;
+
+                             mLibrarySession->ClearLastImport();
+                             mLibrarySession->ImportFiles({std::filesystem::u8path(chosenFile.Get())});
+                           });
+#endif
+}
+
+void DropbearLoader::ImportLibraryFolder()
+{
+  IGraphics* pGraphics = GetUI();
+
+  if (pGraphics == nullptr || mLibrarySession == nullptr)
+    return;
+
+  WDL_String directory;
+
+  pGraphics->PromptForDirectory(directory, [this](const WDL_String& chosenDir, const WDL_String&) {
+    if (chosenDir.GetLength() == 0 || !mLibrarySession)
+      return;
+
+    mLibrarySession->ClearLastImport();
+    mLibrarySession->ImportFolder(std::filesystem::u8path(chosenDir.Get()));
+  });
+}
+
+void DropbearLoader::RescanLibrary()
+{
+  if (mLibrarySession == nullptr)
+    return;
+
+  if (!mLibrarySession->Rescan())
+    ReportLoadError("Could not rescan the library", "Another library task is already running.");
+}
+
+void DropbearLoader::CancelLibraryImport()
+{
+  if (mLibrarySession != nullptr)
+    mLibrarySession->Cancel();
+}
+
+void DropbearLoader::RenameLibraryItem(const std::string& hash, const std::string& displayName)
+{
+  if (mLibrarySession != nullptr && mLibrarySession->Rename(hash, displayName))
+    RefreshLibraryUi();
+}
+
+void DropbearLoader::ToggleLibraryFavourite(const std::string& hash)
+{
+  if (mLibrarySession != nullptr && mLibrarySession->ToggleFavourite(hash))
+    RefreshLibraryUi();
+}
+
+void DropbearLoader::CycleLibraryCategory(const std::string& hash)
+{
+  if (mLibrarySession != nullptr && mLibrarySession->CycleCategory(hash))
+    RefreshLibraryUi();
+}
+
+void DropbearLoader::RevealLibraryItem(const std::string& hash)
+{
+  if (mLibrarySession == nullptr)
+    return;
+
+  const LibraryItem* item = mLibrarySession->FindByHash(hash);
+
+  if (item == nullptr)
+    return;
+
+#if defined(_WIN32)
+  const std::wstring parameters = L"/select,\"" + item->path.wstring() + L"\"";
+  ShellExecuteW(nullptr, L"open", L"explorer.exe", parameters.c_str(), nullptr, SW_SHOWNORMAL);
+#endif
+}
+
+void DropbearLoader::DeleteLibraryItem(const std::string& hash)
+{
+  IGraphics* pGraphics = GetUI();
+
+  if (pGraphics == nullptr || mLibrarySession == nullptr)
+    return;
+
+  const LibraryItem* item = mLibrarySession->FindByHash(hash);
+
+  if (item == nullptr)
+    return;
+
+  const std::string name = item->displayName;
+  const std::string message = "Delete \"" + name +
+                              "\" from the library?\n\nPresets that reference this file will lose it.";
+  const auto guard = mPresetChangeAlive;
+
+  pGraphics->ShowMessageBox(message.c_str(), "Delete library file", kMB_YESNO,
+                            [this, guard, hash](EMsgBoxResult result) {
+                              if (result != kYES)
+                                return;
+
+                              guard->Invoke([this, hash]() {
+                                if (!mLibrarySession)
+                                  return;
+
+                                std::string error;
+
+                                if (!mLibrarySession->Remove(hash, error))
+                                  ReportLoadError("Could not delete library file", error);
+
+                                RefreshLibraryUi();
+                              });
+                            });
+}

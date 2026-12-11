@@ -27,6 +27,7 @@ class BpmControl;
 class FxChainGainControl;
 class FxEffectPickerPopupControl;
 class FxPedalBoardControl;
+class LibraryBrowserPopupControl;
 class OutputWidenSplitControl;
 class PresetCreateFolderPopupControl;
 class PresetManagerPopupControl;
@@ -107,5 +108,8 @@ struct EditorControls
   PresetSaveCopyPopupControl* mSaveCopyPopup = nullptr;
   PresetRenamePopupControl* mRenamePopup = nullptr;
   PresetCreateFolderPopupControl* mCreateFolderPopup = nullptr;
+  LibraryBrowserPopupControl* mLibraryPopup = nullptr;
+  // UI-only: the library popup shows live progress only across a busy edge.
+  bool mLibraryWasBusy = false;
 };
 

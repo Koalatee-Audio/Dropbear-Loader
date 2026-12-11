@@ -57,6 +57,7 @@ iplug_add_plugin(DropbearLoader
     DropbearLoader.cpp
     DropbearLoaderApp.cpp
     DropbearLoaderFx.cpp
+    DropbearLoaderLibrary.cpp
     DropbearLoaderMatch.cpp
     DropbearLoaderAutoLevel.cpp
     DropbearLoaderPresets.cpp
@@ -82,6 +83,7 @@ iplug_add_plugin(DropbearLoader
     LibraryIndex.h
     LibraryLocation.h
     LibraryManager.h
+    LibrarySession.h
     LibraryWorker.h
     MatchConstants.h
     IconsFontaudio.h
@@ -102,6 +104,7 @@ iplug_add_plugin(DropbearLoader
     UiControls.h
     UiEffectPickerPopup.h
     UiFont.h
+    UiLibraryBrowserPopup.h
     UiListingCache.h
     UiMeterControl.h
     UiModal.h

@@ -186,6 +186,42 @@ inline void RemoveQuietly(const std::filesystem::path& path)
 }
 } // namespace Detail
 
+/** Streams a file through SHA-256. Returns empty on failure or cancellation. */
+inline std::string HashFile(const std::filesystem::path& path, std::atomic<bool>* cancel = nullptr)
+{
+  try
+  {
+    std::ifstream file(path, std::ios::binary);
+
+    if (!file.good())
+      return {};
+
+    Sha256 hasher;
+    std::vector<char> buffer(Detail::kCopyChunkBytes);
+
+    while (file)
+    {
+      if (cancel != nullptr && cancel->load(std::memory_order_acquire))
+        return {};
+
+      file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+      const std::streamsize count = file.gcount();
+
+      if (count > 0)
+        hasher.Update(buffer.data(), static_cast<std::size_t>(count));
+    }
+
+    if (file.bad())
+      return {};
+
+    return Sha256::ToHex(hasher.Final());
+  }
+  catch (...)
+  {
+    return {};
+  }
+}
+
 /** Recursively collects .nam/.wav files from a folder, sorted for determinism. */
 inline std::vector<std::filesystem::path> CollectFolderSources(const std::filesystem::path& folder)
 {

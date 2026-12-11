@@ -312,6 +312,12 @@ void TestLibraryIndex()
   CHECK(index.Items()[0].favourite);
   CHECK(index.Items()[0].lastUsedAt == 50);
 
+  // Replace overwrites exactly, so a metadata toggle can turn a flag off.
+  LibraryItem toggled = index.Items()[0];
+  toggled.favourite = false;
+  CHECK(index.Replace(toggled));
+  CHECK(!index.FindByHash(amp.hash)->favourite);
+
   // Merge unions another instance.
   const LibraryItem cab = MakeItem(root, 'c', "Cab");
   LibraryIndex other;
@@ -500,7 +506,7 @@ void TestLibraryWorker()
 
   for (int i = 0; i < 2000 && !completed; i++)
   {
-    completed = worker.TakeCompleted();
+    completed = worker.TakeCompletedImport();
 
     if (!completed)
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -511,6 +517,37 @@ void TestLibraryWorker()
     CHECK(completed->imported == 1);
 
   CHECK(!worker.IsBusy());
+
+  // Rescan rebuilds the index from the files on the worker thread.
+  LibraryIndex index;
+
+  if (completed)
+  {
+    for (const auto& result : completed->results)
+    {
+      if (result.status == LibraryManager::ImportStatus::Imported)
+        index.AddOrUpdate(result.item);
+    }
+  }
+
+  LibraryWorker::RescanRequest rescan;
+  rescan.libraryRoot = root;
+  rescan.current = index;
+  CHECK(worker.StartRescan(std::move(rescan)));
+
+  std::optional<LibraryIndex> rescanned;
+
+  for (int i = 0; i < 2000 && !rescanned; i++)
+  {
+    rescanned = worker.TakeCompletedRescan();
+
+    if (!rescanned)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+
+  CHECK(rescanned.has_value());
+  if (rescanned)
+    CHECK(rescanned->Items().size() == index.Items().size());
 
   // A second request can be cancelled without leaving the worker stuck.
   CHECK(WriteTextFile(source, "{\"worker\":2}"));
@@ -524,7 +561,7 @@ void TestLibraryWorker()
 
   for (int i = 0; i < 2000 && !secondResult; i++)
   {
-    secondResult = worker.TakeCompleted();
+    secondResult = worker.TakeCompletedImport();
 
     if (!secondResult)
       std::this_thread::sleep_for(std::chrono::milliseconds(5));

@@ -345,6 +345,23 @@ public:
     return true;
   }
 
+  /** Overwrites one entry exactly (used by metadata edits such as favourite). */
+  bool Replace(const LibraryItem& item)
+  {
+    const std::string wanted = LibraryIndexDetail::ToLowerAscii(item.hash);
+
+    for (auto& existing : mItems)
+    {
+      if (existing.hash == wanted)
+      {
+        existing = item;
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   /**
    * Unions another instance's items into this one. Used when two plugin
    * instances import concurrently: the newest lastUsedAt wins for display

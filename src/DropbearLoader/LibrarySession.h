@@ -1,0 +1,236 @@
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "LibraryIndex.h"
+#include "LibraryLocation.h"
+#include "LibraryManager.h"
+#include "LibraryWorker.h"
+
+/**
+ * UI-thread owner of the library state: the index, its root and the background
+ * worker. The plugin keeps one instance and drives it from OnIdle().
+ *
+ * All index mutations happen on the UI thread. The worker only reads/writes
+ * files and hands finished results back through Pump().
+ */
+class LibrarySession
+{
+public:
+  LibrarySession() = default;
+  ~LibrarySession() { mWorker.Stop(); }
+
+  LibrarySession(const LibrarySession&) = delete;
+  LibrarySession& operator=(const LibrarySession&) = delete;
+
+  bool Load()
+  {
+    if (mLoaded)
+      return true;
+
+    const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
+    mRoot = settings.libraryRoot;
+
+    if (mRoot.empty())
+      mRoot = LibraryLocation::DefaultRoot();
+
+    mIndexFile = mRoot / "library.json";
+
+    if (!mIndex.Load(mIndexFile, mRoot))
+    {
+      mIndex.Clear(); // the Rescan action rebuilds it from the files
+
+      std::error_code error;
+
+      if (std::filesystem::is_directory(mRoot, error) && !error)
+        Rescan();
+    }
+
+    mLoaded = true;
+    return true;
+  }
+
+  bool Loaded() const { return mLoaded; }
+  const std::filesystem::path& Root() const { return mRoot; }
+  const LibraryIndex& Index() const { return mIndex; }
+
+  std::unordered_set<std::string> KnownHashes() const
+  {
+    std::unordered_set<std::string> hashes;
+
+    for (const auto& item : mIndex.Items())
+      hashes.insert(item.hash);
+
+    return hashes;
+  }
+
+  const LibraryItem* FindByHash(const std::string& hash) const { return mIndex.FindByHash(hash); }
+
+  bool ImportFiles(const std::vector<std::filesystem::path>& sources)
+  {
+    if (sources.empty())
+      return false;
+
+    LibraryWorker::ImportRequest request;
+    request.libraryRoot = mRoot;
+    request.sources = sources;
+    request.knownHashes = KnownHashes();
+    return mWorker.StartImport(std::move(request));
+  }
+
+  bool ImportFolder(const std::filesystem::path& folder)
+  {
+    return ImportFiles(LibraryManager::CollectFolderSources(folder));
+  }
+
+  bool Rescan()
+  {
+    LibraryWorker::RescanRequest request;
+    request.libraryRoot = mRoot;
+    request.current = mIndex;
+    return mWorker.StartRescan(std::move(request));
+  }
+
+  void Cancel() { mWorker.Cancel(); }
+  LibraryWorker::Progress Progress() const { return mWorker.CurrentProgress(); }
+  bool Busy() const { return mWorker.IsBusy(); }
+
+  /** Drains finished work and persists the index. Returns true if it changed. */
+  bool Pump()
+  {
+    bool changed = false;
+
+    if (auto import = mWorker.TakeCompletedImport())
+    {
+      for (const auto& result : import->results)
+      {
+        if (result.status == LibraryManager::ImportStatus::Imported && mIndex.AddOrUpdate(result.item))
+          changed = true;
+      }
+
+      mLastImport = std::move(*import);
+    }
+
+    if (auto rescan = mWorker.TakeCompletedRescan())
+    {
+      mIndex = std::move(*rescan);
+      changed = true;
+    }
+
+    if (changed)
+      Save();
+
+    return changed;
+  }
+
+  bool Save() const { return mIndex.Save(mIndexFile, mRoot); }
+
+  const std::optional<LibraryManager::ImportSummary>& LastImport() const { return mLastImport; }
+  void ClearLastImport() { mLastImport.reset(); }
+
+  bool Remove(const std::string& hash, std::string& error)
+  {
+    const LibraryItem* item = mIndex.FindByHash(hash);
+
+    if (item == nullptr)
+    {
+      error = "The library item no longer exists.";
+      return false;
+    }
+
+    std::error_code removeError;
+    std::filesystem::remove(item->path, removeError);
+
+    if (removeError)
+    {
+      error = "The file could not be deleted: " + removeError.message();
+      return false;
+    }
+
+    mIndex.RemoveByHash(hash);
+    Save();
+    return true;
+  }
+
+  bool Rename(const std::string& hash, const std::string& displayName)
+  {
+    const LibraryItem* item = mIndex.FindByHash(hash);
+
+    if (item == nullptr)
+      return false;
+
+    LibraryItem updated = *item;
+    updated.displayName = displayName;
+    const bool changed = mIndex.Replace(updated);
+
+    if (changed)
+      Save();
+
+    return changed;
+  }
+
+  bool ToggleFavourite(const std::string& hash)
+  {
+    const LibraryItem* item = mIndex.FindByHash(hash);
+
+    if (item == nullptr)
+      return false;
+
+    LibraryItem updated = *item;
+    updated.favourite = !updated.favourite;
+    const bool changed = mIndex.Replace(updated);
+
+    if (changed)
+      Save();
+
+    return changed;
+  }
+
+  /** Cycles Amp -> Cab -> Reverb -> Other (an empty tag starts by kind). */
+  bool CycleCategory(const std::string& hash)
+  {
+    static constexpr const char* kCategories[] = {"Amp", "Cab", "Reverb", "Other"};
+
+    const LibraryItem* item = mIndex.FindByHash(hash);
+
+    if (item == nullptr)
+      return false;
+
+    int current = -1;
+
+    for (int i = 0; i < 4; i++)
+    {
+      if (item->category == kCategories[i])
+      {
+        current = i;
+        break;
+      }
+    }
+
+    const int next = current < 0
+                       ? (item->kind == LibraryKind::Model ? 0 : 1)
+                       : (current + 1) % 4;
+
+    LibraryItem updated = *item;
+    updated.category = kCategories[next];
+    const bool changed = mIndex.Replace(updated);
+
+    if (changed)
+      Save();
+
+    return changed;
+  }
+
+private:
+  std::filesystem::path mRoot;
+  std::filesystem::path mIndexFile;
+  LibraryIndex mIndex;
+  LibraryWorker mWorker;
+  std::optional<LibraryManager::ImportSummary> mLastImport;
+  bool mLoaded = false;
+};
