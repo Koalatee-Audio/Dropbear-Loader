@@ -82,6 +82,7 @@ public:
   {
     Hide(false);
     mFirst = 0;
+    SyncSearchEntry();
     UpdateBarButtons();
     SetDirty(false);
   }
@@ -113,8 +114,11 @@ public:
 
     if (entry == nullptr || !entry->EditInProgress())
     {
-      // A cancelled rename leaves no stale gate behind.
+      // A cancelled rename leaves no stale gate behind. Escape also dismisses
+      // the search entry without committing, so restore its displayed text
+      // from the effective filter value.
       mRenameHash.clear();
+      SyncSearchEntry();
       return;
     }
 
@@ -854,6 +858,18 @@ private:
 
     mFirst = PresetList::ClampFirst(mFirst, kRows, mVisible.size());
     SetDirty(false);
+  }
+
+  /** The field displays the effective filter, even after Escape. */
+  void SyncSearchEntry()
+  {
+    if (mSearchEntry == nullptr)
+      return;
+
+    const char* shown = mSearchEntry->GetText();
+
+    if (shown == nullptr || mSearch != shown)
+      mSearchEntry->SetText(mSearch.c_str());
   }
 
   void UpdateMode()
