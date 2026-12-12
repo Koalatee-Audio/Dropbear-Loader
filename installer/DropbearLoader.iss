@@ -62,7 +62,20 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 var
   Vst3DirPage: TInputDirWizardPage;
   DataDirPage: TInputDirWizardPage;
-  RemoveUserData: Boolean;
+
+  { Uninstall choices, filled in by the custom prompt. }
+  RemoveSettings: Boolean;
+  RemovePresets: Boolean;
+  RemoveLibrary: Boolean;
+  RemoveDataRoot: Boolean;
+  DataRootPath: String;
+  SettingsFilePath: String;
+  UninstallForm: TSetupForm;
+  SettingsCheckBox: TNewCheckBox;
+  PresetsCheckBox: TNewCheckBox;
+  LibraryCheckBox: TNewCheckBox;
+  DataRootCheckBox: TNewCheckBox;
+  WarningLabel: TNewStaticText;
 
 procedure InitializeWizard;
 begin
@@ -92,8 +105,15 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  { Skip the VST3 folder page when the user is not installing the plugin. }
-  Result := (PageID = Vst3DirPage.ID) and (not WizardIsTaskSelected('installvst3'));
+  if PageID = Vst3DirPage.ID then
+    { Skip the VST3 folder page when the user is not installing the plugin. }
+    Result := not WizardIsTaskSelected('installvst3')
+  else if Assigned(DataDirPage) and (PageID = DataDirPage.ID) then
+    { An existing settings file already decides the data root; the page would
+      be ignored, so do not show it. }
+    Result := FileExists(ExpandConstant('{localappdata}\Dropbear Loader\settings.json'))
+  else
+    Result := False;
 end;
 
 function GetVst3Dir(Param: String): String;
@@ -139,26 +159,234 @@ begin
   end;
 end;
 
+function JsonUnescape(const Value: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+
+  while I <= Length(Value) do
+  begin
+    if (Value[I] = '\') and (I < Length(Value)) then
+      I := I + 1;
+
+    Result := Result + Value[I];
+    I := I + 1;
+  end;
+end;
+
+{ The app stores the data root in settings.json. Read it with a tiny string
+  parser: Pascal Script has no JSON library, and only dataRoot is needed. }
+function ReadDataRoot(): String;
+var
+  Lines: TArrayOfString;
+  I, P, Quote: Integer;
+  Line, Raw: String;
+begin
+  Result := ExpandConstant('{userdocs}\Dropbear Loader');
+
+  if not FileExists(SettingsFilePath) then
+    Exit;
+
+  if not LoadStringsFromFile(SettingsFilePath, Lines) then
+    Exit;
+
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Lines[I];
+    P := Pos('"dataRoot"', Line);
+
+    if P = 0 then
+      Continue;
+
+    Quote := P + Length('"dataRoot"');
+
+    while (Quote <= Length(Line)) and (Line[Quote] <> '"') do
+      Quote := Quote + 1;
+
+    if Quote > Length(Line) then
+      Exit;
+
+    Quote := Quote + 1;
+    Raw := '';
+
+    while Quote <= Length(Line) do
+    begin
+      if Line[Quote] = '"' then
+        Break;
+
+      if (Line[Quote] = '\') and (Quote < Length(Line)) then
+      begin
+        Quote := Quote + 1;
+        Raw := Raw + '\' + Line[Quote];
+      end
+      else
+        Raw := Raw + Line[Quote];
+
+      Quote := Quote + 1;
+    end;
+
+    Result := JsonUnescape(Raw);
+    Exit;
+  end;
+end;
+
+function MakeUninstallCheckBox(const Caption: String; Top: Integer): TNewCheckBox;
+begin
+  Result := TNewCheckBox.Create(UninstallForm);
+  Result.Parent := UninstallForm;
+  Result.Left := ScaleX(16);
+  Result.Top := ScaleY(Top);
+  Result.Width := ScaleX(608);
+  Result.Height := ScaleY(18);
+  Result.Caption := Caption;
+  Result.Checked := False;
+end;
+
+procedure UpdateUninstallChoices(Sender: TObject);
+begin
+  if not Assigned(DataRootCheckBox) then
+    Exit;
+
+  DataRootCheckBox.Enabled :=
+    SettingsCheckBox.Checked and PresetsCheckBox.Checked and LibraryCheckBox.Checked and
+    DirExists(DataRootPath);
+
+  if not DataRootCheckBox.Enabled then
+    DataRootCheckBox.Checked := False;
+
+  if Assigned(WarningLabel) then
+  begin
+    WarningLabel.Caption := '';
+
+    if LibraryCheckBox.Checked and (not PresetsCheckBox.Checked) then
+      WarningLabel.Caption :=
+        'The library is removed, but presets that reference it stay and will lose their files.' + #13#10;
+
+    if SettingsCheckBox.Checked and (not (PresetsCheckBox.Checked and LibraryCheckBox.Checked)) then
+      WarningLabel.Caption :=
+        WarningLabel.Caption + 'The saved location of the remaining data will be forgotten.';
+  end;
+end;
+
 function InitializeUninstall(): Boolean;
+var
+  InfoLabel: TNewStaticText;
+  OkButton, CancelButton: TNewButton;
 begin
   Result := True;
-  RemoveUserData := False;
+  RemoveSettings := False;
+  RemovePresets := False;
+  RemoveLibrary := False;
+  RemoveDataRoot := False;
 
-  { Presets, settings and the default library live in %LOCALAPPDATA%\Dropbear
-    Loader and are created by the app at runtime, so Inno Setup does not track
-    them. Offer to remove them explicitly; default to keeping them. }
-  if MsgBox('Also remove Dropbear Loader presets, settings and the imported library for the current user?' + #13#10 + #13#10 +
-            'This deletes %LOCALAPPDATA%\Dropbear Loader and the default data folder in Documents, and cannot be undone.' + #13#10 +
-            'A library stored in another folder is kept.',
-            mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-    RemoveUserData := True;
+  { Silent uninstalls keep user data, matching the previous default. }
+  if UninstallSilent then
+    Exit;
+
+  SettingsFilePath := ExpandConstant('{localappdata}\Dropbear Loader\settings.json');
+  DataRootPath := ReadDataRoot();
+
+  UninstallForm := CreateCustomForm(640, 290, True, True);
+
+  InfoLabel := TNewStaticText.Create(UninstallForm);
+  InfoLabel.Parent := UninstallForm;
+  InfoLabel.Left := ScaleX(16);
+  InfoLabel.Top := ScaleY(12);
+  InfoLabel.Width := ScaleX(608);
+  InfoLabel.AutoSize := False;
+  InfoLabel.Caption :=
+    'The application files will be removed.' + #13#10 +
+    'Choose which user data to remove as well. Unchecked data is kept.';
+
+  SettingsCheckBox := MakeUninstallCheckBox('Settings - ' + SettingsFilePath, 52);
+  SettingsCheckBox.OnClick := @UpdateUninstallChoices;
+
+  PresetsCheckBox := MakeUninstallCheckBox('Presets - ' + DataRootPath + '\Presets', 80);
+  PresetsCheckBox.OnClick := @UpdateUninstallChoices;
+
+  LibraryCheckBox := MakeUninstallCheckBox('Library (models and IRs) - ' + DataRootPath, 108);
+  LibraryCheckBox.OnClick := @UpdateUninstallChoices;
+
+  DataRootCheckBox := MakeUninstallCheckBox(
+    'Also remove the data root folder (only when all three are checked and it is empty)', 136);
+  DataRootCheckBox.Enabled := False;
+
+  WarningLabel := TNewStaticText.Create(UninstallForm);
+  WarningLabel.Parent := UninstallForm;
+  WarningLabel.Left := ScaleX(16);
+  WarningLabel.Top := ScaleY(166);
+  WarningLabel.Width := ScaleX(608);
+  WarningLabel.Height := ScaleY(56);
+  WarningLabel.AutoSize := False;
+  WarningLabel.Caption := '';
+
+  OkButton := TNewButton.Create(UninstallForm);
+  OkButton.Parent := UninstallForm;
+  OkButton.Caption := 'Remove';
+  OkButton.ModalResult := mrOk;
+  OkButton.Default := True;
+  OkButton.Left := ScaleX(446);
+  OkButton.Top := ScaleY(256);
+  OkButton.Width := ScaleX(80);
+  OkButton.Height := ScaleY(25);
+
+  CancelButton := TNewButton.Create(UninstallForm);
+  CancelButton.Parent := UninstallForm;
+  CancelButton.Caption := 'Keep data';
+  CancelButton.ModalResult := mrCancel;
+  CancelButton.Cancel := True;
+  CancelButton.Left := ScaleX(534);
+  CancelButton.Top := ScaleY(256);
+  CancelButton.Width := ScaleX(90);
+  CancelButton.Height := ScaleY(25);
+
+  if UninstallForm.ShowModal() = mrOk then
+  begin
+    RemoveSettings := SettingsCheckBox.Checked;
+    RemovePresets := PresetsCheckBox.Checked;
+    RemoveLibrary := LibraryCheckBox.Checked;
+    RemoveDataRoot :=
+      DataRootCheckBox.Checked and RemoveSettings and RemovePresets and RemoveLibrary;
+  end
+  else
+    Result := False;
+
+  SettingsCheckBox := nil;
+  PresetsCheckBox := nil;
+  LibraryCheckBox := nil;
+  DataRootCheckBox := nil;
+  WarningLabel := nil;
+  UninstallForm.Free();
+  UninstallForm := nil;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if (CurUninstallStep = usPostUninstall) and RemoveUserData then
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+
+  { Delete only the known entries, never the whole data root: it is a
+    user-chosen folder that may contain unrelated files. }
+  if RemoveLibrary then
   begin
-    DelTree(ExpandConstant('{localappdata}\Dropbear Loader'), True, True, True);
-    DelTree(ExpandConstant('{userdocs}\Dropbear Loader'), True, True, True);
+    DelTree(DataRootPath + '\Models', True, True, True);
+    DelTree(DataRootPath + '\Cab IRs', True, True, True);
+    DelTree(DataRootPath + '\Reverb IRs', True, True, True);
+    DeleteFile(DataRootPath + '\library.json');
   end;
+
+  if RemovePresets then
+    DelTree(DataRootPath + '\Presets', True, True, True);
+
+  if RemoveSettings then
+  begin
+    DeleteFile(SettingsFilePath);
+    RemoveDir(ExpandConstant('{localappdata}\Dropbear Loader'));
+  end;
+
+  { Non-recursive on purpose: only an empty folder is removed. }
+  if RemoveDataRoot then
+    RemoveDir(DataRootPath);
 end;

@@ -19,9 +19,9 @@
 #include <windows.h>
 #endif
 
+#include "DataRoot.h"
 #include "IPlugPaths.h"
 #include "IPlugStructs.h"
-#include "LibraryLocation.h"
 #include "PresetList.h"
 
 /**
@@ -322,7 +322,7 @@ inline bool GetRootPath(WDL_String& path)
   }
 
   // Presets live beside the library under the one configurable data root.
-  const auto settings = LibraryLocation::LoadSettings();
+  const auto settings = DataRoot::LoadSettings();
   const auto root = settings.dataRoot / "Presets";
   path.Set(ToUtf8(root).c_str());
   return path.GetLength() > 0;

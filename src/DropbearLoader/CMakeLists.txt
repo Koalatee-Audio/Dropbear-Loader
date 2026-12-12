@@ -80,6 +80,7 @@ iplug_add_plugin(DropbearLoader
     FxEffectCatalog.h
     FxNodeParams.h
     FxNodeParams.cpp
+    DataRoot.h
     LibraryIndex.h
     LibraryLocation.h
     LibraryManager.h

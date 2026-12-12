@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -30,7 +31,18 @@ struct LibraryImportTags
 class LibrarySession
 {
 public:
+  /**
+   * Overrides for tests and embedders. Empty fields use the per-user settings
+   * file and the default Documents root.
+   */
+  struct Config
+  {
+    std::filesystem::path settingsFile;
+    std::filesystem::path defaultRoot;
+  };
+
   LibrarySession() = default;
+  explicit LibrarySession(Config config) : mConfig(std::move(config)) {}
   ~LibrarySession() { mWorker.Stop(); }
 
   LibrarySession(const LibrarySession&) = delete;
@@ -41,11 +53,14 @@ public:
     if (mLoaded)
       return true;
 
-    const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
+    const LibraryLocation::Settings settings = LoadSettings();
     mRoot = settings.dataRoot;
 
     if (mRoot.empty())
-      mRoot = LibraryLocation::DefaultRoot();
+      mRoot = DefaultRoot();
+
+    if (mRoot.empty())
+      return false;
 
     mIndexFile = mRoot / "library.json";
 
@@ -86,10 +101,7 @@ public:
     mWorker.TakeCompletedRescan();
     mLastImport.reset();
 
-    LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
-    settings.dataRoot = root;
-
-    if (!LibraryLocation::SaveSettings(settings))
+    if (!UpdateSettings([&root](LibraryLocation::Settings& settings) { settings.dataRoot = root; }))
       return false;
 
     mRoot = root;
@@ -407,6 +419,30 @@ private:
 public:
 
 private:
+  LibraryLocation::Settings LoadSettings() const
+  {
+    if (mConfig.settingsFile.empty())
+      return LibraryLocation::LoadSettings();
+
+    return LibraryLocation::LoadSettingsFrom(mConfig.settingsFile, DefaultRoot());
+  }
+
+  std::filesystem::path DefaultRoot() const
+  {
+    return mConfig.defaultRoot.empty() ? LibraryLocation::DefaultRoot() : mConfig.defaultRoot;
+  }
+
+  bool UpdateSettings(const std::function<void(LibraryLocation::Settings&)>& mutate) const
+  {
+    if (mConfig.settingsFile.empty())
+      return LibraryLocation::UpdateSettings(mutate);
+
+    LibraryLocation::Settings fallback;
+    fallback.dataRoot = mRoot.empty() ? DefaultRoot() : mRoot;
+    return LibraryLocation::UpdateSettingsFile(mConfig.settingsFile, fallback, mutate);
+  }
+
+  Config mConfig;
   std::filesystem::path mRoot;
   std::filesystem::path mIndexFile;
   LibraryIndex mIndex;

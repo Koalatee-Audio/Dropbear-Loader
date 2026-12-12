@@ -849,9 +849,11 @@ taskbars. `WizardStyle=modern dynamic` makes the installer follow the Windows
 light/dark setting, which requires Inno Setup 6.6 or later. After a Release
 build, `scripts/package-installer.ps1` invokes Inno Setup (6.6+ or 7) and writes
 `build/installer/DropbearLoader-<version>-win-x64-setup.exe`. The installer lets
-the user choose the app folder, the VST3 folder and the shared data folder
-(default `Documents\Dropbear Loader`), and its uninstaller can optionally delete
-`%LOCALAPPDATA%\Dropbear Loader` (settings) and the default data folder.
+the user choose the app folder and the VST3 folder, and asks for the shared data
+folder (default `Documents\Dropbear Loader`) only when no `settings.json`
+exists yet. The uninstaller offers independent removal of settings, presets and
+the imported library, plus removing the data root itself when it is empty;
+everything is kept by default and during silent uninstalls.
 
 The repository URL is
 <https://github.com/Koalatee-Audio/Dropbear-Loader>. The project is released

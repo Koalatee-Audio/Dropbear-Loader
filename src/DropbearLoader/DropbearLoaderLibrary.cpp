@@ -157,7 +157,13 @@ void DropbearLoader::OpenLibrary()
   if (!mLibrarySession)
   {
     mLibrarySession = std::make_unique<LibrarySession>();
-    mLibrarySession->Load();
+
+    if (!mLibrarySession->Load())
+    {
+      mLibrarySession.reset();
+      ReportLoadError("Could not open the library", "The data folder is not available.");
+      return;
+    }
   }
 
   RefreshLibraryUi();
@@ -182,7 +188,13 @@ void DropbearLoader::OpenLibraryPicker(bool allowModels,
   if (!mLibrarySession)
   {
     mLibrarySession = std::make_unique<LibrarySession>();
-    mLibrarySession->Load();
+
+    if (!mLibrarySession->Load())
+    {
+      mLibrarySession.reset();
+      ReportLoadError("Could not open the library", "The data folder is not available.");
+      return;
+    }
   }
 
   mLibraryPopup->SetPickMode(
@@ -295,7 +307,7 @@ void DropbearLoader::ImportLibraryFiles(bool reverbIr)
     return;
 
 #if defined(_WIN32)
-  LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
+  const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
   const auto initialDir =
     settings.lastImportDir.empty() ? std::filesystem::path() : std::filesystem::u8path(settings.lastImportDir);
   const auto files = PromptForImportFiles(static_cast<HWND>(pGraphics->GetWindow()), initialDir);
@@ -305,8 +317,9 @@ void DropbearLoader::ImportLibraryFiles(bool reverbIr)
 
   if (!initialDir.empty() || files.front().has_parent_path())
   {
-    settings.lastImportDir = LibraryLocation::PathToUtf8(files.front().parent_path());
-    LibraryLocation::SaveSettings(settings);
+    const std::string importDir = LibraryLocation::PathToUtf8(files.front().parent_path());
+    LibraryLocation::UpdateSettings(
+      [&importDir](LibraryLocation::Settings& settings) { settings.lastImportDir = importDir; });
   }
 
   BeginLibraryImport(files, reverbIr);
@@ -365,9 +378,8 @@ void DropbearLoader::ImportLibraryFolderSources(const std::filesystem::path& fol
     return;
   }
 
-  LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
-  settings.lastImportDir = LibraryLocation::PathToUtf8(folder);
-  LibraryLocation::SaveSettings(settings);
+  LibraryLocation::UpdateSettings(
+    [&folder](LibraryLocation::Settings& settings) { settings.lastImportDir = LibraryLocation::PathToUtf8(folder); });
 
   BeginLibraryImport(sources, reverbIr);
 }

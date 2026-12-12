@@ -202,16 +202,49 @@ void TestLibraryLocation()
   CHECK(LibraryLocation::WriteSettingsFile(settingsFile, settings));
 
   LibraryLocation::Settings loaded;
-  CHECK(LibraryLocation::ReadSettingsFile(settingsFile, loaded));
+  CHECK(LibraryLocation::ReadSettingsFile(settingsFile, loaded) == LibraryLocation::ReadResult::Loaded);
   CHECK(loaded.dataRoot == settings.dataRoot);
   CHECK(loaded.lastImportDir == settings.lastImportDir);
 
-  // Missing and corrupt files fail without throwing.
+  // Missing and corrupt files are distinguished without throwing.
   LibraryLocation::Settings fallback;
-  CHECK(!LibraryLocation::ReadSettingsFile(directory.Path() / "missing.json", fallback));
+  CHECK(LibraryLocation::ReadSettingsFile(directory.Path() / "missing.json", fallback) ==
+        LibraryLocation::ReadResult::Missing);
 
   CHECK(WriteTextFile(settingsFile, "{ not json"));
-  CHECK(!LibraryLocation::ReadSettingsFile(settingsFile, fallback));
+  CHECK(LibraryLocation::ReadSettingsFile(settingsFile, fallback) ==
+        LibraryLocation::ReadResult::Unreadable);
+
+  // A routine update never overwrites an unreadable settings file.
+  CHECK(!LibraryLocation::UpdateSettingsFile(
+    settingsFile, LibraryLocation::Settings{},
+    [](LibraryLocation::Settings& current) { current.lastImportDir = "C:/Elsewhere"; }));
+  std::string untouched;
+  CHECK(LibraryLocation::ReadFileToString(settingsFile, untouched, LibraryLocation::kMaxSettingsBytes));
+  CHECK(untouched == "{ not json");
+
+  // Read-modify-write keeps the existing root and only changes the field.
+  CHECK(LibraryLocation::WriteSettingsFile(settingsFile, settings));
+  CHECK(LibraryLocation::UpdateSettingsFile(
+    settingsFile, LibraryLocation::Settings{},
+    [](LibraryLocation::Settings& current) { current.lastImportDir = "D:/New Imports"; }));
+  CHECK(LibraryLocation::ReadSettingsFile(settingsFile, loaded) == LibraryLocation::ReadResult::Loaded);
+  CHECK(loaded.dataRoot == settings.dataRoot);
+  CHECK(loaded.lastImportDir == "D:/New Imports");
+
+  // A missing file is seeded from the fallback root.
+  const auto freshFile = directory.Path() / "Fresh" / "settings.json";
+  const auto fallbackRoot = documents / "Dropbear Loader";
+  CHECK(LibraryLocation::UpdateSettingsFile(
+    freshFile, LibraryLocation::Settings{fallbackRoot, {}},
+    [](LibraryLocation::Settings& current) { current.lastImportDir = "E:/Captures"; }));
+  CHECK(LibraryLocation::ReadSettingsFile(freshFile, loaded) == LibraryLocation::ReadResult::Loaded);
+  CHECK(loaded.dataRoot == fallbackRoot);
+  CHECK(loaded.lastImportDir == "E:/Captures");
+
+  // Relative roots are rejected when loaded, falling back to the given root.
+  CHECK(LibraryLocation::WriteSettingsFile(settingsFile, LibraryLocation::Settings{"relative", {}}));
+  CHECK(LibraryLocation::LoadSettingsFrom(settingsFile, fallbackRoot).dataRoot == fallbackRoot);
 
   // Root validation.
   std::string reason;
