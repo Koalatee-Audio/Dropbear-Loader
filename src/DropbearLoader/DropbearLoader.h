@@ -434,6 +434,7 @@ private:
                          std::function<void(const std::string&)> onSelected,
                          std::function<void()> onBrowse);
   void PumpLibraryWorker();
+  void PollLibrarySearchEntry();
   void RefreshLibraryUi();
   void ImportLibraryFiles(bool reverbIr);
   void ImportLibraryFolder(bool reverbIr);

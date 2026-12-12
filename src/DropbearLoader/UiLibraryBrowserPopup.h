@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <set>
@@ -15,6 +16,7 @@
 
 #include "IconsFontaudio.h"
 #include "IconsFontRemix.h"
+#include "ITextEntryControl.h"
 #include "PresetList.h"
 #include "UiButtons.h"
 #include "UiModal.h"
@@ -84,6 +86,43 @@ public:
     SetDirty(false);
   }
 
+  /**
+   * Applies the search filter as the user types, when the in-graphics text
+   * entry is active (the platform entry exposes no live text). Called from
+   * OnIdle.
+   */
+  void PollSearchEntry()
+  {
+    if (IsHidden() || !mRenameHash.empty())
+      return;
+
+    IGraphics* pGraphics = GetUI();
+
+    if (pGraphics == nullptr)
+      return;
+
+    ITextEntryControl* entry = pGraphics->GetTextEntryControl();
+
+    if (entry == nullptr || !entry->EditInProgress())
+      return;
+
+    const int length = ITextEntryControl::GetLength(entry);
+    std::u16string text;
+    text.reserve(static_cast<std::size_t>(length));
+
+    for (int i = 0; i < length; i++)
+      text.push_back(ITextEntryControl::GetChar(entry, i));
+
+    std::string utf8 = Utf16ToUtf8(text);
+
+    if (utf8 != mSearch)
+    {
+      mSearch = std::move(utf8);
+      mFirst = 0;
+      RebuildVisible();
+    }
+  }
+
   void SetManageMode()
   {
     mMode = Mode::Manage;
@@ -135,7 +174,7 @@ public:
     DrawDropdown(g);
 
     const IText statusText(UiFont::kSmallLabel, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
-    g.DrawText(statusText, mStatus.c_str(), mStatusRect);
+    g.DrawText(statusText, FitPresetText(g, mStatus.c_str(), statusText, mStatusRect.W()).Get(), mStatusRect);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -367,7 +406,7 @@ private:
     }
   };
 
-  static constexpr int kRows = 28;
+  static constexpr int kRows = 29;
   static constexpr float kRowHeight = 22.f;
   static constexpr float kDropdownRowHeight = 20.f;
   static constexpr int kRenameEntryIndex = 1;
@@ -391,6 +430,53 @@ private:
   {
     std::replace(value.begin(), value.end(), '_', ' ');
     return value;
+  }
+
+  static std::string Utf16ToUtf8(const std::u16string& text)
+  {
+    std::string out;
+    out.reserve(text.size());
+
+    for (std::size_t i = 0; i < text.size(); i++)
+    {
+      std::uint32_t codePoint = text[i];
+
+      if (codePoint >= 0xD800 && codePoint <= 0xDBFF && i + 1 < text.size())
+      {
+        const std::uint32_t low = text[i + 1];
+
+        if (low >= 0xDC00 && low <= 0xDFFF)
+        {
+          codePoint = 0x10000 + ((codePoint - 0xD800) << 10) + (low - 0xDC00);
+          i++;
+        }
+      }
+
+      if (codePoint < 0x80)
+      {
+        out.push_back(static_cast<char>(codePoint));
+      }
+      else if (codePoint < 0x800)
+      {
+        out.push_back(static_cast<char>(0xC0 | (codePoint >> 6)));
+        out.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+      }
+      else if (codePoint < 0x10000)
+      {
+        out.push_back(static_cast<char>(0xE0 | (codePoint >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+      }
+      else
+      {
+        out.push_back(static_cast<char>(0xF0 | (codePoint >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((codePoint >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+      }
+    }
+
+    return out;
   }
 
   /** Five-point star: filled as pentagon + five triangles, or a line outline. */
@@ -455,7 +541,7 @@ private:
     if (value == "reverb")
       return "Reverb IRs";
     if (value == "fav")
-      return "Favourites";
+      return "Favorites";
     return "All";
   }
 
@@ -576,9 +662,6 @@ private:
 
     std::array<std::set<std::string>, kFilterGroupCount> available;
 
-    if (manage)
-      available[0] = {"nam", "cab", "reverb", "fav"};
-
     for (const auto& item : mItems)
     {
       if (!ItemAllowedByKindContext(item))
@@ -605,15 +688,33 @@ private:
     for (int i = 0; i < kFilterGroupCount; i++)
     {
       FilterGroupState& group = mFilterGroups[static_cast<std::size_t>(i)];
-      const bool applies = i == 0 ? manage : (i == 1 ? showInstrument : showModel);
+      const bool applies = i == 0 ? true : (i == 1 ? showInstrument : showModel);
 
       group.values.assign(available[static_cast<std::size_t>(i)].begin(),
                           available[static_cast<std::size_t>(i)].end());
 
+      if (i == 0)
+      {
+        // Fixed order: All, Favorites, NAM, Cab IRs, Reverb IRs. A picker only
+        // offers Favorites plus the type it is selecting.
+        if (manage)
+        {
+          group.values = {"fav", "nam", "cab", "reverb"};
+        }
+        else
+        {
+          group.values = {"fav"};
+
+          if (mAllowModels)
+            group.values.push_back("nam");
+          else if (mAllowIRs)
+            group.values.push_back(mReverbIRsOnly ? "reverb" : "cab");
+        }
+      }
+
       group.enabled = applies && (i == 0 || !group.values.empty());
-      // Manage mode keeps every chip visible (disabled when inapplicable) so
-      // the toolbar does not jump. Pick mode hides what cannot match.
-      group.visible = manage || group.enabled;
+      // Chips stay put; inapplicable ones are disabled rather than vanishing.
+      group.visible = true;
 
       for (auto it = group.selected.begin(); it != group.selected.end();)
       {
@@ -748,7 +849,7 @@ private:
     {
       mBarButtons[0]->SetLabel("IMPORT FILE(S)");
       mBarButtons[1]->SetLabel("IMPORT FOLDER");
-      mBarButtons[2]->SetLabel("BROWSE FILES...");
+      mBarButtons[2]->SetLabel("LOAD FILE");
       mBarButtons[3]->SetLabel("CANCEL");
       mBarButtons[3]->SetDisabled(false);
     }
@@ -773,8 +874,11 @@ private:
     const Item& item = *mVisible[static_cast<std::size_t>(index)];
     mRenameHash = hash;
 
-    const IText entryText(UiFont::kValue, kTextEntryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
-    pGraphics->CreateTextEntry(*this, entryText, ItemRowRect(row), item.name.c_str(), kRenameEntryIndex);
+    const IText entryText = WithTextEntryColors(
+      IText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle),
+      kPresetButtonOffColor, kPresetPrimaryTextColor);
+    pGraphics->CreateTextEntry(*this, entryText, InsetTextEntryRect(NameRectForRow(row), 12.f, 5.f),
+                               item.name.c_str(), kRenameEntryIndex);
   }
 
   void Build(const IRECT& panel)
@@ -791,7 +895,6 @@ private:
     mList = IRECT(left, listTop, right, listBottom);
 
     const IRECT barRow(left, listBottom + 10.f, right, listBottom + 34.f);
-    mStatusRect = IRECT(left, barRow.B + 4.f, right, barRow.B + 20.f);
 
     const IText buttonText(UiFont::kFlag, kPresetPrimaryTextColor, nullptr, EAlign::Center);
 
@@ -828,6 +931,7 @@ private:
       barWidth += width;
 
     barWidth += barGap * 3.f;
+    mStatusRect = IRECT(left, barRow.T, right - barWidth - 10.f, barRow.B);
 
     float x = right - barWidth;
 
@@ -932,6 +1036,16 @@ private:
     const IRECT cell = ItemRowRect(row);
     const float right = cell.R - 14.f;
     return IRECT(right - 18.f, cell.T + 3.f, right, cell.B - 3.f);
+  }
+
+  /** Name column, mirrored from DrawItemList for inline editing. */
+  IRECT NameRectForRow(int row) const
+  {
+    const IRECT cell = ItemRowRect(row);
+    const float contentRight = cell.R - 16.f;
+    const float actionsLeft = mMode == Mode::Manage ? FavouriteIconRect(row).L : contentRight;
+    const IRECT detail(actionsLeft - 300.f, cell.T, actionsLeft - 6.f, cell.B);
+    return IRECT(cell.L + 10.f, cell.T, detail.L - 6.f, cell.B);
   }
 
   RowPress RowHitAt(float x, float y) const
@@ -1056,12 +1170,6 @@ private:
 
         float nameLeft = cell.L + 10.f;
 
-        if (item.favourite)
-        {
-          g.FillCircle(kPrimaryAccentColor, cell.L + 5.f, cell.MH(), 2.5f);
-          nameLeft += 4.f;
-        }
-
         const float actionsLeft = mMode == Mode::Manage ? FavouriteIconRect(row).L : contentRight;
         const IRECT detail(actionsLeft - 300.f, cell.T, actionsLeft - 6.f, cell.B);
         const IRECT name(nameLeft, cell.T, detail.L - 6.f, cell.B);
@@ -1073,7 +1181,7 @@ private:
           const IColor iconColor = kPresetSecondaryTextColor;
 
           if (item.favourite)
-            DrawStar(g, FavouriteIconRect(row), true, kPrimaryAccentColor);
+            DrawStar(g, FavouriteIconRect(row), true, kPresetPrimaryTextColor);
           else
             DrawStar(g, FavouriteIconRect(row), false, iconColor);
 

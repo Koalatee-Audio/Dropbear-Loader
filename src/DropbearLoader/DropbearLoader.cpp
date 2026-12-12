@@ -1940,6 +1940,7 @@ void DropbearLoader::OnIdle()
 
   // Library imports/rescans finish off-thread; commit and refresh here.
   PumpLibraryWorker();
+  PollLibrarySearchEntry();
 
   // Slimming and label updates touch the DSP/UI only from the UI thread.
   if (mNeedsSlimUpdate.exchange(false))

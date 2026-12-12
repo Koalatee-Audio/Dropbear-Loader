@@ -219,6 +219,12 @@ void DropbearLoader::PumpLibraryWorker()
   mLibraryWasBusy = busyAfter;
 }
 
+void DropbearLoader::PollLibrarySearchEntry()
+{
+  if (mLibraryPopup != nullptr)
+    mLibraryPopup->PollSearchEntry();
+}
+
 void DropbearLoader::RefreshLibraryUi()
 {
   if (mLibrarySession == nullptr || mLibraryPopup == nullptr)
