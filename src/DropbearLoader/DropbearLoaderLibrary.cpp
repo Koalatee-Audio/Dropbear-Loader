@@ -26,38 +26,39 @@ namespace
 {
 std::string FormatItemDetail(const LibraryItem& item)
 {
+  std::string detail = item.kind == LibraryKind::Model
+                         ? "NAM"
+                         : (item.irRole == IrRole::Reverb ? "Reverb IR" : "Cab IR");
+
+  const auto append = [&detail](const std::string& value) {
+    if (value.empty())
+      return;
+
+    detail += " | ";
+    detail += value;
+  };
+
   if (item.kind == LibraryKind::Model)
   {
-    std::string detail;
-
-    const auto append = [&detail](const std::string& value) {
-      if (value.empty())
-        return;
-
-      if (!detail.empty())
-        detail += " | ";
-
-      detail += value;
-    };
-
     append(item.modelType);
     append(item.instrument);
     append(item.gearType);
     append(item.toneType);
-    return detail.empty() ? "NAM" : detail;
   }
+  else
+  {
+    if (item.sampleRate > 0.0)
+      append(std::to_string(static_cast<int>(std::lround(item.sampleRate / 1000.0))) + "k");
 
-  std::string detail = item.irRole == IrRole::Reverb ? "Reverb WAV" : "Cab WAV";
+    if (item.channels == 1)
+      append("mono");
+    else if (item.channels == 2)
+      append("stereo");
+    else if (item.channels > 2)
+      append(std::to_string(item.channels) + "ch");
 
-  if (item.sampleRate > 0.0)
-    detail += " " + std::to_string(static_cast<int>(std::lround(item.sampleRate / 1000.0))) + "k";
-
-  if (item.channels == 1)
-    detail += " mono";
-  else if (item.channels == 2)
-    detail += " stereo";
-  else if (item.channels > 2)
-    detail += " " + std::to_string(item.channels) + "ch";
+    append(item.instrument);
+  }
 
   return detail;
 }
@@ -207,6 +208,9 @@ void DropbearLoader::PumpLibraryWorker()
   const bool busyBefore = mLibrarySession->Busy();
   const bool changed = mLibrarySession->Pump();
   const bool busyAfter = mLibrarySession->Busy();
+
+  if (changed)
+    mNeedsLabelUpdate.store(true);
 
   // Refresh while a job runs (progress), once when it ends, and on index edits.
   if (changed || busyBefore || busyAfter || mLibraryWasBusy != busyAfter)
@@ -489,6 +493,7 @@ void DropbearLoader::ChooseLibraryFolderAt(const std::filesystem::path& root)
         }
 
         RefreshLibraryUi();
+        mNeedsLabelUpdate.store(true);
         mNeedsPresetUiUpdate.store(true, std::memory_order_release);
       });
     });
@@ -497,13 +502,31 @@ void DropbearLoader::ChooseLibraryFolderAt(const std::filesystem::path& root)
 void DropbearLoader::RenameLibraryItem(const std::string& hash, const std::string& displayName)
 {
   if (mLibrarySession != nullptr && mLibrarySession->Rename(hash, displayName))
+  {
+    // Slot labels show the library display name, so they must refresh too.
+    mNeedsLabelUpdate.store(true);
     RefreshLibraryUi();
+  }
 }
 
 void DropbearLoader::ToggleLibraryFavourite(const std::string& hash)
 {
   if (mLibrarySession != nullptr && mLibrarySession->ToggleFavourite(hash))
     RefreshLibraryUi();
+}
+
+void DropbearLoader::SaveLibraryDetails(const std::string& hash,
+                                        const std::string& instrument,
+                                        const std::string& modelType,
+                                        const std::string& gear,
+                                        const std::string& tone,
+                                        const std::string& role)
+{
+  SetLibraryInstrument(hash, instrument);
+  SetLibraryModelType(hash, modelType);
+  SetLibraryGear(hash, gear);
+  SetLibraryTone(hash, tone);
+  SetLibraryIrRole(hash, role == "Reverb" ? "Reverb" : "Cab");
 }
 
 void DropbearLoader::OpenLibraryDetails(const std::string& hash)

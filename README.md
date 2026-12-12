@@ -207,7 +207,8 @@ The library keeps NAM models and IR WAVs in one place, so the load buttons can s
   - **RESCAN** if files were added or removed on disk; **CANCEL** stops a running job.
   - **SET FOLDER** to change the shared data folder.
   - Select an entry and **RENAME**, **FAV** (favourite), **DETAILS** (edit every tag), **REVEAL** it in Explorer, or **DELETE** it.
-- The filter chips beside the search cover kind, instrument, model type, gear type and tone type; the search field filters by name. Gear and tone tags are read from NAM metadata when the file provides them.
+- The filter chips beside the search cover kind, instrument, model type, gear type and tone type; the search field filters by name. Kind is a single choice, and filters that cannot match it (for example tone on a cab IR) are disabled. Gear and tone tags are read from NAM metadata when the file provides them.
+- **DETAILS** edits every tag with option lists (including `(none)` to clear one) and applies them with **Save**. Rows show `NAM`, `Cab IR` or `Reverb IR` plus their tags, and the star marks favourites.
 - Every NAM or IR load button opens the same list filtered to the right type. **BROWSE FILES...** still loads a file without importing it.
 - Imported files are copied into the library and deduplicated by content. The same file is never stored twice. Cabinet IRs and reverb IRs live in separate folders.
 - Presets and library files share one data folder: `Documents\Dropbear Loader` by default on Windows. The installer asks for a location, and **SET FOLDER** changes it later.

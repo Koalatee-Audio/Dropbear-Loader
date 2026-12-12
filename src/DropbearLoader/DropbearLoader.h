@@ -457,6 +457,12 @@ private:
   void SetLibraryGear(const std::string& hash, const std::string& value);
   void SetLibraryTone(const std::string& hash, const std::string& value);
   void SetLibraryIrRole(const std::string& hash, const std::string& value);
+  void SaveLibraryDetails(const std::string& hash,
+                          const std::string& instrument,
+                          const std::string& modelType,
+                          const std::string& gear,
+                          const std::string& tone,
+                          const std::string& role);
   void DeleteLibraryItem(const std::string& hash);
   /**
    * Content-hash resolution for preset save/restore. The snapshot is a copy of

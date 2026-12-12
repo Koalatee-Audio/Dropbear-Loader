@@ -1276,16 +1276,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
                         rects.bounds.MW() + 360.f, rects.bounds.MH() + 260.f);
 
       LibraryDetailsPopupControl::Actions actions;
-      actions.onChanged = [this](const std::string& hash, LibraryDetailsPopupControl::Field field,
-                                 const std::string& value) {
-        switch (field)
-        {
-          case LibraryDetailsPopupControl::Field::Instrument: SetLibraryInstrument(hash, value); break;
-          case LibraryDetailsPopupControl::Field::ModelType: SetLibraryModelType(hash, value); break;
-          case LibraryDetailsPopupControl::Field::Gear: SetLibraryGear(hash, value); break;
-          case LibraryDetailsPopupControl::Field::Tone: SetLibraryTone(hash, value); break;
-          case LibraryDetailsPopupControl::Field::Role: SetLibraryIrRole(hash, value); break;
-        }
+      actions.onSave = [this](const std::string& hash, const LibraryDetailsPopupControl::Values& values) {
+        SaveLibraryDetails(hash, values.instrument, values.modelType, values.gear, values.tone, values.role);
       };
 
       actions.onImport = [this](const LibraryDetailsPopupControl::Values& values, bool reverbIr) {

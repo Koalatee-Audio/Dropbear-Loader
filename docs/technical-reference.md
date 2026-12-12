@@ -196,13 +196,16 @@ library so they are easy to find and can travel with presets.
   commits finished items from `OnIdle()`; the audio thread is never involved.
 - **Browser**: opened from the header **LIBRARY** button and sized to most of
   the editor. A search field and filter chips cover kind/favourites,
-  instrument, model type, gear type and tone type. Actions: Import Files,
-  Import Folder, Rescan/Cancel, Set Folder, Rename, Favourite, Details, Reveal
-  and Delete. Deleting warns that presets may reference the file.
+  instrument, model type, gear type and tone type; the kind filter is a single
+  choice and the other filters are disabled when they cannot match it. Actions:
+  Import File(s), Import Folder, Rescan/Refresh, Change Library Folder, Rename,
+  Favourite, Details, and Delete (row icons). Deleting warns that presets may
+  reference the file.
 - **Details editor**: a separate modal with one option list per field
   (instrument, model type, gear, tone, IR role, each with a `(none)` entry).
   It is type-aware (models get the amp fields, cab IRs get instrument + role,
-  reverb IRs get role) and is reused as the pre-import tag editor.
+  reverb IRs get role) and is reused as the pre-import tag editor. Edits are
+  staged and applied with **Save**.
 - **Pick mode**: the NAM, IR A/B, reverb IR and IR Reverb pedal load buttons open
   the same browser filtered to the right file type and IR role. Choosing a row
   returns the absolute path to the existing staging function; **BROWSE FILES...**

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <set>
@@ -161,6 +162,7 @@ public:
       if (rect.Contains(x, y))
       {
         const int row = static_cast<int>((y - (rect.T + 5.f)) / kDropdownRowHeight);
+        const bool kindGroup = mOpenDropdown == 0;
 
         if (row == 0)
         {
@@ -170,13 +172,23 @@ public:
         {
           const std::string& value = group.values[static_cast<std::size_t>(row - 1)];
 
-          if (group.selected.count(value) != 0)
+          if (kindGroup)
+          {
+            // Kind is a single choice: one click selects it and closes.
+            group.selected = {value};
+            mOpenDropdown = -1;
+          }
+          else if (group.selected.count(value) != 0)
+          {
             group.selected.erase(value);
+          }
           else
+          {
             group.selected.insert(value);
+          }
         }
 
-        RefreshFilterLabels();
+        UpdateFilterGroups();
         RebuildVisible();
         SetDirty(false);
         return;
@@ -328,6 +340,7 @@ private:
     ActionButtonControl* button = nullptr;
     IRECT buttonRect;
     bool visible = true;
+    bool enabled = true;
   };
 
   enum class RowAction
@@ -378,6 +391,59 @@ private:
   {
     std::replace(value.begin(), value.end(), '_', ' ');
     return value;
+  }
+
+  /** Five-point star: filled as pentagon + five triangles, or a line outline. */
+  static void DrawStar(IGraphics& g, const IRECT& rect, bool filled, const IColor& color)
+  {
+    constexpr float kPi = 3.14159265f;
+    const float cx = rect.MW();
+    const float cy = rect.MH();
+    const float outer = std::min(rect.W(), rect.H()) * 0.45f;
+    const float inner = outer * 0.45f;
+
+    float xs[10];
+    float ys[10];
+
+    for (int i = 0; i < 10; i++)
+    {
+      const float angle = -kPi / 2.f + static_cast<float>(i) * kPi / 5.f;
+      const float radius = (i % 2 == 0) ? outer : inner;
+      xs[i] = cx + std::cos(angle) * radius;
+      ys[i] = cy + std::sin(angle) * radius;
+    }
+
+    if (filled)
+    {
+      float ix[5];
+      float iy[5];
+
+      for (int i = 0; i < 5; i++)
+      {
+        ix[i] = xs[(i * 2 + 1) % 10];
+        iy[i] = ys[(i * 2 + 1) % 10];
+      }
+
+      g.FillConvexPolygon(color, ix, iy, 5);
+
+      for (int i = 0; i < 5; i++)
+      {
+        const int outerIndex = i * 2;
+        const int innerA = (outerIndex + 9) % 10;
+        const int innerB = (outerIndex + 1) % 10;
+        float tx[3] = {xs[outerIndex], xs[innerA], xs[innerB]};
+        float ty[3] = {ys[outerIndex], ys[innerA], ys[innerB]};
+        g.FillConvexPolygon(color, tx, ty, 3);
+      }
+    }
+    else
+    {
+      for (int i = 0; i < 10; i++)
+      {
+        const int next = (i + 1) % 10;
+        g.DrawLine(color, xs[i], ys[i], xs[next], ys[next], nullptr, 1.2f);
+      }
+    }
   }
 
   static std::string KindLabel(const std::string& value)
@@ -440,24 +506,82 @@ private:
     return true;
   }
 
+  std::string SelectedKind() const
+  {
+    const auto& selected = mFilterGroups[0].selected;
+    return selected.empty() ? std::string() : *selected.begin();
+  }
+
+  bool ItemAllowedByKindContext(const Item& item) const
+  {
+    if (!ItemAllowedByPicker(item))
+      return false;
+
+    const std::string kind = SelectedKind();
+
+    if (kind == "nam" && !item.isModel)
+      return false;
+
+    if (kind == "cab" && (item.isModel || item.isReverbIr))
+      return false;
+
+    if (kind == "reverb" && (item.isModel || !item.isReverbIr))
+      return false;
+
+    return true;
+  }
+
   void UpdateFilterGroups()
   {
     const bool manage = mMode == Mode::Manage;
 
-    // Which groups make sense for the current context? In pick mode the main
-    // UI already decided the kind/role, so unrelated filters are hidden.
-    const bool showKind = manage;
-    const bool showInstrument = manage || (mAllowIRs && !mReverbIRsOnly) || mAllowModels;
-    const bool showModel = manage || mAllowModels;
+    // Kind context. In manage mode the single Kind selection decides which
+    // tag filters make sense; in pick mode the main UI already did that.
+    bool contextModel = mAllowModels;
+    bool contextCab = mAllowIRs && !mReverbIRsOnly;
+    bool contextReverb = mAllowIRs && mReverbIRsOnly;
+
+    if (manage)
+    {
+      const std::string kind = SelectedKind();
+
+      if (kind == "nam")
+      {
+        contextModel = true;
+        contextCab = false;
+        contextReverb = false;
+      }
+      else if (kind == "cab")
+      {
+        contextModel = false;
+        contextCab = true;
+        contextReverb = false;
+      }
+      else if (kind == "reverb")
+      {
+        contextModel = false;
+        contextCab = false;
+        contextReverb = true;
+      }
+      else
+      {
+        contextModel = true;
+        contextCab = true;
+        contextReverb = true;
+      }
+    }
+
+    const bool showInstrument = contextModel || contextCab;
+    const bool showModel = contextModel;
 
     std::array<std::set<std::string>, kFilterGroupCount> available;
 
-    if (showKind)
+    if (manage)
       available[0] = {"nam", "cab", "reverb", "fav"};
 
     for (const auto& item : mItems)
     {
-      if (!ItemAllowedByPicker(item))
+      if (!ItemAllowedByKindContext(item))
         continue;
 
       if (showInstrument && !item.instrument.empty())
@@ -476,28 +600,35 @@ private:
       }
     }
 
+    (void)contextReverb;
+
     for (int i = 0; i < kFilterGroupCount; i++)
     {
       FilterGroupState& group = mFilterGroups[static_cast<std::size_t>(i)];
-      const bool contextVisible = i == 0 ? showKind : (i == 1 ? showInstrument : showModel);
+      const bool applies = i == 0 ? manage : (i == 1 ? showInstrument : showModel);
 
       group.values.assign(available[static_cast<std::size_t>(i)].begin(),
                           available[static_cast<std::size_t>(i)].end());
-      group.visible = contextVisible && (i == 0 || !group.values.empty());
+
+      group.enabled = applies && (i == 0 || !group.values.empty());
+      // Manage mode keeps every chip visible (disabled when inapplicable) so
+      // the toolbar does not jump. Pick mode hides what cannot match.
+      group.visible = manage || group.enabled;
 
       for (auto it = group.selected.begin(); it != group.selected.end();)
       {
-        if (std::find(group.values.begin(), group.values.end(), *it) == group.values.end())
+        if (!group.enabled ||
+            std::find(group.values.begin(), group.values.end(), *it) == group.values.end())
           it = group.selected.erase(it);
         else
           ++it;
       }
 
-      if (!group.visible)
-        group.selected.clear();
-
       if (group.button != nullptr)
+      {
         group.button->Hide(!group.visible);
+        group.button->SetDisabled(!group.enabled);
+      }
     }
 
     if (mOpenDropdown >= 0 && !mFilterGroups[static_cast<std::size_t>(mOpenDropdown)].visible)
@@ -871,7 +1002,15 @@ private:
 
       const IRECT box(cell.L + 8.f, cell.MH() - 5.f, cell.L + 18.f, cell.MH() + 5.f);
 
-      if (checked)
+      if (mOpenDropdown == 0)
+      {
+        // Kind is a single choice, so draw a radio instead of a checkbox.
+        g.DrawCircle(kPresetSecondaryTextColor, box.MW(), box.MH(), 5.f, nullptr, 1.f);
+
+        if (checked)
+          g.FillCircle(kPrimaryAccentColor, box.MW(), box.MH(), 2.5f);
+      }
+      else if (checked)
       {
         g.FillRoundRect(kPrimaryAccentColor, box, 2.f);
         g.DrawLine(COLOR_WHITE, box.L + 2.f, box.MH(), box.MW() - 1.f, box.B - 2.f, nullptr, 1.5f);
@@ -934,9 +1073,9 @@ private:
           const IColor iconColor = kPresetSecondaryTextColor;
 
           if (item.favourite)
-            g.FillCircle(kPrimaryAccentColor, FavouriteIconRect(row).MW(), FavouriteIconRect(row).MH(), 5.f);
+            DrawStar(g, FavouriteIconRect(row), true, kPrimaryAccentColor);
           else
-            g.DrawCircle(iconColor, FavouriteIconRect(row).MW(), FavouriteIconRect(row).MH(), 5.f, nullptr, 1.f);
+            DrawStar(g, FavouriteIconRect(row), false, iconColor);
 
           PresetIconButtonControl::DrawIcon(g, PresetIcon::Rename, RenameIconRect(row), iconColor);
           PresetIconButtonControl::DrawIcon(g, PresetIcon::Settings, DetailsIconRect(row), iconColor);

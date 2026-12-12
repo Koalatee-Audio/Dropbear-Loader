@@ -35,8 +35,8 @@ public:
 
   struct Actions
   {
-    /** Edit mode: one tag changed on an existing item. */
-    std::function<void(const std::string& hash, Field field, const std::string& value)> onChanged;
+    /** Edit mode: apply the edited values to an existing item. */
+    std::function<void(const std::string& hash, const Values& values)> onSave;
     /** Import mode: the user confirmed the defaults for the pending files. */
     std::function<void(const Values& values, bool reverbIr)> onImport;
   };
@@ -89,7 +89,7 @@ public:
 
     const IText hint(UiFont::kFlag, kPresetSecondaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
     g.DrawText(hint, mMode == Mode::Import ? "Defaults for the files being imported"
-                                          : "Click a field, then an option. (none) clears it.",
+                                          : "Click a field, then an option. Save applies the changes.",
                IRECT(mFieldList.L, mFieldList.T - 20.f, mFieldList.R, mFieldList.T));
 
     DrawFields(g);
@@ -154,14 +154,15 @@ public:
 
       const std::string value = options[static_cast<std::size_t>(option)].second;
       std::string& target = *mFields[static_cast<std::size_t>(mSelectedField)].value;
-      const std::string old = target;
       target = value;
 
-      if (mMode == Mode::Edit && mActions.onChanged && old != value)
-        mActions.onChanged(mHash, SelectedField(), value);
-
       if (SelectedField() == Field::Role && mMode == Mode::Edit)
-        BuildFields(); // cab vs reverb changes which fields apply
+      {
+        // Cab vs reverb changes which fields apply; keep the selected row.
+        const int keep = mSelectedField;
+        BuildFields();
+        mSelectedField = std::min(keep, static_cast<int>(mFields.size()) - 1);
+      }
 
       SetDirty(false);
     }
@@ -264,14 +265,14 @@ private:
 
   void UpdateFooter()
   {
-    if (mImportButton != nullptr)
-      mImportButton->Hide(mMode != Mode::Import);
+    if (mPrimaryButton != nullptr)
+    {
+      mPrimaryButton->SetLabel(mMode == Mode::Import ? "IMPORT" : "SAVE");
+      mPrimaryButton->Hide(false);
+    }
 
     if (mCancelButton != nullptr)
-      mCancelButton->Hide(mMode != Mode::Import);
-
-    if (mCloseButton != nullptr)
-      mCloseButton->Hide(mMode != Mode::Edit);
+      mCancelButton->Hide(false);
 
     SetDirty(false);
   }
@@ -288,26 +289,28 @@ private:
     const IRECT footer(left, panel.B - 46.f, right, panel.B - 18.f);
     const IText buttonText(UiFont::kFlag, kPresetPrimaryTextColor, nullptr, EAlign::Center);
 
-    mImportButton = new ActionButtonControl(
+    mPrimaryButton = new ActionButtonControl(
       IRECT(footer.R - 100.f, footer.T, footer.R, footer.B),
       [this](IControl*) {
-        if (mActions.onImport)
+        if (mMode == Mode::Edit)
+        {
+          if (mActions.onSave)
+            mActions.onSave(mHash, mValues);
+        }
+        else if (mActions.onImport)
+        {
           mActions.onImport(mValues, mValues.role == "Reverb");
+        }
 
         Hide(true);
       },
-      "IMPORT", kPrimaryAccentColor, buttonText);
-    AddChildControl(mImportButton);
+      "SAVE", kPrimaryAccentColor, buttonText);
+    AddChildControl(mPrimaryButton);
 
     mCancelButton = new ActionButtonControl(
       IRECT(footer.R - 208.f, footer.T, footer.R - 108.f, footer.B), [this](IControl*) { Hide(true); },
       "CANCEL", kPresetButtonOffColor, buttonText);
     AddChildControl(mCancelButton);
-
-    mCloseButton = new ActionButtonControl(
-      IRECT(footer.R - 100.f, footer.T, footer.R, footer.B), [this](IControl*) { Hide(true); }, "CLOSE",
-      kPresetButtonOffColor, buttonText);
-    AddChildControl(mCloseButton);
 
     AddChildControl(new ActionButtonControl(CloseButtonRect(), [this](IControl*) { Hide(true); },
                                             ICON_RI_CLOSE_FILL, kPresetButtonOffColor, kPresetCloseIconText,
@@ -391,9 +394,8 @@ private:
   Actions mActions;
   std::vector<FieldRow> mFields;
   Values mValues;
-  ActionButtonControl* mImportButton = nullptr;
+  ActionButtonControl* mPrimaryButton = nullptr;
   ActionButtonControl* mCancelButton = nullptr;
-  ActionButtonControl* mCloseButton = nullptr;
   Mode mMode = Mode::Edit;
   std::string mHash;
   std::string mTitle = "ITEM DETAILS";
