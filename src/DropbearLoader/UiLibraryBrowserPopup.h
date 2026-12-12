@@ -86,6 +86,14 @@ public:
     SetDirty(false);
   }
 
+  void Hide(bool hide) override
+  {
+    if (hide)
+      mOpenDropdown = -1;
+
+    ModalPopupControl::Hide(hide);
+  }
+
   /**
    * Applies the search filter as the user types, when the in-graphics text
    * entry is active (the platform entry exposes no live text). Called from
@@ -93,7 +101,7 @@ public:
    */
   void PollSearchEntry()
   {
-    if (IsHidden() || !mRenameHash.empty())
+    if (IsHidden())
       return;
 
     IGraphics* pGraphics = GetUI();
@@ -104,7 +112,20 @@ public:
     ITextEntryControl* entry = pGraphics->GetTextEntryControl();
 
     if (entry == nullptr || !entry->EditInProgress())
+    {
+      // A cancelled rename leaves no stale gate behind.
+      mRenameHash.clear();
       return;
+    }
+
+    // Only the search field drives live filtering; the rename entry lives in
+    // the list and must not be mistaken for it.
+    const IRECT entryBounds = entry->GetRECT();
+
+    if (!mSearchRect.Contains(entryBounds.MW(), entryBounds.MH()))
+      return;
+
+    mRenameHash.clear();
 
     const int length = ITextEntryControl::GetLength(entry);
     std::u16string text;
@@ -118,6 +139,11 @@ public:
     if (utf8 != mSearch)
     {
       mSearch = std::move(utf8);
+
+      if (mSearchEntry != nullptr)
+        mSearchEntry->SetText(mSearch.c_str());
+
+      mOpenDropdown = -1;
       mFirst = 0;
       RebuildVisible();
     }
@@ -155,6 +181,12 @@ public:
     // A filter from the previous view must never hide the files this picker
     // exists to show.
     mSearch.clear();
+
+    if (mSearchEntry != nullptr)
+      mSearchEntry->SetText("");
+
+    mOpenDropdown = -1;
+
     for (auto& group : mFilterGroups)
       group.selected.clear();
 
@@ -874,10 +906,12 @@ private:
     const Item& item = *mVisible[static_cast<std::size_t>(index)];
     mRenameHash = hash;
 
+    const bool selected = hash == mSelectedHash;
+    const IColor entryBackground = selected ? IColor(255, 34, 46, 62) : kPresetButtonOffColor;
     const IText entryText = WithTextEntryColors(
       IText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle),
-      kPresetButtonOffColor, kPresetPrimaryTextColor);
-    pGraphics->CreateTextEntry(*this, entryText, InsetTextEntryRect(NameRectForRow(row), 12.f, 5.f),
+      entryBackground, kPresetPrimaryTextColor);
+    pGraphics->CreateTextEntry(*this, entryText, InsetTextEntryRect(NameRectForRow(row), 2.f, 3.f),
                                item.name.c_str(), kRenameEntryIndex);
   }
 
@@ -942,16 +976,20 @@ private:
     }
 
     mBarButtons[0]->SetActionFunction([this](IControl*) {
+      mOpenDropdown = -1;
       if (mActions.onImportFiles)
         mActions.onImportFiles(mMode == Mode::Pick && mIrRoleFiltered && mReverbIRsOnly);
     });
 
     mBarButtons[1]->SetActionFunction([this](IControl*) {
+      mOpenDropdown = -1;
       if (mActions.onImportFolder)
         mActions.onImportFolder(mMode == Mode::Pick && mIrRoleFiltered && mReverbIRsOnly);
     });
 
     mBarButtons[2]->SetActionFunction([this](IControl*) {
+      mOpenDropdown = -1;
+
       if (mMode == Mode::Pick)
       {
         if (mBrowseHandler)
@@ -964,6 +1002,8 @@ private:
     });
 
     mBarButtons[3]->SetActionFunction([this](IControl*) {
+      mOpenDropdown = -1;
+
       if (mMode == Mode::Pick)
       {
         Hide(true);
@@ -979,14 +1019,16 @@ private:
       }
     });
 
-    AddChildControl(new PresetTextEntryControl(
+    mSearchEntry = new PresetTextEntryControl(
       mSearchRect, "", "Search name...",
       IText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near),
       [this](const char* text) {
         mSearch = text != nullptr ? text : "";
+        mOpenDropdown = -1;
         mFirst = 0;
         RebuildVisible();
-      }));
+      });
+    AddChildControl(mSearchEntry);
 
     AddChildControl(new ActionButtonControl(CloseButtonRect(), [this](IControl*) { Hide(true); },
                                             ICON_RI_CLOSE_FILL, kPresetButtonOffColor, kPresetCloseIconText,
@@ -1173,7 +1215,8 @@ private:
         const float actionsLeft = mMode == Mode::Manage ? FavouriteIconRect(row).L : contentRight;
         const IRECT detail(actionsLeft - 300.f, cell.T, actionsLeft - 6.f, cell.B);
         const IRECT name(nameLeft, cell.T, detail.L - 6.f, cell.B);
-        g.DrawText(rowText, FitPresetText(g, item.name.c_str(), rowText, name.W()).Get(), name);
+        if (item.hash != mRenameHash)
+          g.DrawText(rowText, FitPresetText(g, item.name.c_str(), rowText, name.W()).Get(), name);
         g.DrawText(detailText, FitPresetText(g, item.detail.c_str(), detailText, detail.W()).Get(), detail);
 
         if (mMode == Mode::Manage)
@@ -1201,6 +1244,7 @@ private:
   Actions mActions;
   std::vector<Item> mItems;
   std::vector<const Item*> mVisible;
+  PresetTextEntryControl* mSearchEntry = nullptr;
   ActionButtonControl* mBarButtons[4] = {nullptr, nullptr, nullptr, nullptr};
   std::function<void(const std::string&)> mPickHandler;
   std::function<void()> mBrowseHandler;
