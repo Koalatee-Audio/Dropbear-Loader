@@ -438,6 +438,8 @@ private:
   void PumpLibraryWorker();
   void PollLibrarySearchEntry();
   void RefreshLibraryUi();
+  void RefreshLibraryItems();
+  void RefreshLibraryProgress();
   void ImportLibraryFiles(bool reverbIr);
   void ImportLibraryFolder(bool reverbIr);
   void ImportLibraryFolderSources(const std::filesystem::path& folder, bool reverbIr);
@@ -455,11 +457,6 @@ private:
   void RenameLibraryItem(const std::string& hash, const std::string& displayName);
   void ToggleLibraryFavourite(const std::string& hash);
   void OpenLibraryDetails(const std::string& hash);
-  void SetLibraryInstrument(const std::string& hash, const std::string& value);
-  void SetLibraryModelType(const std::string& hash, const std::string& value);
-  void SetLibraryGear(const std::string& hash, const std::string& value);
-  void SetLibraryTone(const std::string& hash, const std::string& value);
-  void SetLibraryIrRole(const std::string& hash, const std::string& value);
   void SaveLibraryDetails(const std::string& hash,
                           const std::string& instrument,
                           const std::string& modelType,

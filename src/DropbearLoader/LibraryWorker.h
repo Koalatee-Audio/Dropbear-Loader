@@ -237,9 +237,14 @@ private:
       else
       {
         LibraryIndex rebuilt = std::move(rescanRequest.current);
+        const auto progress = [this](std::size_t done, std::size_t total) {
+          mFilesDone.store(done, std::memory_order_relaxed);
+          mFilesTotal.store(total, std::memory_order_relaxed);
+        };
+
         rebuilt.RebuildFromFiles(rescanRequest.dataRoot, [this](const std::filesystem::path& path) {
           return LibraryManager::HashFile(path, &mCancel);
-        });
+        }, progress);
 
         // A cancelled scan is partial: discard it instead of dropping entries.
         if (!mCancel.load(std::memory_order_acquire))

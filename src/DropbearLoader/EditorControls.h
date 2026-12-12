@@ -117,5 +117,7 @@ struct EditorControls
   std::vector<std::filesystem::path> mPendingLibraryImport;
   // UI-only: the library popup shows live progress only across a busy edge.
   bool mLibraryWasBusy = false;
+  // Throttles progress-only refreshes while an import/rescan runs.
+  std::chrono::steady_clock::time_point mLibraryProgressStamp{};
 };
 

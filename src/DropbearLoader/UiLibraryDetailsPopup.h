@@ -147,7 +147,7 @@ public:
 
     if (option >= 0 && OptionRowAt(x, y) == option)
     {
-      const auto options = OptionsFor(SelectedField());
+      const auto& options = OptionsFor(SelectedField());
 
       if (option >= static_cast<int>(options.size()))
         return;
@@ -192,26 +192,32 @@ private:
 
   static constexpr float kRowHeight = 24.f;
 
-  static std::vector<std::pair<std::string, std::string>> OptionsFor(Field field)
+  using Options = std::vector<std::pair<std::string, std::string>>;
+
+  static const Options& OptionsFor(Field field)
   {
+    static const Options kInstrument = {
+      {"(none)", ""}, {"Guitar", "Guitar"}, {"Bass", "Bass"}, {"Both", "Both"}, {"Other", "Other"}};
+    static const Options kModelType = {{"(none)", ""}, {"Head", "Head"}, {"Full Rig", "Full Rig"}};
+    static const Options kGear = {{"(none)", ""},           {"Amp", "amp"},       {"Pedal", "pedal"},
+                                  {"Pedal + Amp", "pedal_amp"}, {"Amp + Cab", "amp_cab"},
+                                  {"Amp + Pedal + Cab", "amp_pedal_cab"}, {"Preamp", "preamp"},
+                                  {"Studio", "studio"}};
+    static const Options kTone = {{"(none)", ""},      {"Clean", "clean"}, {"Overdrive", "overdrive"},
+                                  {"Crunch", "crunch"}, {"Hi Gain", "hi_gain"}, {"Fuzz", "fuzz"}};
+    static const Options kRole = {{"Cab IR", "Cab"}, {"Reverb IR", "Reverb"}};
+    static const Options kEmpty;
+
     switch (field)
     {
-      case Field::Instrument:
-        return {{"(none)", ""}, {"Guitar", "Guitar"}, {"Bass", "Bass"}, {"Both", "Both"}, {"Other", "Other"}};
-      case Field::ModelType:
-        return {{"(none)", ""}, {"Head", "Head"}, {"Full Rig", "Full Rig"}};
-      case Field::Gear:
-        return {{"(none)", ""},           {"Amp", "amp"},       {"Pedal", "pedal"}, {"Pedal + Amp", "pedal_amp"},
-                {"Amp + Cab", "amp_cab"}, {"Amp + Pedal + Cab", "amp_pedal_cab"}, {"Preamp", "preamp"},
-                {"Studio", "studio"}};
-      case Field::Tone:
-        return {{"(none)", ""}, {"Clean", "clean"}, {"Overdrive", "overdrive"}, {"Crunch", "crunch"},
-                {"Hi Gain", "hi_gain"}, {"Fuzz", "fuzz"}};
-      case Field::Role:
-        return {{"Cab IR", "Cab"}, {"Reverb IR", "Reverb"}};
+      case Field::Instrument: return kInstrument;
+      case Field::ModelType: return kModelType;
+      case Field::Gear: return kGear;
+      case Field::Tone: return kTone;
+      case Field::Role: return kRole;
     }
 
-    return {};
+    return kEmpty;
   }
 
   static const char* FieldLabel(Field field)
@@ -374,7 +380,7 @@ private:
       return;
 
     const IText optionText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle);
-    const auto options = OptionsFor(SelectedField());
+    const auto& options = OptionsFor(SelectedField());
     const std::string& current = *mFields[static_cast<std::size_t>(mSelectedField)].value;
 
     for (int i = 0; i < static_cast<int>(options.size()); i++)

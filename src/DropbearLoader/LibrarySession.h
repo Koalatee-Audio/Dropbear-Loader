@@ -307,42 +307,37 @@ public:
       return false;
 
     LibraryItem updated = *item;
-    updated.irRole = role;
-    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
 
-    const auto folder = mRoot / (role == IrRole::Reverb ? "Reverb IRs" : "Cab IRs");
-
-    if (!LibraryLocation::EnsureDirectory(folder))
+    if (!MoveIrFile(updated, role))
       return false;
 
-    const auto target = folder / item->path.filename();
+    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
+    const bool changed = mIndex.Replace(updated);
 
-    if (!LibraryIndexDetail::PathsEqual(item->path, target))
-    {
-      std::error_code error;
+    if (changed)
+      Save();
 
-      if (std::filesystem::exists(target, error) && !error)
-      {
-        // The name carries only a 64-bit prefix: verify the full content
-        // before deleting the source as a duplicate.
-        if (LibraryManager::HashFile(target) != item->hash)
-          return false;
+    return changed;
+  }
 
-        std::filesystem::remove(item->path, error);
+  /** Applies every editable tag and the IR role in one index write. */
+  bool UpdateTags(const std::string& hash, const LibraryImportTags& tags, IrRole role)
+  {
+    const LibraryItem* item = mIndex.FindByHash(hash);
 
-        if (error)
-          return false;
-      }
-      else
-      {
-        std::filesystem::rename(item->path, target, error);
+    if (item == nullptr)
+      return false;
 
-        if (error)
-          return false;
-      }
-    }
+    LibraryItem updated = *item;
+    updated.instrument = tags.instrument;
+    updated.modelType = tags.modelType;
+    updated.gearType = tags.gearType;
+    updated.toneType = tags.toneType;
 
-    updated.path = target;
+    if (updated.kind == LibraryKind::Ir && updated.irRole != role && !MoveIrFile(updated, role))
+      return false;
+
+    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
     const bool changed = mIndex.Replace(updated);
 
     if (changed)
@@ -501,6 +496,46 @@ public:
   }
 
 private:
+  /** Moves \p item's file into the folder for \p role. False leaves it intact. */
+  bool MoveIrFile(LibraryItem& item, IrRole role)
+  {
+    const auto folder = mRoot / (role == IrRole::Reverb ? "Reverb IRs" : "Cab IRs");
+
+    if (!LibraryLocation::EnsureDirectory(folder))
+      return false;
+
+    const auto target = folder / item.path.filename();
+
+    if (!LibraryIndexDetail::PathsEqual(item.path, target))
+    {
+      std::error_code error;
+
+      if (std::filesystem::exists(target, error) && !error)
+      {
+        // The name carries only a 64-bit prefix: verify the full content
+        // before deleting the source as a duplicate.
+        if (LibraryManager::HashFile(target) != item.hash)
+          return false;
+
+        std::filesystem::remove(item.path, error);
+
+        if (error)
+          return false;
+      }
+      else
+      {
+        std::filesystem::rename(item.path, target, error);
+
+        if (error)
+          return false;
+      }
+    }
+
+    item.path = target;
+    item.irRole = role;
+    return true;
+  }
+
   template <typename Member>
   bool SetStringTag(const std::string& hash, Member LibraryItem::*member, const std::string& value)
   {

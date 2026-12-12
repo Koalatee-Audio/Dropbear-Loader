@@ -409,6 +409,19 @@ void TestLibraryIndex()
   CHECK(rebuiltAmp->displayName == "My Amp");
   CHECK(rebuiltAmp->favourite);
   CHECK(rebuilt.FindByHash(std::string(64, 'c')) != nullptr);
+
+  // Progress reports the total up front and advances once per file.
+  std::size_t lastDone = 0;
+  std::size_t lastTotal = 0;
+  int progressCalls = 0;
+  CHECK(rebuilt.RebuildFromFiles(rebuildRoot, hashFile, [&](std::size_t done, std::size_t total) {
+    lastDone = done;
+    lastTotal = total;
+    ++progressCalls;
+  }) == 2);
+  CHECK(lastTotal == 2);
+  CHECK(lastDone == 2);
+  CHECK(progressCalls == 3);
 }
 void TestLibraryIndexMerge()
 {

@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cwctype>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -621,16 +623,20 @@ public:
     }
   }
 
+  using FileProgress = std::function<void(std::size_t done, std::size_t total)>;
+
   /**
-   * Rebuilds the index from Models/ and IRs/. hashFile returns the lowercase or
-   * uppercase hex SHA-256 for a path, or an empty string on failure. The worker
-   * supplies a streaming file hasher; tests supply a fake.
+   * Rebuilds the index from the library folders. hashFile returns the lowercase
+   * or uppercase hex SHA-256 for a path, or an empty string on failure. The
+   * worker supplies a streaming file hasher; tests supply a fake. progress is
+   * called once per scanned file so a long rescan can report its position.
    *
    * Existing display names, categories, favourites and timestamps are kept for
    * hashes that are already indexed.
    */
   template <typename HashFileFn>
-  std::size_t RebuildFromFiles(const std::filesystem::path& root, HashFileFn&& hashFile)
+  std::size_t RebuildFromFiles(const std::filesystem::path& root, HashFileFn&& hashFile,
+                               const FileProgress& progress = {})
   {
     LibraryIndex rebuilt;
     const LibraryIndex& previous = *this;
@@ -648,6 +654,16 @@ public:
       {"Cab IRs", LibraryKind::Ir, IrRole::Cab, ".wav"},
       {"Reverb IRs", LibraryKind::Ir, IrRole::Reverb, ".wav"},
     };
+
+    struct ScanFile
+    {
+      std::filesystem::path path;
+      LibraryKind kind = LibraryKind::Model;
+      IrRole irRole = IrRole::Cab;
+      std::uintmax_t size = 0;
+    };
+
+    std::vector<ScanFile> files;
 
     for (const ScanTarget& target : kTargets)
     {
@@ -671,19 +687,28 @@ public:
         if (extension != target.extension)
           continue;
 
-        const std::string hash = LibraryIndexDetail::ToLowerAscii(hashFile(entry.path()));
+        files.push_back({entry.path(), target.kind, target.irRole, entry.file_size(error)});
+      }
+    }
 
-        if (!LibraryIndexDetail::IsValidContentHash(hash))
-          continue;
+    if (progress)
+      progress(0, files.size());
 
+    for (std::size_t done = 0; done < files.size(); done++)
+    {
+      const ScanFile& file = files[done];
+      const std::string hash = LibraryIndexDetail::ToLowerAscii(hashFile(file.path));
+
+      if (LibraryIndexDetail::IsValidContentHash(hash))
+      {
         LibraryItem item;
         item.hash = hash;
-        item.path = entry.path();
-        item.kind = target.kind;
-        item.irRole = target.irRole;
-        item.size = entry.file_size(error);
+        item.path = file.path;
+        item.kind = file.kind;
+        item.irRole = file.irRole;
+        item.size = file.size;
         item.displayName =
-          LibraryIndexDetail::DisplayNameFromFileName(LibraryLocation::PathToUtf8(entry.path().stem()));
+          LibraryIndexDetail::DisplayNameFromFileName(LibraryLocation::PathToUtf8(file.path.stem()));
 
         if (const LibraryItem* old = previous.FindByHash(hash))
         {
@@ -703,6 +728,9 @@ public:
 
         rebuilt.AddOrUpdate(std::move(item));
       }
+
+      if (progress)
+        progress(done + 1, files.size());
     }
 
     mItems = std::move(rebuilt.mItems);

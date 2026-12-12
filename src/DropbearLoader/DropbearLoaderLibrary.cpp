@@ -218,18 +218,29 @@ void DropbearLoader::PumpLibraryWorker()
   if (!mLibrarySession)
     return;
 
-  const bool busyBefore = mLibrarySession->Busy();
   const bool changed = mLibrarySession->Pump();
-  const bool busyAfter = mLibrarySession->Busy();
+  const bool busy = mLibrarySession->Busy();
 
   if (changed)
     mNeedsLabelUpdate.store(true);
 
-  // Refresh while a job runs (progress), once when it ends, and on index edits.
-  if (changed || busyBefore || busyAfter || mLibraryWasBusy != busyAfter)
-    RefreshLibraryUi();
+  const bool busyEdge = mLibraryWasBusy != busy;
 
-  mLibraryWasBusy = busyAfter;
+  // Refresh fully when the index changed or a job starts/stops; otherwise
+  // update only the progress text, throttled, so a busy import does not
+  // rebuild the whole browser every frame.
+  if (changed || busyEdge)
+  {
+    RefreshLibraryUi();
+    mLibraryProgressStamp = std::chrono::steady_clock::now();
+  }
+  else if (busy && std::chrono::steady_clock::now() - mLibraryProgressStamp >= std::chrono::milliseconds(100))
+  {
+    RefreshLibraryProgress();
+    mLibraryProgressStamp = std::chrono::steady_clock::now();
+  }
+
+  mLibraryWasBusy = busy;
 }
 
 void DropbearLoader::PollLibrarySearchEntry()
@@ -238,7 +249,7 @@ void DropbearLoader::PollLibrarySearchEntry()
     mLibraryPopup->PollSearchEntry();
 }
 
-void DropbearLoader::RefreshLibraryUi()
+void DropbearLoader::RefreshLibraryItems()
 {
   if (mLibrarySession == nullptr || mLibraryPopup == nullptr)
     return;
@@ -270,18 +281,26 @@ void DropbearLoader::RefreshLibraryUi()
   }
 
   mLibraryPopup->SetItems(std::move(items));
+}
+
+void DropbearLoader::RefreshLibraryProgress()
+{
+  if (mLibrarySession == nullptr || mLibraryPopup == nullptr)
+    return;
 
   const LibraryWorker::Progress progress = mLibrarySession->Progress();
   std::string status;
 
   if (progress.busy)
   {
-    const int percent =
-      progress.bytesTotal > 0
-        ? static_cast<int>((progress.bytesDone * 100u) / progress.bytesTotal)
-        : 0;
-    status = "Working " + std::to_string(progress.filesDone) + "/" +
-             std::to_string(progress.filesTotal) + " - " + std::to_string(percent) + "%";
+    status = "Working " + std::to_string(progress.filesDone) + "/" + std::to_string(progress.filesTotal);
+
+    // A rescan reports files only; an import also reports bytes.
+    if (progress.bytesTotal > 0)
+    {
+      const int percent = static_cast<int>((progress.bytesDone * 100u) / progress.bytesTotal);
+      status += " - " + std::to_string(percent) + "%";
+    }
   }
   else if (const auto& last = mLibrarySession->LastImport())
   {
@@ -299,6 +318,12 @@ void DropbearLoader::RefreshLibraryUi()
   }
 
   mLibraryPopup->SetProgress(progress.busy, progress.filesDone, progress.filesTotal, status);
+}
+
+void DropbearLoader::RefreshLibraryUi()
+{
+  RefreshLibraryItems();
+  RefreshLibraryProgress();
 }
 
 void DropbearLoader::ImportLibraryFiles(bool reverbIr)
@@ -542,11 +567,18 @@ void DropbearLoader::SaveLibraryDetails(const std::string& hash,
                                         const std::string& tone,
                                         const std::string& role)
 {
-  SetLibraryInstrument(hash, instrument);
-  SetLibraryModelType(hash, modelType);
-  SetLibraryGear(hash, gear);
-  SetLibraryTone(hash, tone);
-  SetLibraryIrRole(hash, role == "Reverb" ? "Reverb" : "Cab");
+  if (mLibrarySession == nullptr)
+    return;
+
+  LibraryImportTags tags;
+  tags.instrument = instrument;
+  tags.modelType = modelType;
+  tags.gearType = gear;
+  tags.toneType = tone;
+
+  // One index write and one UI refresh for the whole edit.
+  if (mLibrarySession->UpdateTags(hash, tags, role == "Reverb" ? IrRole::Reverb : IrRole::Cab))
+    RefreshLibraryUi();
 }
 
 void DropbearLoader::OpenLibraryDetails(const std::string& hash)
@@ -567,39 +599,6 @@ void DropbearLoader::OpenLibraryDetails(const std::string& hash)
   values.role = item->irRole == IrRole::Reverb ? "Reverb" : "Cab";
 
   mLibraryDetailsPopup->OpenForItem(hash, item->kind == LibraryKind::Model, item->kind == LibraryKind::Ir, values);
-}
-
-void DropbearLoader::SetLibraryInstrument(const std::string& hash, const std::string& value)
-{
-  if (mLibrarySession != nullptr && mLibrarySession->SetInstrument(hash, value))
-    RefreshLibraryUi();
-}
-
-void DropbearLoader::SetLibraryModelType(const std::string& hash, const std::string& value)
-{
-  if (mLibrarySession != nullptr && mLibrarySession->SetModelType(hash, value))
-    RefreshLibraryUi();
-}
-
-void DropbearLoader::SetLibraryGear(const std::string& hash, const std::string& value)
-{
-  if (mLibrarySession != nullptr && mLibrarySession->SetGear(hash, value))
-    RefreshLibraryUi();
-}
-
-void DropbearLoader::SetLibraryTone(const std::string& hash, const std::string& value)
-{
-  if (mLibrarySession != nullptr && mLibrarySession->SetTone(hash, value))
-    RefreshLibraryUi();
-}
-
-void DropbearLoader::SetLibraryIrRole(const std::string& hash, const std::string& value)
-{
-  if (mLibrarySession != nullptr &&
-      mLibrarySession->SetIrRole(hash, value == "Reverb" ? IrRole::Reverb : IrRole::Cab))
-  {
-    RefreshLibraryUi();
-  }
 }
 
 void DropbearLoader::DeleteLibraryItem(const std::string& hash)

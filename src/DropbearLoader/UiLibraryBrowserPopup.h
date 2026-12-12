@@ -449,6 +449,7 @@ private:
 
   static constexpr int kRows = 29;
   static constexpr float kRowHeight = 22.f;
+  static constexpr float kDetailColumnWidth = 300.f;
   static constexpr float kDropdownRowHeight = 20.f;
   static constexpr int kRenameEntryIndex = 1;
 
@@ -1083,43 +1084,38 @@ private:
     return row >= 0 && row < kRows ? row : -1;
   }
 
-  IRECT FavouriteIconRect(int row) const
+  struct RowLayout
   {
-    const IRECT cell = ItemRowRect(row);
-    const float right = cell.R - 14.f;
-    return IRECT(right - 78.f, cell.T + 3.f, right - 60.f, cell.B - 3.f);
+    IRECT cell;
+    IRECT name;
+    IRECT detail;
+    IRECT favourite;
+    IRECT rename;
+    IRECT details;
+    IRECT deleteIcon;
+    float contentRight = 0.f;
+  };
+
+  /** One source of truth for row drawing, hit-testing and inline editing. */
+  RowLayout LayoutRow(int row) const
+  {
+    RowLayout layout;
+    layout.cell = ItemRowRect(row);
+    layout.contentRight = layout.cell.R - 16.f;
+
+    const float right = layout.cell.R - 14.f;
+    layout.favourite = IRECT(right - 78.f, layout.cell.T + 3.f, right - 60.f, layout.cell.B - 3.f);
+    layout.rename = IRECT(right - 58.f, layout.cell.T + 3.f, right - 40.f, layout.cell.B - 3.f);
+    layout.details = IRECT(right - 38.f, layout.cell.T + 3.f, right - 20.f, layout.cell.B - 3.f);
+    layout.deleteIcon = IRECT(right - 18.f, layout.cell.T + 3.f, right, layout.cell.B - 3.f);
+
+    const float actionsLeft = mMode == Mode::Manage ? layout.favourite.L : layout.contentRight;
+    layout.detail = IRECT(actionsLeft - kDetailColumnWidth, layout.cell.T, actionsLeft - 6.f, layout.cell.B);
+    layout.name = IRECT(layout.cell.L + 10.f, layout.cell.T, layout.detail.L - 6.f, layout.cell.B);
+    return layout;
   }
 
-  IRECT RenameIconRect(int row) const
-  {
-    const IRECT cell = ItemRowRect(row);
-    const float right = cell.R - 14.f;
-    return IRECT(right - 58.f, cell.T + 3.f, right - 40.f, cell.B - 3.f);
-  }
-
-  IRECT DetailsIconRect(int row) const
-  {
-    const IRECT cell = ItemRowRect(row);
-    const float right = cell.R - 14.f;
-    return IRECT(right - 38.f, cell.T + 3.f, right - 20.f, cell.B - 3.f);
-  }
-
-  IRECT DeleteIconRect(int row) const
-  {
-    const IRECT cell = ItemRowRect(row);
-    const float right = cell.R - 14.f;
-    return IRECT(right - 18.f, cell.T + 3.f, right, cell.B - 3.f);
-  }
-
-  /** Name column, mirrored from DrawItemList for inline editing. */
-  IRECT NameRectForRow(int row) const
-  {
-    const IRECT cell = ItemRowRect(row);
-    const float contentRight = cell.R - 16.f;
-    const float actionsLeft = mMode == Mode::Manage ? FavouriteIconRect(row).L : contentRight;
-    const IRECT detail(actionsLeft - 300.f, cell.T, actionsLeft - 6.f, cell.B);
-    return IRECT(cell.L + 10.f, cell.T, detail.L - 6.f, cell.B);
-  }
+  IRECT NameRectForRow(int row) const { return LayoutRow(row).name; }
 
   RowPress RowHitAt(float x, float y) const
   {
@@ -1139,13 +1135,15 @@ private:
 
     if (mMode == Mode::Manage)
     {
-      if (DeleteIconRect(row).Contains(x, y))
+      const RowLayout layout = LayoutRow(row);
+
+      if (layout.deleteIcon.Contains(x, y))
         press.action = mBusy ? RowAction::None : RowAction::Delete;
-      else if (DetailsIconRect(row).Contains(x, y))
+      else if (layout.details.Contains(x, y))
         press.action = RowAction::Details;
-      else if (RenameIconRect(row).Contains(x, y))
+      else if (layout.rename.Contains(x, y))
         press.action = RowAction::Rename;
-      else if (FavouriteIconRect(row).Contains(x, y))
+      else if (layout.favourite.Contains(x, y))
         press.action = RowAction::Favourite;
       else
         press.action = RowAction::Select;
@@ -1233,34 +1231,29 @@ private:
           continue;
 
         const Item& item = *mVisible[static_cast<std::size_t>(index)];
-        const IRECT cell = ItemRowRect(row);
+        const RowLayout layout = LayoutRow(row);
         const bool selected = item.hash == mSelectedHash;
-        // Reserve the scrollbar gutter so rows never draw under the thumb.
-        const float contentRight = cell.R - 16.f;
 
         if (selected)
-          g.FillRoundRect(kPresetSelectedFillColor, IRECT(cell.L, cell.T + 1.f, contentRight, cell.B - 1.f), 3.f);
+          g.FillRoundRect(kPresetSelectedFillColor,
+                          IRECT(layout.cell.L, layout.cell.T + 1.f, layout.contentRight, layout.cell.B - 1.f), 3.f);
 
-        float nameLeft = cell.L + 10.f;
-
-        const float actionsLeft = mMode == Mode::Manage ? FavouriteIconRect(row).L : contentRight;
-        const IRECT detail(actionsLeft - 300.f, cell.T, actionsLeft - 6.f, cell.B);
-        const IRECT name(nameLeft, cell.T, detail.L - 6.f, cell.B);
-        g.DrawText(rowText, FitPresetText(g, item.name.c_str(), rowText, name.W()).Get(), name);
-        g.DrawText(detailText, FitPresetText(g, item.detail.c_str(), detailText, detail.W()).Get(), detail);
+        g.DrawText(rowText, FitPresetText(g, item.name.c_str(), rowText, layout.name.W()).Get(), layout.name);
+        g.DrawText(detailText, FitPresetText(g, item.detail.c_str(), detailText, layout.detail.W()).Get(),
+                   layout.detail);
 
         if (mMode == Mode::Manage)
         {
           const IColor iconColor = kPresetSecondaryTextColor;
 
           if (item.favourite)
-            DrawStar(g, FavouriteIconRect(row), true, kPresetPrimaryTextColor);
+            DrawStar(g, layout.favourite, true, kPresetPrimaryTextColor);
           else
-            DrawStar(g, FavouriteIconRect(row), false, iconColor);
+            DrawStar(g, layout.favourite, false, iconColor);
 
-          PresetIconButtonControl::DrawIcon(g, PresetIcon::Rename, RenameIconRect(row), iconColor);
-          PresetIconButtonControl::DrawIcon(g, PresetIcon::Settings, DetailsIconRect(row), iconColor);
-          PresetIconButtonControl::DrawIcon(g, PresetIcon::Trash, DeleteIconRect(row),
+          PresetIconButtonControl::DrawIcon(g, PresetIcon::Rename, layout.rename, iconColor);
+          PresetIconButtonControl::DrawIcon(g, PresetIcon::Settings, layout.details, iconColor);
+          PresetIconButtonControl::DrawIcon(g, PresetIcon::Trash, layout.deleteIcon,
                                            mBusy ? kPresetDisabledTextColor : iconColor);
         }
       }
