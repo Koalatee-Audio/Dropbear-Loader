@@ -18,7 +18,6 @@
 
 #if defined(_WIN32)
 #include <commdlg.h>
-#include <shellapi.h>
 #include <shlobj.h>
 #include <windows.h>
 #endif
@@ -317,7 +316,7 @@ void DropbearLoader::RefreshLibraryProgress()
              LibraryLocation::PathToUtf8(mLibrarySession->Root());
   }
 
-  mLibraryPopup->SetProgress(progress.busy, progress.filesDone, progress.filesTotal, status);
+  mLibraryPopup->SetProgress(progress.busy, status);
 }
 
 void DropbearLoader::RefreshLibraryUi()
@@ -783,5 +782,7 @@ std::string DropbearLoader::FileDisplayName(const char* path) const
   if (const LibraryItem* item = snapshot->FindByPath(LibraryLocation::PathFromUtf8(stored)))
     return item->displayName;
 
-  return LibraryLocation::PathToUtf8(std::filesystem::u8path(stored).filename());
+  // The index may be missing or stale: never show the physical hash suffix.
+  return LibraryIndexDetail::DisplayNameFromFileName(
+    LibraryLocation::PathToUtf8(std::filesystem::u8path(stored).stem()));
 }

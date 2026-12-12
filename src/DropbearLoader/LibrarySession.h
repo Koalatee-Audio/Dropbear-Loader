@@ -287,17 +287,6 @@ public:
     return changed;
   }
 
-  /** Toggles Cab/Reverb for an IR and moves the file to the matching folder. */
-  bool CycleIrRole(const std::string& hash)
-  {
-    const LibraryItem* item = mIndex.FindByHash(hash);
-
-    if (item == nullptr || item->kind != LibraryKind::Ir)
-      return false;
-
-    return SetIrRole(hash, item->irRole == IrRole::Cab ? IrRole::Reverb : IrRole::Cab);
-  }
-
   /** Moves an IR between the cab and reverb folders. Presets resolve by hash. */
   bool SetIrRole(const std::string& hash, IrRole role)
   {
@@ -364,30 +353,6 @@ public:
   bool SetTone(const std::string& hash, const std::string& value)
   {
     return SetStringTag(hash, &LibraryItem::toneType, value);
-  }
-
-  bool CycleInstrument(const std::string& hash)
-  {
-    static constexpr const char* kValues[] = {"Guitar", "Bass", "Other"};
-    return CycleStringTag(hash, &LibraryItem::instrument, kValues, 3);
-  }
-
-  bool CycleModelType(const std::string& hash)
-  {
-    static constexpr const char* kValues[] = {"Head", "Full Rig"};
-    return CycleStringTag(hash, &LibraryItem::modelType, kValues, 2);
-  }
-
-  bool CycleGear(const std::string& hash)
-  {
-    static constexpr const char* kValues[] = {"amp", "pedal", "pedal_amp", "amp_cab", "amp_pedal_cab", "preamp", "studio"};
-    return CycleStringTag(hash, &LibraryItem::gearType, kValues, 7);
-  }
-
-  bool CycleTone(const std::string& hash)
-  {
-    static constexpr const char* kValues[] = {"clean", "overdrive", "crunch", "hi_gain", "fuzz"};
-    return CycleStringTag(hash, &LibraryItem::toneType, kValues, 5);
   }
 
   /**
@@ -559,39 +524,6 @@ private:
 
     return changed;
   }
-
-  template <typename Member>
-  bool CycleStringTag(const std::string& hash, Member LibraryItem::*member, const char* const* values, int count)
-  {
-    const LibraryItem* item = mIndex.FindByHash(hash);
-
-    if (item == nullptr || count <= 0)
-      return false;
-
-    LibraryItem updated = *item;
-    std::string& field = updated.*member;
-    int current = -1;
-
-    for (int i = 0; i < count; i++)
-    {
-      if (field == values[i])
-      {
-        current = i;
-        break;
-      }
-    }
-
-    field = values[(current + 1) % count];
-    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
-    const bool changed = mIndex.Replace(updated);
-
-    if (changed)
-      Save();
-
-    return changed;
-  }
-
-public:
 
 private:
   LibraryLocation::Settings LoadSettings() const

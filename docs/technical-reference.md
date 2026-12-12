@@ -174,7 +174,7 @@ library so they are easy to find and can travel with presets.
   again reports a duplicate instead of storing a second copy.
 - **Tags**: `modelType` (Head / Full Rig), `instrument` (Guitar / Bass / Other),
   `gearType` and `toneType` (NAM metadata values), plus the IR role
-  (Cab / Reverb). The tag row in the browser cycles each one; changing the IR
+  (Cab / Reverb). Tags are edited in the Details popup; changing the IR
   role moves the file between the two IR folders (presets resolve by hash).
 - **Metadata**: NAM files are JSON with an optional `metadata` object near the
   end (`name`, `gear_type`, `tone_type`, ...). Import reads only the last
@@ -198,9 +198,10 @@ library so they are easy to find and can travel with presets.
   the editor. A search field and filter chips cover kind/favourites,
   instrument, model type, gear type and tone type; the kind filter is a single
   choice and the other filters are disabled when they cannot match it. Actions:
-  Import File(s), Import Folder, Rescan/Refresh, Change Library Folder, Rename,
-  Favourite, Details, and Delete (row icons). Deleting warns that presets may
-  reference the file.
+  Import File(s), Import Folder, Rescan, Set Folder, Rename,
+  Favourite, Details, Delete (row icons) and Remove Duplicates. Deleting warns
+  that presets may reference the file; removing duplicates keeps the indexed
+  copy.
 - **Details editor**: a separate modal with one option list per field
   (instrument, model type, gear, tone, IR role, each with a `(none)` entry).
   It is type-aware (models get the amp fields, cab IRs get instrument + role,

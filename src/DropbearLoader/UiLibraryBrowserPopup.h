@@ -69,10 +69,8 @@ public:
     RebuildVisible();
   }
 
-  void SetProgress(bool busy, std::size_t done, std::size_t total, const std::string& status)
+  void SetProgress(bool busy, const std::string& status)
   {
-    (void)done;
-    (void)total;
     mBusy = busy;
     mStatus = status;
     UpdateBarButtons();
@@ -667,7 +665,6 @@ private:
     // tag filters make sense; in pick mode the main UI already did that.
     bool contextModel = mAllowModels;
     bool contextCab = mAllowIRs && !mReverbIRsOnly;
-    bool contextReverb = mAllowIRs && mReverbIRsOnly;
 
     if (manage)
     {
@@ -677,25 +674,21 @@ private:
       {
         contextModel = true;
         contextCab = false;
-        contextReverb = false;
       }
       else if (kind == "cab")
       {
         contextModel = false;
         contextCab = true;
-        contextReverb = false;
       }
       else if (kind == "reverb")
       {
         contextModel = false;
         contextCab = false;
-        contextReverb = true;
       }
       else
       {
         contextModel = true;
         contextCab = true;
-        contextReverb = true;
       }
     }
 
@@ -703,7 +696,6 @@ private:
     const bool showModel = contextModel;
 
     std::array<std::set<std::string>, kFilterGroupCount> available;
-
     for (const auto& item : mItems)
     {
       if (!ItemAllowedByKindContext(item))
@@ -724,8 +716,6 @@ private:
           available[4].insert(item.toneType);
       }
     }
-
-    (void)contextReverb;
 
     for (int i = 0; i < kFilterGroupCount; i++)
     {
@@ -895,8 +885,8 @@ private:
     {
       mBarButtons[0]->SetLabel("IMPORT FILE(S)");
       mBarButtons[1]->SetLabel("IMPORT FOLDER");
-      mBarButtons[2]->SetLabel("CHANGE LIBRARY FOLDER");
-      mBarButtons[3]->SetLabel(mBusy ? "CANCEL" : "REFRESH");
+      mBarButtons[2]->SetLabel("SET FOLDER");
+      mBarButtons[3]->SetLabel(mBusy ? "CANCEL" : "RESCAN");
       mBarButtons[3]->SetDisabled(false);
     }
     else

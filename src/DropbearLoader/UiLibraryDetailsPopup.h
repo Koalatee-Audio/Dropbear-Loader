@@ -197,7 +197,7 @@ private:
   static const Options& OptionsFor(Field field)
   {
     static const Options kInstrument = {
-      {"(none)", ""}, {"Guitar", "Guitar"}, {"Bass", "Bass"}, {"Both", "Both"}, {"Other", "Other"}};
+      {"(none)", ""}, {"Guitar", "Guitar"}, {"Bass", "Bass"}, {"Other", "Other"}};
     static const Options kModelType = {{"(none)", ""}, {"Head", "Head"}, {"Full Rig", "Full Rig"}};
     static const Options kGear = {{"(none)", ""},           {"Amp", "amp"},       {"Pedal", "pedal"},
                                   {"Pedal + Amp", "pedal_amp"}, {"Amp + Cab", "amp_cab"},
