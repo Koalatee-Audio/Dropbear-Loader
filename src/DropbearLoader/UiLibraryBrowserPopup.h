@@ -114,10 +114,14 @@ public:
 
     if (entry == nullptr || !entry->EditInProgress())
     {
-      // A cancelled rename leaves no stale gate behind. Escape also dismisses
-      // the search entry without committing, so restore its displayed text
-      // from the effective filter value.
-      mRenameHash.clear();
+      // A cancelled rename leaves no stale gate behind. Repaint so the row
+      // whose name was suppressed draws it again.
+      if (!mRenameHash.empty())
+      {
+        mRenameHash.clear();
+        SetDirty(false);
+      }
+
       SyncSearchEntry();
       return;
     }
@@ -927,7 +931,7 @@ private:
     const IText entryText = WithTextEntryColors(
       IText(UiFont::kValue, kPresetPrimaryTextColor, nullptr, EAlign::Near, EVAlign::Middle),
       entryBackground, kPresetPrimaryTextColor);
-    pGraphics->CreateTextEntry(*this, entryText, InsetTextEntryRect(NameRectForRow(row), 2.f, 3.f),
+    pGraphics->CreateTextEntry(*this, entryText, InsetTextEntryRect(NameRectForRow(row), 0.f, 3.f),
                                item.name.c_str(), kRenameEntryIndex);
   }
 
@@ -1231,8 +1235,7 @@ private:
         const float actionsLeft = mMode == Mode::Manage ? FavouriteIconRect(row).L : contentRight;
         const IRECT detail(actionsLeft - 300.f, cell.T, actionsLeft - 6.f, cell.B);
         const IRECT name(nameLeft, cell.T, detail.L - 6.f, cell.B);
-        if (item.hash != mRenameHash)
-          g.DrawText(rowText, FitPresetText(g, item.name.c_str(), rowText, name.W()).Get(), name);
+        g.DrawText(rowText, FitPresetText(g, item.name.c_str(), rowText, name.W()).Get(), name);
         g.DrawText(detailText, FitPresetText(g, item.detail.c_str(), detailText, detail.W()).Get(), detail);
 
         if (mMode == Mode::Manage)
