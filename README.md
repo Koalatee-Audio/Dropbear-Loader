@@ -231,6 +231,16 @@ Keep the licensing of your captures and IRs in mind: commercial NAM models and I
   reported to the host as plugin delay compensation.
 - Audio is processed internally in chunks of up to 512 samples.
 
+## Known bugs
+
+- **Standalone audio settings can crash when several changes are applied at
+  once.** Changing the audio driver together with the buffer size (or sample
+  rate) in the standalone app's audio settings and then applying them can crash
+  the app. Apply one setting at a time as a workaround. This is an iPlug2 bug,
+  already fixed upstream in
+  [iPlug2 commit 169bfe7c0](https://github.com/iPlug2/iPlug2/commit/169bfe7c0d430783b73dd148c17d6aaa33d32b87);
+  Dropbear Loader will pick the fix up with a future iPlug2 update.
+
 ## Build from source
 
 The repository is at
