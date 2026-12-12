@@ -3,6 +3,7 @@
 
 #include "DropbearLoader.h"
 
+#include "LibraryIndex.h"
 #include "StateFormat.h"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 
 bool DropbearLoader::SerializeState(IByteChunk& chunk) const
 {
@@ -54,19 +56,22 @@ bool DropbearLoader::WriteState(IByteChunk& chunk) const
   // Content identity for every referenced file the library knows about. This is
   // appended as an optional section: older builds ignore it and use the paths.
   StateFormat::PathHashMap pathHashes;
+  const auto librarySnapshot = LibrarySnapshot();
+  std::unordered_set<std::string> hashedPaths;
 
-  const auto addHash = [this, &pathHashes](const std::string& path) {
-    if (path.empty())
+  const auto addHash = [&pathHashes, &hashedPaths, &librarySnapshot](const std::string& path) {
+    if (path.empty() || !hashedPaths.insert(path).second)
       return;
 
-    for (const auto& entry : pathHashes)
-    {
-      if (entry.first == path)
-        return;
-    }
+    const LibraryItem* item = librarySnapshot->FindByPath(LibraryLocation::PathFromUtf8(path));
 
-    if (const auto hash = LibraryHashForPath(path))
-      pathHashes.emplace_back(path, *hash);
+    if (item == nullptr)
+      return;
+
+    StateFormat::ContentHash hash{};
+
+    if (Sha256::FromHex(item->hash, hash))
+      pathHashes.emplace_back(path, hash);
   };
 
   for (const auto& path : modelPaths)

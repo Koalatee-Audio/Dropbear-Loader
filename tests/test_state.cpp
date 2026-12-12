@@ -417,6 +417,19 @@ void TestStateHashSection()
   CHECK(StateFormat::ReadState(future, 0, readParams.data(), readModels, readIRs, readChains, &readHashes) > 0);
   CHECK(readHashes.empty());
 
+  // A declared length that cuts an entry short is ignored as well.
+  iplug::IByteChunk truncated;
+  CHECK(StateFormat::WriteState(truncated, params.data(), models, irs, chains));
+  iplug::IByteChunk partialPayload;
+  CHECK(StateFormat::WriteString(partialPayload, "C:/models/a.nam"));
+  CHECK(StateFormat::WriteInt(truncated, StateFormat::kHashSectionMagic));
+  CHECK(StateFormat::WriteInt(truncated, StateFormat::kHashSectionVersion));
+  CHECK(StateFormat::WriteInt(truncated, partialPayload.Size()));
+  CHECK(truncated.PutBytes(partialPayload.GetData(), partialPayload.Size()) > 0);
+  CHECK(StateFormat::ReadState(truncated, 0, readParams.data(), readModels, readIRs, readChains,
+                               &readHashes) > 0);
+  CHECK(readHashes.empty());
+
   // Host trailing data after the section is tolerated.
   iplug::IByteChunk trailing;
   CHECK(StateFormat::WriteState(trailing, params.data(), models, irs, chains, hashes));

@@ -1,6 +1,7 @@
 #include "Sha256.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 
 namespace
@@ -100,6 +101,8 @@ void Sha256::Transform(const std::uint8_t* block)
 
 void Sha256::Update(const void* data, std::size_t size)
 {
+  assert(!mFinalized);
+
   if (mFinalized || data == nullptr || size == 0)
     return;
 

@@ -2160,27 +2160,10 @@ void DropbearLoader::LoadFile(int band)
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryPicker(
-    true, false, false, "SELECT NAM MODEL",
-    [this, band](const std::string& path) {
-      if (!mShuttingDown.load(std::memory_order_acquire))
-        StageFile(band, path.c_str());
-    },
-    [this, band, pGraphics, initialDir]() {
-      WDL_String fileName;
-      WDL_String dir;
-      dir.Set(initialDir.Get());
-      pGraphics->PromptForFile(fileName, dir, EFileAction::Open, "nam",
-                               [this, band](const WDL_String& chosenFile, const WDL_String&) {
-                                 if (!mShuttingDown.load(std::memory_order_acquire) &&
-                                     chosenFile.GetLength() > 0)
-                                 {
-                                   if (mLibraryPopup)
-                                     mLibraryPopup->Hide(true);
-                                   StageFile(band, chosenFile.Get());
-                                 }
-                               });
-    });
+  OpenLibraryOrBrowse(true, false, false, "SELECT NAM MODEL", initialDir, [this, band](const char* path) {
+    if (!mShuttingDown.load(std::memory_order_acquire))
+      StageFile(band, path);
+  });
 }
 
 void DropbearLoader::LoadSharedIR(int slot)
@@ -2200,27 +2183,10 @@ void DropbearLoader::LoadSharedIR(int slot)
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryPicker(
-    false, true, false, "SELECT IR",
-    [this, slot](const std::string& path) {
-      if (!mShuttingDown.load(std::memory_order_acquire))
-        StageSharedIR(slot, path.c_str());
-    },
-    [this, slot, pGraphics, initialDir]() {
-      WDL_String fileName;
-      WDL_String dir;
-      dir.Set(initialDir.Get());
-      pGraphics->PromptForFile(fileName, dir, EFileAction::Open, "wav",
-                               [this, slot](const WDL_String& chosenFile, const WDL_String&) {
-                                 if (!mShuttingDown.load(std::memory_order_acquire) &&
-                                     chosenFile.GetLength() > 0)
-                                 {
-                                   if (mLibraryPopup)
-                                     mLibraryPopup->Hide(true);
-                                   StageSharedIR(slot, chosenFile.Get());
-                                 }
-                               });
-    });
+  OpenLibraryOrBrowse(false, true, false, "SELECT IR", initialDir, [this, slot](const char* path) {
+    if (!mShuttingDown.load(std::memory_order_acquire))
+      StageSharedIR(slot, path);
+  });
 }
 
 void DropbearLoader::StageFile(int band, const char* path, bool preservePrevious)
@@ -2511,27 +2477,10 @@ void DropbearLoader::LoadReverbIR()
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryPicker(
-    false, true, true, "SELECT REVERB IR",
-    [this](const std::string& path) {
-      if (!mShuttingDown.load(std::memory_order_acquire))
-        StageReverbIR(path.c_str());
-    },
-    [this, pGraphics, initialDir]() {
-      WDL_String fileName;
-      WDL_String dir;
-      dir.Set(initialDir.Get());
-      pGraphics->PromptForFile(fileName, dir, EFileAction::Open, "wav",
-                               [this](const WDL_String& chosenFile, const WDL_String&) {
-                                 if (!mShuttingDown.load(std::memory_order_acquire) &&
-                                     chosenFile.GetLength() > 0)
-                                 {
-                                   if (mLibraryPopup)
-                                     mLibraryPopup->Hide(true);
-                                   StageReverbIR(chosenFile.Get());
-                                 }
-                               });
-    });
+  OpenLibraryOrBrowse(false, true, true, "SELECT REVERB IR", initialDir, [this](const char* path) {
+    if (!mShuttingDown.load(std::memory_order_acquire))
+      StageReverbIR(path);
+  });
 }
 
 int DropbearLoader::ReverbIRFileCount() const

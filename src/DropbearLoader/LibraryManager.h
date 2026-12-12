@@ -17,7 +17,7 @@
 
 #include "LibraryIndex.h"
 #include "LibraryLocation.h"
-#include "PresetManager.h"
+#include "NameUtils.h"
 #include "Sha256.h"
 #include "json.hpp"
 
@@ -409,13 +409,18 @@ inline std::size_t SweepStaleTempFiles(const std::filesystem::path& dataRoot,
   return removed;
 }
 
-struct ImportOptions
+struct ImportTags
 {
-  IrRole irRole = IrRole::Cab; // destination for WAV files
-  std::string instrument;      // tags applied to imported items
+  std::string instrument;
   std::string modelType;
   std::string gearType;
   std::string toneType;
+};
+
+struct ImportOptions
+{
+  IrRole irRole = IrRole::Cab; // destination for WAV files
+  ImportTags tags;             // tags applied to imported items
   std::atomic<bool>* cancel = nullptr;
   ProgressCallback progress;
 };
@@ -606,7 +611,7 @@ inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
       }
       else
       {
-        std::string displayName = PresetManager::SanitizeName(
+        std::string displayName = NameUtils::SanitizeName(
           LibraryLocation::PathToUtf8(source.stem()));
 
         if (displayName.empty())
@@ -669,7 +674,7 @@ inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
             item.kind = isNam ? LibraryKind::Model : LibraryKind::Ir;
             item.irRole = isNam ? IrRole::Cab : irRole;
             item.category = isNam ? "Amp" : "";
-            item.instrument = options.instrument;
+            item.instrument = options.tags.instrument;
             item.size = std::filesystem::file_size(finalPath, error);
             item.importedAt = LibraryLocation::UnixTimeNow();
 
@@ -678,9 +683,9 @@ inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
             else
             {
               const Detail::NamMetadata metadata = Detail::ProbeNamMetadata(finalPath);
-              item.gearType = metadata.gearType.empty() ? options.gearType : metadata.gearType;
-              item.toneType = metadata.toneType.empty() ? options.toneType : metadata.toneType;
-              item.modelType = metadata.modelType.empty() ? options.modelType : metadata.modelType;
+              item.gearType = metadata.gearType.empty() ? options.tags.gearType : metadata.gearType;
+              item.toneType = metadata.toneType.empty() ? options.tags.toneType : metadata.toneType;
+              item.modelType = metadata.modelType.empty() ? options.tags.modelType : metadata.modelType;
             }
 
             result.status = ImportStatus::Imported;

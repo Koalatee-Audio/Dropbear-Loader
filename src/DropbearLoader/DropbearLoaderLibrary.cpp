@@ -212,6 +212,42 @@ void DropbearLoader::OpenLibraryPicker(bool allowModels,
   mLibraryPopup->Open();
 }
 
+void DropbearLoader::OpenLibraryOrBrowse(bool allowModels,
+                                         bool allowIRs,
+                                         bool reverbIRsOnly,
+                                         const char* title,
+                                         const WDL_String& initialDir,
+                                         std::function<void(const char*)> onPath)
+{
+  if (!onPath)
+    return;
+
+  OpenLibraryPicker(
+    allowModels, allowIRs, reverbIRsOnly, title, [onPath](const std::string& path) { onPath(path.c_str()); },
+    [this, allowModels, initialDir, onPath]() {
+      IGraphics* pGraphics = GetUI();
+
+      if (pGraphics == nullptr)
+        return;
+
+      WDL_String fileName;
+      WDL_String dir;
+      dir.Set(initialDir.Get());
+
+      pGraphics->PromptForFile(
+        fileName, dir, EFileAction::Open, allowModels ? "nam" : "wav",
+        [this, onPath](const WDL_String& chosenFile, const WDL_String&) {
+          if (chosenFile.GetLength() == 0)
+            return;
+
+          if (mLibraryPopup != nullptr)
+            mLibraryPopup->Hide(true);
+
+          onPath(chosenFile.Get());
+        });
+    });
+}
+
 void DropbearLoader::PumpLibraryWorker()
 {
   if (!mLibrarySession)
@@ -445,7 +481,7 @@ void DropbearLoader::ApplyLibraryImport(const std::string& instrument,
   if (mLibrarySession == nullptr || mPendingLibraryImport.empty())
     return;
 
-  LibraryImportTags tags;
+  LibraryManager::ImportTags tags;
   tags.instrument = instrument;
   tags.modelType = modelType;
   tags.gearType = gearType;
@@ -569,7 +605,7 @@ void DropbearLoader::SaveLibraryDetails(const std::string& hash,
   if (mLibrarySession == nullptr)
     return;
 
-  LibraryImportTags tags;
+  LibraryManager::ImportTags tags;
   tags.instrument = instrument;
   tags.modelType = modelType;
   tags.gearType = gear;
@@ -744,25 +780,6 @@ std::shared_ptr<const LibraryIndex> DropbearLoader::LibrarySnapshot() const
 
   StampLibrarySnapshot(root);
   return mLibrarySnapshot;
-}
-
-std::optional<StateFormat::ContentHash> DropbearLoader::LibraryHashForPath(const std::string& path) const
-{
-  if (path.empty())
-    return std::nullopt;
-
-  const auto snapshot = LibrarySnapshot();
-  const LibraryItem* item = snapshot->FindByPath(LibraryLocation::PathFromUtf8(path));
-
-  if (item == nullptr)
-    return std::nullopt;
-
-  StateFormat::ContentHash hash{};
-
-  if (!Sha256::FromHex(item->hash, hash))
-    return std::nullopt;
-
-  return hash;
 }
 
 std::string DropbearLoader::ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const

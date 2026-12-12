@@ -354,23 +354,7 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
     mNeedsFxBoardRebind.store(true, std::memory_order_release);
   };
 
-  OpenLibraryPicker(
-    false, true, true, "SELECT IR",
-    [applyPath](const std::string& path) { applyPath(path.c_str()); },
-    [this, pGraphics, initialDir, applyPath]() {
-      WDL_String fileName;
-      WDL_String dir;
-      dir.Set(initialDir.Get());
-      pGraphics->PromptForFile(fileName, dir, EFileAction::Open, "wav",
-                               [this, applyPath](const WDL_String& chosenFile, const WDL_String&) {
-                                 if (chosenFile.GetLength() > 0)
-                                 {
-                                   if (mLibraryPopup)
-                                     mLibraryPopup->Hide(true);
-                                   applyPath(chosenFile.Get());
-                                 }
-                               });
-    });
+  OpenLibraryOrBrowse(false, true, true, "SELECT IR", initialDir, applyPath);
 }
 
 void DropbearLoader::RefreshConvolutionIRs()

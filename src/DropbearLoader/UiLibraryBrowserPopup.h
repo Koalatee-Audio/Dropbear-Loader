@@ -188,6 +188,7 @@ public:
     // A filter from the previous view must never hide the files this picker
     // exists to show.
     mSearch.clear();
+    mSelectedHash.clear();
 
     if (mSearchEntry != nullptr)
       mSearchEntry->SetText("");

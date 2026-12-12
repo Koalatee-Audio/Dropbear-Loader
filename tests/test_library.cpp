@@ -627,6 +627,91 @@ void TestLibrarySessionIrRoleMove()
     CHECK(updated->irRole == IrRole::Reverb);
 }
 
+void TestLibrarySessionEdits()
+{
+  ScopedTempDir directory;
+  const auto firstRoot = directory.Path() / "First";
+  const auto secondRoot = directory.Path() / "Second";
+  const auto settingsFile = directory.Path() / "settings.json";
+  CHECK(LibraryLocation::WriteSettingsFile(settingsFile, LibraryLocation::Settings{firstRoot, {}}));
+
+  LibraryItem item = MakeItem(firstRoot, 'a', "Amp");
+  CHECK(WriteTextFile(item.path, "amp"));
+  LibraryIndex index;
+  CHECK(index.AddOrUpdate(item));
+  CHECK(index.Save(firstRoot / "library.json", firstRoot));
+
+  LibrarySession session(LibrarySession::Config{settingsFile, firstRoot});
+  CHECK(session.Load());
+
+  CHECK(session.Rename(item.hash, "Renamed Amp"));
+  const LibraryItem* renamed = session.FindByHash(item.hash);
+  CHECK(renamed != nullptr);
+
+  if (renamed != nullptr)
+    CHECK(renamed->displayName == "Renamed Amp");
+
+  // Invalid names are rejected before touching the index.
+  CHECK(!session.Rename(item.hash, ""));
+
+  // Root changes persist to settings and load the new index.
+  CHECK(session.SetRoot(secondRoot));
+  LibraryLocation::Settings settings;
+  CHECK(LibraryLocation::ReadSettingsFile(settingsFile, settings) == LibraryLocation::ReadResult::Loaded);
+  CHECK(settings.dataRoot == secondRoot);
+  CHECK(session.Root() == secondRoot);
+
+  // Removing an item deletes both the file and the entry.
+  CHECK(session.SetRoot(firstRoot));
+  std::string error;
+  CHECK(session.Remove(item.hash, error));
+  CHECK(!std::filesystem::exists(item.path));
+  CHECK(session.FindByHash(item.hash) == nullptr);
+}
+
+void TestLibrarySessionConcurrentSave()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Data";
+  const auto settingsFile = directory.Path() / "settings.json";
+  CHECK(LibraryLocation::WriteSettingsFile(settingsFile, LibraryLocation::Settings{root, {}}));
+
+  LibraryItem one = MakeItem(root, 'a', "One");
+  LibraryItem two = MakeItem(root, 'b', "Two");
+  CHECK(WriteTextFile(one.path, "one"));
+  CHECK(WriteTextFile(two.path, "two"));
+
+  LibraryIndex seed;
+  CHECK(seed.AddOrUpdate(one));
+  CHECK(seed.AddOrUpdate(two));
+  CHECK(seed.Save(root / "library.json", root));
+
+  {
+    LibrarySession first(LibrarySession::Config{settingsFile, root});
+    LibrarySession second(LibrarySession::Config{settingsFile, root});
+    CHECK(first.Load());
+    CHECK(second.Load());
+
+    CHECK(first.Rename(one.hash, "First Name"));
+    CHECK(second.Rename(two.hash, "Second Name"));
+
+    // The second instance still had the old name for `one`; saving merges the
+    // disk copy instead of clobbering it.
+    LibraryIndex finalIndex;
+    CHECK(finalIndex.Load(root / "library.json", root));
+    const LibraryItem* mergedOne = finalIndex.FindByHash(one.hash);
+    const LibraryItem* mergedTwo = finalIndex.FindByHash(two.hash);
+    CHECK(mergedOne != nullptr);
+    CHECK(mergedTwo != nullptr);
+
+    if (mergedOne != nullptr)
+      CHECK(mergedOne->displayName == "First Name");
+
+    if (mergedTwo != nullptr)
+      CHECK(mergedTwo->displayName == "Second Name");
+  }
+}
+
 void TestLibraryImport()
 {
   ScopedTempDir directory;
@@ -944,6 +1029,8 @@ void RunLibraryTests()
   TestLibraryImportCollisionAndSweep();
   TestLibrarySessionDuplicates();
   TestLibrarySessionIrRoleMove();
+  TestLibrarySessionEdits();
+  TestLibrarySessionConcurrentSave();
   TestLibraryImportCancellation();
   TestLibraryWorker();
 }

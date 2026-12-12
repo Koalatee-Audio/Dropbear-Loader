@@ -87,6 +87,7 @@ iplug_add_plugin(DropbearLoader
     LibrarySession.h
     LibraryWorker.h
     MatchConstants.h
+    NameUtils.h
     IconsFontaudio.h
     IconsFontRemix.h
     ModelSweep.h

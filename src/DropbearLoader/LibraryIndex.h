@@ -114,12 +114,17 @@ inline bool KindFromString(const std::string& text, LibraryKind& kind)
   return false;
 }
 
-/** Strips the trailing "-<16 hex>" suffix from an imported file name. */
+/**
+ * Strips the trailing "-<16 hex>" suffix from an imported file name.
+ *
+ * This is a heuristic for display only: a hand-named file that genuinely ends
+ * in "-<16 hex>" loses that tail too. The physical path is never touched.
+ */
 inline std::string DisplayNameFromFileName(const std::string& stem)
 {
   const std::size_t dash = stem.rfind('-');
 
-  if (dash != std::string::npos && dash + 1 < stem.size())
+  if (dash != std::string::npos && dash > 0 && dash + 1 < stem.size())
   {
     const std::string suffix = stem.substr(dash + 1);
 
@@ -387,9 +392,11 @@ public:
       if (!item.toneType.empty())
         merged.toneType = item.toneType;
 
-      merged.kind = item.kind;
-      merged.irRole = item.irRole;
-      merged.size = item.size;
+      // Identity comes from the existing entry: a partially filled incoming
+      // item must not turn an IR into a model or shrink its size.
+      if (merged.size == 0)
+        merged.size = item.size;
+
       merged.importedAt = item.importedAt != 0 ? item.importedAt : existing.importedAt;
       merged.sampleRate = item.sampleRate;
       merged.channels = item.channels;

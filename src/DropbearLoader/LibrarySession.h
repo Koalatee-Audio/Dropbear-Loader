@@ -15,6 +15,7 @@
 #include "LibraryLocation.h"
 #include "LibraryManager.h"
 #include "LibraryWorker.h"
+#include "NameUtils.h"
 
 /**
  * UI-thread owner of the library state: the index, its root and the background
@@ -23,14 +24,6 @@
  * All index mutations happen on the UI thread. The worker only reads/writes
  * files and hands finished results back through Pump().
  */
-struct LibraryImportTags
-{
-  std::string instrument;
-  std::string modelType;
-  std::string gearType;
-  std::string toneType;
-};
-
 class LibrarySession
 {
 public:
@@ -139,7 +132,7 @@ public:
 
   bool ImportFiles(const std::vector<std::filesystem::path>& sources,
                    IrRole irRole = IrRole::Cab,
-                   const LibraryImportTags& tags = {})
+                   const LibraryManager::ImportTags& tags = {})
   {
     if (sources.empty())
       return false;
@@ -149,16 +142,13 @@ public:
     request.sources = sources;
     request.knownHashes = KnownHashes();
     request.irRole = irRole;
-    request.instrument = tags.instrument;
-    request.modelType = tags.modelType;
-    request.gearType = tags.gearType;
-    request.toneType = tags.toneType;
+    request.tags = tags;
     return mWorker.StartImport(std::move(request));
   }
 
   bool ImportFolder(const std::filesystem::path& folder,
                     IrRole irRole = IrRole::Cab,
-                    const LibraryImportTags& tags = {})
+                    const LibraryManager::ImportTags& tags = {})
   {
     return ImportFiles(LibraryManager::CollectFolderSources(folder), irRole, tags);
   }
@@ -252,6 +242,9 @@ public:
 
   bool Rename(const std::string& hash, const std::string& displayName)
   {
+    if (!NameUtils::IsValidName(displayName))
+      return false;
+
     const LibraryItem* item = mIndex.FindByHash(hash);
 
     if (item == nullptr)
@@ -310,7 +303,7 @@ public:
   }
 
   /** Applies every editable tag and the IR role in one index write. */
-  bool UpdateTags(const std::string& hash, const LibraryImportTags& tags, IrRole role)
+  bool UpdateTags(const std::string& hash, const LibraryManager::ImportTags& tags, IrRole role)
   {
     const LibraryItem* item = mIndex.FindByHash(hash);
 

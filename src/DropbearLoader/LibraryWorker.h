@@ -32,10 +32,7 @@ public:
     std::vector<std::filesystem::path> sources;
     std::unordered_set<std::string> knownHashes;
     IrRole irRole = IrRole::Cab;
-    std::string instrument;
-    std::string modelType;
-    std::string gearType;
-    std::string toneType;
+    LibraryManager::ImportTags tags;
   };
 
   struct RescanRequest
@@ -67,6 +64,9 @@ public:
       if (mStopping || mBusy.load(std::memory_order_acquire))
         return false;
 
+      // A result from an earlier job must not be applied after this one.
+      DiscardResults();
+
       mJobKind = JobKind::Import;
       mImportRequest = std::move(request);
       mRescanRequest = {};
@@ -86,6 +86,8 @@ public:
 
       if (mStopping || mBusy.load(std::memory_order_acquire))
         return false;
+
+      DiscardResults();
 
       mJobKind = JobKind::Rescan;
       mRescanRequest = std::move(request);
@@ -176,6 +178,16 @@ private:
     mBytesTotal.store(0, std::memory_order_relaxed);
   }
 
+  /** Drops any finished-but-unpumped result. Caller holds mMutex. */
+  void DiscardResults()
+  {
+    std::lock_guard<std::mutex> lock(mResultMutex);
+    mImportResult = {};
+    mHasImportResult = false;
+    mRescanResult = {};
+    mHasRescanResult = false;
+  }
+
   void Run()
   {
     for (;;)
@@ -218,10 +230,7 @@ private:
 
         LibraryManager::ImportOptions options;
         options.irRole = importRequest.irRole;
-        options.instrument = importRequest.instrument;
-        options.modelType = importRequest.modelType;
-        options.gearType = importRequest.gearType;
-        options.toneType = importRequest.toneType;
+        options.tags = importRequest.tags;
         options.cancel = &mCancel;
         options.progress = progress;
 

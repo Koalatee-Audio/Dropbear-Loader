@@ -435,6 +435,17 @@ private:
                          const char* title,
                          std::function<void(const std::string&)> onSelected,
                          std::function<void()> onBrowse);
+  /**
+   * Opens the library picker and falls back to the native file dialog from
+   * BROWSE FILES. onPath runs with an absolute path that is valid only for the
+   * duration of the call.
+   */
+  void OpenLibraryOrBrowse(bool allowModels,
+                           bool allowIRs,
+                           bool reverbIRsOnly,
+                           const char* title,
+                           const WDL_String& initialDir,
+                           std::function<void(const char*)> onPath);
   void PumpLibraryWorker();
   void PollLibrarySearchEntry();
   void RefreshLibraryUi();
@@ -475,7 +486,6 @@ private:
   /** Records the snapshot's root and library.json stamp (caller holds the mutex). */
   void StampLibrarySnapshot(const std::filesystem::path& root) const;
   std::string ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const;
-  std::optional<StateFormat::ContentHash> LibraryHashForPath(const std::string& path) const;
   /** Library display name for a loaded path, or its filename when not in the library. */
   std::string FileDisplayName(const char* path) const;
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
