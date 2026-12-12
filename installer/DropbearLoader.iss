@@ -65,14 +65,12 @@ var
 
   { Uninstall choices, filled in by the custom prompt. }
   RemoveSettings: Boolean;
-  RemovePresets: Boolean;
-  RemoveLibrary: Boolean;
+  RemoveDataFolder: Boolean;
   DataRootPath: String;
   SettingsFilePath: String;
   UninstallForm: TSetupForm;
   SettingsCheckBox: TNewCheckBox;
-  PresetsCheckBox: TNewCheckBox;
-  LibraryCheckBox: TNewCheckBox;
+  DataFolderCheckBox: TNewCheckBox;
   WarningLabel: TNewStaticText;
 
 procedure InitializeWizard;
@@ -249,24 +247,22 @@ begin
 
   WarningLabel.Caption := '';
 
-  if LibraryCheckBox.Checked and (not PresetsCheckBox.Checked) then
+  if DataFolderCheckBox.Checked then
     WarningLabel.Caption :=
-      'The library is removed, but presets that reference it stay and will lose their files.' + #13#10;
-
-  if SettingsCheckBox.Checked and (not (PresetsCheckBox.Checked and LibraryCheckBox.Checked)) then
+      'The data folder and everything inside it will be deleted: presets, models and IRs. This cannot be undone.'
+  else if SettingsCheckBox.Checked then
     WarningLabel.Caption :=
-      WarningLabel.Caption + 'The saved location of the remaining data will be forgotten.';
+      'Settings are removed, but the data folder stays: after a reinstall the app will not know where it is.';
 end;
 
 function InitializeUninstall(): Boolean;
 var
   InfoLabel: TNewStaticText;
-  OkButton, CancelButton: TNewButton;
+  UninstallButton, KeepButton, CancelButton: TNewButton;
 begin
   Result := True;
   RemoveSettings := False;
-  RemovePresets := False;
-  RemoveLibrary := False;
+  RemoveDataFolder := False;
 
   { Silent uninstalls keep user data, matching the previous default. }
   if UninstallSilent then
@@ -276,7 +272,7 @@ begin
   DataRootPath := ReadDataRoot();
 
   UninstallForm := CreateCustomForm(640, 300, True, True);
-  UninstallForm.Caption := 'Remove Dropbear Loader data';
+  UninstallForm.Caption := 'Uninstall Dropbear Loader';
 
   InfoLabel := TNewStaticText.Create(UninstallForm);
   InfoLabel.Parent := UninstallForm;
@@ -285,61 +281,72 @@ begin
   InfoLabel.Width := ScaleX(608);
   InfoLabel.AutoSize := False;
   InfoLabel.Caption :=
-    'Dropbear Loader will be removed.' + #13#10 +
-    'Do you also want to remove user data? Unchecked items are kept.';
+    'Dropbear Loader will be uninstalled.' + #13#10 +
+    'Choose whether to also delete user data. Unchecked items are kept.';
 
-  SettingsCheckBox := MakeUninstallCheckBox('Settings - ' + SettingsFilePath, 52);
+  SettingsCheckBox := MakeUninstallCheckBox('Remove settings - ' + SettingsFilePath, 52);
   SettingsCheckBox.Checked := True;
   SettingsCheckBox.OnClick := @UpdateUninstallChoices;
 
-  PresetsCheckBox := MakeUninstallCheckBox('Presets - ' + DataRootPath + '\Presets', 80);
-  PresetsCheckBox.OnClick := @UpdateUninstallChoices;
-
-  LibraryCheckBox := MakeUninstallCheckBox(
-    'Library (models, IRs and library.json) - ' + DataRootPath, 108);
-  LibraryCheckBox.OnClick := @UpdateUninstallChoices;
+  DataFolderCheckBox := MakeUninstallCheckBox(
+    'Remove data folder (presets, models and IRs) - ' + DataRootPath, 80);
+  DataFolderCheckBox.OnClick := @UpdateUninstallChoices;
 
   WarningLabel := TNewStaticText.Create(UninstallForm);
   WarningLabel.Parent := UninstallForm;
   WarningLabel.Left := ScaleX(16);
-  WarningLabel.Top := ScaleY(142);
+  WarningLabel.Top := ScaleY(116);
   WarningLabel.Width := ScaleX(608);
   WarningLabel.Height := ScaleY(56);
   WarningLabel.AutoSize := False;
   WarningLabel.Caption := '';
 
-  OkButton := TNewButton.Create(UninstallForm);
-  OkButton.Parent := UninstallForm;
-  OkButton.Caption := 'Remove';
-  OkButton.ModalResult := mrOk;
-  OkButton.Default := True;
-  OkButton.Left := ScaleX(446);
-  OkButton.Top := ScaleY(266);
-  OkButton.Width := ScaleX(80);
-  OkButton.Height := ScaleY(25);
+  UninstallButton := TNewButton.Create(UninstallForm);
+  UninstallButton.Parent := UninstallForm;
+  UninstallButton.Caption := 'Uninstall';
+  UninstallButton.ModalResult := mrYes;
+  UninstallButton.Default := True;
+  UninstallButton.Left := ScaleX(332);
+  UninstallButton.Top := ScaleY(266);
+  UninstallButton.Width := ScaleX(100);
+  UninstallButton.Height := ScaleY(25);
+
+  KeepButton := TNewButton.Create(UninstallForm);
+  KeepButton.Parent := UninstallForm;
+  KeepButton.Caption := 'Keep data';
+  KeepButton.ModalResult := mrNo;
+  KeepButton.Left := ScaleX(440);
+  KeepButton.Top := ScaleY(266);
+  KeepButton.Width := ScaleX(100);
+  KeepButton.Height := ScaleY(25);
 
   CancelButton := TNewButton.Create(UninstallForm);
   CancelButton.Parent := UninstallForm;
-  CancelButton.Caption := 'Keep data';
+  CancelButton.Caption := 'Cancel';
   CancelButton.ModalResult := mrCancel;
   CancelButton.Cancel := True;
-  CancelButton.Left := ScaleX(534);
+  CancelButton.Left := ScaleX(548);
   CancelButton.Top := ScaleY(266);
-  CancelButton.Width := ScaleX(90);
+  CancelButton.Width := ScaleX(76);
   CancelButton.Height := ScaleY(25);
 
-  { Cancel or the window close button means "keep data", not "abort the
-    uninstall": the application files are removed either way. }
-  if UninstallForm.ShowModal() = mrOk then
-  begin
-    RemoveSettings := SettingsCheckBox.Checked;
-    RemovePresets := PresetsCheckBox.Checked;
-    RemoveLibrary := LibraryCheckBox.Checked;
+  case UninstallForm.ShowModal() of
+    mrYes:
+      begin
+        RemoveSettings := SettingsCheckBox.Checked;
+        RemoveDataFolder := DataFolderCheckBox.Checked;
+      end;
+    mrNo:
+      begin
+        { Keep data, but continue the uninstall. }
+      end;
+  else
+    { Cancel or the window close button aborts the uninstall. }
+    Result := False;
   end;
 
   SettingsCheckBox := nil;
-  PresetsCheckBox := nil;
-  LibraryCheckBox := nil;
+  DataFolderCheckBox := nil;
   WarningLabel := nil;
   UninstallForm.Free();
   UninstallForm := nil;
@@ -350,26 +357,13 @@ begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
 
-  { Delete only the known entries, never the whole data root: it is a
-    user-chosen folder that may contain unrelated files. }
-  if RemoveLibrary then
-  begin
-    DelTree(DataRootPath + '\Models', True, True, True);
-    DelTree(DataRootPath + '\Cab IRs', True, True, True);
-    DelTree(DataRootPath + '\Reverb IRs', True, True, True);
-    DeleteFile(DataRootPath + '\library.json');
-  end;
-
-  if RemovePresets then
-    DelTree(DataRootPath + '\Presets', True, True, True);
+  { The user explicitly confirmed deleting the whole data folder. }
+  if RemoveDataFolder then
+    DelTree(DataRootPath, True, True, True);
 
   if RemoveSettings then
   begin
     DeleteFile(SettingsFilePath);
     RemoveDir(ExpandConstant('{localappdata}\Dropbear Loader'));
   end;
-
-  { Non-recursive on purpose: only an empty folder is removed, so a root the
-    user shares with other files is never deleted. }
-  RemoveDir(DataRootPath);
 end;
