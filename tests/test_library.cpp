@@ -409,6 +409,89 @@ void TestLibraryIndex()
   CHECK(rebuiltAmp->favourite);
   CHECK(rebuilt.FindByHash(std::string(64, 'c')) != nullptr);
 }
+void TestLibraryIndexMerge()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Library";
+
+  LibraryItem first = MakeItem(root, 'a', "Amp");
+  first.gearType = "amp";
+  first.lastUsedAt = 10;
+
+  LibraryItem renamed = first;
+  renamed.displayName = "My Amp";
+  renamed.gearType = "amp_cab";
+  renamed.favourite = true;
+  renamed.lastUsedAt = 20;
+
+  LibraryIndex local;
+  CHECK(local.AddOrUpdate(first));
+
+  LibraryIndex disk;
+  CHECK(disk.AddOrUpdate(renamed));
+  CHECK(disk.AddOrUpdate(MakeItem(root, 'b', "Extra")));
+
+  // The newer entry wins for editable metadata; the other instance's item is
+  // added; favourites are never lost.
+  CHECK(local.MergeFrom(disk) == 1);
+  CHECK(local.Items().size() == 2);
+
+  const LibraryItem* merged = local.FindByHash(first.hash);
+  CHECK(merged != nullptr);
+  if (merged != nullptr)
+  {
+    CHECK(merged->displayName == "My Amp");
+    CHECK(merged->gearType == "amp_cab");
+    CHECK(merged->favourite);
+  }
+
+  // Disk entries whose file disappeared are dropped before merging, so a
+  // delete cannot be resurrected.
+  CHECK(local.RemoveMissingFiles() == 2);
+}
+
+void TestLibraryRescanMetadata()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Library";
+  const auto oldPath = root / "Cab IRs" / "Room-aaaaaaaaaaaaaaaa.wav";
+  const auto newPath = root / "Reverb IRs" / "Room-aaaaaaaaaaaaaaaa.wav";
+  CHECK(WriteTextFile(newPath, "room"));
+
+  // The scan snapshot saw the old folder and the old name.
+  LibraryItem scanned = MakeItem(root, 'a', "Room");
+  scanned.kind = LibraryKind::Ir;
+  scanned.irRole = IrRole::Cab;
+  scanned.path = oldPath;
+
+  LibraryIndex rescan;
+  CHECK(rescan.AddOrUpdate(scanned));
+
+  // Meanwhile the user renamed it, tagged it, favourited it and moved it.
+  LibraryItem live = scanned;
+  live.displayName = "My Room";
+  live.instrument = "Bass";
+  live.favourite = true;
+  live.irRole = IrRole::Reverb;
+  live.path = newPath;
+
+  LibraryIndex current;
+  CHECK(current.AddOrUpdate(live));
+
+  rescan.PreserveMetadataFrom(current);
+
+  const LibraryItem* item = rescan.FindByHash(scanned.hash);
+  CHECK(item != nullptr);
+  if (item != nullptr)
+  {
+    CHECK(item->displayName == "My Room");
+    CHECK(item->instrument == "Bass");
+    CHECK(item->favourite);
+    CHECK(item->irRole == IrRole::Reverb);
+    CHECK(item->path == newPath);
+  }
+}
+
 void TestLibraryImport()
 {
   ScopedTempDir directory;
@@ -717,6 +800,8 @@ void RunLibraryTests()
   TestSha256Vectors();
   TestLibraryLocation();
   TestLibraryIndex();
+  TestLibraryIndexMerge();
+  TestLibraryRescanMetadata();
   TestLibraryIrRolePersistence();
   TestNamMetadataProbe();
   TestResolveContentPath();

@@ -188,6 +188,8 @@ public:
 
     if (auto rescan = mWorker.TakeCompletedRescan())
     {
+      // The scan ran against an older snapshot: keep edits made meanwhile.
+      rescan->PreserveMetadataFrom(mIndex);
       mIndex = std::move(*rescan);
       changed = true;
     }
@@ -198,7 +200,23 @@ public:
     return changed;
   }
 
-  bool Save() const { return mIndex.Save(mIndexFile, mRoot); }
+  /**
+   * Merges items another instance wrote since this one loaded, then saves.
+   * Disk entries whose file is gone are dropped first so a delete cannot be
+   * resurrected by the merge.
+   */
+  bool Save()
+  {
+    LibraryIndex onDisk;
+
+    if (onDisk.Load(mIndexFile, mRoot))
+    {
+      onDisk.RemoveMissingFiles();
+      mIndex.MergeFrom(onDisk);
+    }
+
+    return mIndex.Save(mIndexFile, mRoot);
+  }
 
   const std::optional<LibraryManager::ImportSummary>& LastImport() const { return mLastImport; }
   void ClearLastImport() { mLastImport.reset(); }
@@ -236,6 +254,8 @@ public:
 
     LibraryItem updated = *item;
     updated.displayName = displayName;
+    // lastUsedAt doubles as the merge stamp between running instances.
+    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
     const bool changed = mIndex.Replace(updated);
 
     if (changed)
@@ -253,6 +273,7 @@ public:
 
     LibraryItem updated = *item;
     updated.favourite = !updated.favourite;
+    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
     const bool changed = mIndex.Replace(updated);
 
     if (changed)
@@ -282,6 +303,7 @@ public:
 
     LibraryItem updated = *item;
     updated.irRole = role;
+    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
 
     const auto folder = mRoot / (role == IrRole::Reverb ? "Reverb IRs" : "Cab IRs");
 
@@ -378,6 +400,7 @@ private:
       return false;
 
     field = value;
+    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
     const bool changed = mIndex.Replace(updated);
 
     if (changed)
@@ -408,6 +431,7 @@ private:
     }
 
     field = values[(current + 1) % count];
+    updated.lastUsedAt = LibraryLocation::UnixTimeNow();
     const bool changed = mIndex.Replace(updated);
 
     if (changed)

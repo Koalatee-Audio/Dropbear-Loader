@@ -462,8 +462,17 @@ public:
       {
         existing.displayName = incoming.displayName.empty() ? existing.displayName : incoming.displayName;
         existing.category = incoming.category.empty() ? existing.category : incoming.category;
+        existing.modelType = incoming.modelType.empty() ? existing.modelType : incoming.modelType;
+        existing.instrument = incoming.instrument.empty() ? existing.instrument : incoming.instrument;
+        existing.gearType = incoming.gearType.empty() ? existing.gearType : incoming.gearType;
+        existing.toneType = incoming.toneType.empty() ? existing.toneType : incoming.toneType;
+        existing.irRole = incoming.irRole;
         existing.lastUsedAt = incoming.lastUsedAt;
-        existing.path = incoming.path.empty() ? existing.path : incoming.path;
+
+        std::error_code error;
+        if (!incoming.path.empty() &&
+            (existing.path.empty() || !std::filesystem::exists(existing.path, error) || error))
+          existing.path = incoming.path;
       }
 
       if (existing.displayName.empty())
@@ -479,6 +488,56 @@ public:
     }
 
     return added;
+  }
+
+  /**
+   * Copies user-editable metadata from \p other for matching hashes. Used when
+   * a background rescan finishes: the scan snapshot is old, but names, tags,
+   * favourites and IR-role moves made meanwhile must survive.
+   */
+  void PreserveMetadataFrom(const LibraryIndex& other)
+  {
+    for (auto& item : mItems)
+    {
+      const LibraryItem* live = other.FindByHash(item.hash);
+
+      if (live == nullptr)
+        continue;
+
+      item.displayName = live->displayName.empty() ? item.displayName : live->displayName;
+      item.category = live->category.empty() ? item.category : live->category;
+      item.modelType = live->modelType.empty() ? item.modelType : live->modelType;
+      item.instrument = live->instrument.empty() ? item.instrument : live->instrument;
+      item.gearType = live->gearType.empty() ? item.gearType : live->gearType;
+      item.toneType = live->toneType.empty() ? item.toneType : live->toneType;
+      item.favourite = live->favourite;
+      item.lastUsedAt = std::max(item.lastUsedAt, live->lastUsedAt);
+
+      if (live->importedAt != 0)
+        item.importedAt = live->importedAt;
+
+      // A role change moves the file; prefer the live path when it exists.
+      std::error_code error;
+      if (!live->path.empty() && std::filesystem::exists(live->path, error) && !error)
+      {
+        item.path = live->path;
+        item.irRole = live->irRole;
+      }
+    }
+  }
+
+  /** Drops entries whose file no longer exists (disk state before a merge). */
+  std::size_t RemoveMissingFiles()
+  {
+    const std::size_t before = mItems.size();
+
+    mItems.erase(std::remove_if(mItems.begin(), mItems.end(), [](const LibraryItem& item) {
+                   std::error_code error;
+                   return item.path.empty() || !std::filesystem::exists(item.path, error) || error;
+                 }),
+                 mItems.end());
+
+    return before - mItems.size();
   }
 
   bool Load(const std::filesystem::path& file, const std::filesystem::path& root)

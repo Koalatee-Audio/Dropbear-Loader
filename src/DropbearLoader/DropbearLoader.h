@@ -26,7 +26,9 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -471,6 +473,8 @@ private:
    * the live session.
    */
   std::shared_ptr<const LibraryIndex> LibrarySnapshot() const;
+  /** Records the snapshot's root and library.json stamp (caller holds the mutex). */
+  void StampLibrarySnapshot(const std::filesystem::path& root) const;
   std::string ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const;
   std::optional<StateFormat::ContentHash> LibraryHashForPath(const std::string& path) const;
   /** Library display name for a loaded path, or its filename when not in the library. */
@@ -722,5 +726,11 @@ private:
   // because host state callbacks may not run on the editor thread.
   mutable std::mutex mLibrarySnapshotMutex;
   mutable std::shared_ptr<const LibraryIndex> mLibrarySnapshot;
+  // Stamp of the library.json the snapshot was taken from, so external
+  // changes invalidate it without polling the whole file.
+  mutable std::filesystem::path mLibrarySnapshotRoot;
+  mutable std::filesystem::file_time_type mLibrarySnapshotWriteTime{};
+  mutable std::uintmax_t mLibrarySnapshotSize = 0;
+  mutable bool mLibrarySnapshotStampValid = false;
 
 };

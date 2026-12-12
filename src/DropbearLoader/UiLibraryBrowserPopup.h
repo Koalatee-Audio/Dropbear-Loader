@@ -1129,7 +1129,7 @@ private:
     if (mMode == Mode::Manage)
     {
       if (DeleteIconRect(row).Contains(x, y))
-        press.action = RowAction::Delete;
+        press.action = mBusy ? RowAction::None : RowAction::Delete;
       else if (DetailsIconRect(row).Contains(x, y))
         press.action = RowAction::Details;
       else if (RenameIconRect(row).Contains(x, y))
@@ -1249,7 +1249,8 @@ private:
 
           PresetIconButtonControl::DrawIcon(g, PresetIcon::Rename, RenameIconRect(row), iconColor);
           PresetIconButtonControl::DrawIcon(g, PresetIcon::Settings, DetailsIconRect(row), iconColor);
-          PresetIconButtonControl::DrawIcon(g, PresetIcon::Trash, DeleteIconRect(row), iconColor);
+          PresetIconButtonControl::DrawIcon(g, PresetIcon::Trash, DeleteIconRect(row),
+                                           mBusy ? kPresetDisabledTextColor : iconColor);
         }
       }
     }

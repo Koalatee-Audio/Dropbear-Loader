@@ -246,6 +246,7 @@ void DropbearLoader::RefreshLibraryUi()
   {
     std::lock_guard<std::mutex> lock(mLibrarySnapshotMutex);
     mLibrarySnapshot = std::make_shared<const LibraryIndex>(mLibrarySession->Index());
+    StampLibrarySnapshot(mLibrarySession->Root());
   }
 
   std::vector<LibraryBrowserPopupControl::Item> items;
@@ -636,24 +637,65 @@ void DropbearLoader::DeleteLibraryItem(const std::string& hash)
                             });
 }
 
+void DropbearLoader::StampLibrarySnapshot(const std::filesystem::path& root) const
+{
+  mLibrarySnapshotRoot = root;
+
+  std::error_code error;
+  const auto indexFile = root / "library.json";
+  const auto writeTime = std::filesystem::last_write_time(indexFile, error);
+
+  if (error)
+  {
+    mLibrarySnapshotStampValid = false;
+    mLibrarySnapshotWriteTime = {};
+    mLibrarySnapshotSize = 0;
+    return;
+  }
+
+  const auto size = std::filesystem::file_size(indexFile, error);
+  mLibrarySnapshotStampValid = !error;
+  mLibrarySnapshotWriteTime = writeTime;
+  mLibrarySnapshotSize = error ? 0 : size;
+}
+
 std::shared_ptr<const LibraryIndex> DropbearLoader::LibrarySnapshot() const
 {
   std::lock_guard<std::mutex> lock(mLibrarySnapshotMutex);
 
-  if (mLibrarySnapshot)
-    return mLibrarySnapshot;
-
-  // No library UI has opened yet (or this runs before the editor exists):
-  // read the index once from the configured root instead of starting a worker.
-  LibraryIndex loaded;
   const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
   const auto root = settings.dataRoot.empty() ? LibraryLocation::DefaultRoot() : settings.dataRoot;
+  const auto indexFile = root / "library.json";
 
-  if (loaded.Load(root / "library.json", root))
+  std::error_code error;
+  const auto writeTime = std::filesystem::last_write_time(indexFile, error);
+  const bool stampValid = !error;
+  std::uintmax_t size = 0;
+
+  if (stampValid)
+  {
+    size = std::filesystem::file_size(indexFile, error);
+
+    if (error)
+      size = 0;
+  }
+
+  const bool sameStamp =
+    mLibrarySnapshotStampValid == stampValid &&
+    (!stampValid || (mLibrarySnapshotWriteTime == writeTime && mLibrarySnapshotSize == size));
+
+  if (mLibrarySnapshot && mLibrarySnapshotRoot == root && sameStamp)
+    return mLibrarySnapshot;
+
+  // (Re)read the index when the file changed or nothing is cached yet.
+  LibraryIndex loaded;
+
+  if (loaded.Load(indexFile, root))
     mLibrarySnapshot = std::make_shared<const LibraryIndex>(std::move(loaded));
   else
     mLibrarySnapshot = std::make_shared<const LibraryIndex>();
 
+  StampLibrarySnapshot(root);
   return mLibrarySnapshot;
 }
 
