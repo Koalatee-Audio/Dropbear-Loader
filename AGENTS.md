@@ -8,10 +8,11 @@ starting. The project-wide rules below apply everywhere.
 
 - **Do not use code, assets, dependencies, or other resources that would prevent releasing this project under the MIT license.** Prefer MIT/BSD/Apache/zlib/OFL/public-domain-compatible inputs as appropriate, and flag any license conflict before adding it.
 - **Keep changes uncommitted** unless the user explicitly asks for a commit.
-- **Keep `README.md` user-focused**: quick start, controls, presets, limitations
-  and build basics only. Do not add change-by-change history or implementation
-  detail there; update `docs/technical-reference.md` when technical details need
-  to be recorded or revised.
+- **Keep `README.md` a short landing page**: what the product is, one
+  screenshot, quick start, documentation links, build basics and license. Put
+  feature detail (controls, presets, library, limitations, known bugs) in
+  `docs/user-manual.md`, and update `docs/technical-reference.md` when
+  implementation details need to be recorded or revised.
 
 ## Code style
 
