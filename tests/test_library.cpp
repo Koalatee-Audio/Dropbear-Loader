@@ -17,6 +17,7 @@
 #include "LibraryIndex.h"
 #include "LibraryLocation.h"
 #include "LibraryManager.h"
+#include "LibrarySession.h"
 #include "LibraryWorker.h"
 #include "Sha256.h"
 
@@ -492,6 +493,127 @@ void TestLibraryRescanMetadata()
   }
 }
 
+void TestLibraryImportCollisionAndSweep()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Library";
+  const auto source = directory.Path() / "Sources" / "Collide.nam";
+  const std::string content = "{\"collide\":1}";
+  CHECK(WriteTextFile(source, content));
+
+  const std::string hash = Sha256::ToHex(Sha256::Hash(content.data(), content.size()));
+  const auto target = root / "Models" / ("Collide-" + hash.substr(0, 16) + ".nam");
+
+  // Same name, different bytes: never overwrite or report a duplicate.
+  CHECK(WriteTextFile(target, "{\"different\":1}"));
+  const auto collision = LibraryManager::ImportFiles(root, {source}, {});
+  CHECK(collision.failed == 1);
+  std::string stored;
+  CHECK(LibraryLocation::ReadFileToString(target, stored, 1024));
+  CHECK(stored == "{\"different\":1}");
+
+  // Same bytes at the target path: genuinely already present.
+  CHECK(WriteTextFile(target, content));
+  const auto present = LibraryManager::ImportFiles(root, {source}, {});
+  CHECK(present.alreadyPresent == 1);
+
+  // Old temp files are swept; a fresh one may belong to a running import.
+  const auto oldTemp = root / "Models" / "import.tmp-1-1";
+  const auto newTemp = root / "Models" / "import.tmp-1-2";
+  CHECK(WriteTextFile(oldTemp, "x"));
+  CHECK(WriteTextFile(newTemp, "x"));
+  std::error_code error;
+  std::filesystem::last_write_time(
+    oldTemp, std::filesystem::file_time_type::clock::now() - std::chrono::hours(48), error);
+  CHECK(!error);
+  CHECK(LibraryManager::SweepStaleTempFiles(root, std::chrono::hours(24)) == 1);
+  CHECK(!std::filesystem::exists(oldTemp));
+  CHECK(std::filesystem::exists(newTemp));
+}
+
+void TestLibrarySessionDuplicates()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Data";
+  const auto settingsFile = directory.Path() / "settings.json";
+  CHECK(LibraryLocation::WriteSettingsFile(settingsFile, LibraryLocation::Settings{root, {}}));
+
+  const auto indexed = root / "Models" / "Amp-aaaaaaaaaaaaaaaa.nam";
+  const auto duplicate = root / "Models" / "Copy-bbbbbbbbbbbbbbbb.nam";
+  const auto unique = root / "Models" / "Other-cccccccccccccccc.nam";
+  CHECK(WriteTextFile(indexed, "same"));
+  CHECK(WriteTextFile(duplicate, "same"));
+  CHECK(WriteTextFile(unique, "different"));
+
+  LibraryItem item = MakeItem(root, 'a', "Amp");
+  item.path = indexed;
+  LibraryIndex index;
+  CHECK(index.AddOrUpdate(item));
+  CHECK(index.Save(root / "library.json", root));
+
+  LibrarySession session(LibrarySession::Config{settingsFile, root});
+  CHECK(session.Load());
+
+  const auto duplicates = session.FindDuplicateFiles();
+  CHECK(duplicates.size() == 1);
+
+  if (!duplicates.empty())
+    CHECK(duplicates[0] == duplicate);
+
+  std::string error;
+  CHECK(session.RemoveFiles(duplicates, error));
+  CHECK(!std::filesystem::exists(duplicate));
+  CHECK(std::filesystem::exists(indexed));
+}
+
+void TestLibrarySessionIrRoleMove()
+{
+  ScopedTempDir directory;
+  const auto root = directory.Path() / "Data";
+  const auto settingsFile = directory.Path() / "settings.json";
+  CHECK(LibraryLocation::WriteSettingsFile(settingsFile, LibraryLocation::Settings{root, {}}));
+
+  LibraryItem first = MakeItem(root, 'a', "Room");
+  first.kind = LibraryKind::Ir;
+  first.irRole = IrRole::Cab;
+  first.path = root / "Cab IRs" / "Room-aaaaaaaaaaaaaaaa.wav";
+  CHECK(WriteTextFile(first.path, "room"));
+
+  LibraryItem second = MakeItem(root, 'b', "Room2");
+  second.kind = LibraryKind::Ir;
+  second.irRole = IrRole::Cab;
+  second.path = root / "Cab IRs" / "Room2-bbbbbbbbbbbbbbbb.wav";
+  CHECK(WriteTextFile(second.path, "room2"));
+
+  LibraryIndex index;
+  CHECK(index.AddOrUpdate(first));
+  CHECK(index.AddOrUpdate(second));
+  CHECK(index.Save(root / "library.json", root));
+
+  LibrarySession session(LibrarySession::Config{settingsFile, root});
+  CHECK(session.Load());
+
+  // A same-named target with different bytes is never treated as a duplicate.
+  const auto collisionTarget = root / "Reverb IRs" / second.path.filename();
+  CHECK(WriteTextFile(collisionTarget, "different"));
+  CHECK(!session.SetIrRole(second.hash, IrRole::Reverb));
+  CHECK(std::filesystem::exists(second.path));
+  std::string collisionContent;
+  CHECK(LibraryLocation::ReadFileToString(collisionTarget, collisionContent, 1024));
+  CHECK(collisionContent == "different");
+
+  // A normal role change moves the file and updates the entry.
+  CHECK(session.SetIrRole(first.hash, IrRole::Reverb));
+  const auto moved = root / "Reverb IRs" / first.path.filename();
+  CHECK(std::filesystem::exists(moved));
+  CHECK(!std::filesystem::exists(first.path));
+  const LibraryItem* updated = session.FindByHash(first.hash);
+  CHECK(updated != nullptr);
+
+  if (updated != nullptr)
+    CHECK(updated->irRole == IrRole::Reverb);
+}
+
 void TestLibraryImport()
 {
   ScopedTempDir directory;
@@ -806,6 +928,9 @@ void RunLibraryTests()
   TestNamMetadataProbe();
   TestResolveContentPath();
   TestLibraryImport();
+  TestLibraryImportCollisionAndSweep();
+  TestLibrarySessionDuplicates();
+  TestLibrarySessionIrRoleMove();
   TestLibraryImportCancellation();
   TestLibraryWorker();
 }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -631,6 +632,54 @@ void DropbearLoader::DeleteLibraryItem(const std::string& hash)
 
                                 if (!mLibrarySession->Remove(hash, error))
                                   ReportLoadError("Could not delete library file", error);
+
+                                RefreshLibraryUi();
+                              });
+                            });
+}
+
+void DropbearLoader::RemoveLibraryDuplicates()
+{
+  IGraphics* pGraphics = GetUI();
+
+  if (pGraphics == nullptr || mLibrarySession == nullptr)
+    return;
+
+  const auto duplicates = mLibrarySession->FindDuplicateFiles();
+
+  if (duplicates.empty())
+  {
+    pGraphics->ShowMessageBox("No duplicate files were found in the library.", "Remove duplicates", kMB_OK,
+                              nullptr);
+    return;
+  }
+
+  std::string message = "Delete " + std::to_string(duplicates.size()) + " duplicate file(s)?\n\n";
+
+  constexpr std::size_t kMaxListed = 12;
+
+  for (std::size_t i = 0; i < duplicates.size() && i < kMaxListed; i++)
+    message += LibraryLocation::PathToUtf8(duplicates[i].filename()) + "\n";
+
+  if (duplicates.size() > kMaxListed)
+    message += "...\n";
+
+  message += "\nThe library keeps one copy of each file.";
+  const auto guard = mPresetChangeAlive;
+
+  pGraphics->ShowMessageBox(message.c_str(), "Remove duplicates", kMB_YESNO,
+                            [this, guard, duplicates](EMsgBoxResult result) {
+                              if (result != kYES)
+                                return;
+
+                              guard->Invoke([this, duplicates]() {
+                                if (!mLibrarySession)
+                                  return;
+
+                                std::string error;
+
+                                if (!mLibrarySession->RemoveFiles(duplicates, error))
+                                  ReportLoadError("Could not remove duplicates", error);
 
                                 RefreshLibraryUi();
                               });

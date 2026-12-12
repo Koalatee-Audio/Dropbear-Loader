@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -364,6 +365,50 @@ inline std::vector<std::filesystem::path> CollectFolderSources(const std::filesy
   return sources;
 }
 
+/**
+ * Removes leftover import temp files older than \p maxAge. A running import in
+ * another instance may still own a recent temp file, so age is the guard.
+ */
+inline std::size_t SweepStaleTempFiles(const std::filesystem::path& dataRoot,
+                                      std::chrono::hours maxAge = std::chrono::hours(24))
+{
+  std::size_t removed = 0;
+  const auto now = std::filesystem::file_time_type::clock::now();
+  const char* folders[] = {"Models", "Cab IRs", "Reverb IRs"};
+
+  for (const char* folder : folders)
+  {
+    std::error_code error;
+    const auto directory = dataRoot / folder;
+
+    if (!std::filesystem::is_directory(directory, error) || error)
+      continue;
+
+    for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error))
+    {
+      if (!it->is_regular_file(error) || error)
+        continue;
+
+      const std::string name = LibraryLocation::PathToUtf8(it->path().filename());
+
+      if (name.find(".tmp-") == std::string::npos)
+        continue;
+
+      const auto writeTime = it->last_write_time(error);
+
+      if (error || now - writeTime < maxAge)
+        continue;
+
+      std::filesystem::remove(it->path(), error);
+
+      if (!error)
+        ++removed;
+    }
+  }
+
+  return removed;
+}
+
 struct ImportOptions
 {
   IrRole irRole = IrRole::Cab; // destination for WAV files
@@ -580,7 +625,13 @@ inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
         {
           const auto finalPath = directory / fileName;
           std::error_code renameError;
-          std::filesystem::rename(tempPath, finalPath, renameError);
+
+          // Never replace an existing file (POSIX rename would): treat an
+          // existing target like a failed rename and verify its content below.
+          if (std::filesystem::exists(finalPath, error) && !error)
+            renameError = std::make_error_code(std::errc::file_exists);
+          else
+            std::filesystem::rename(tempPath, finalPath, renameError);
 
           if (renameError)
           {
@@ -588,8 +639,18 @@ inline ImportSummary ImportFiles(const std::filesystem::path& dataRoot,
 
             if (std::filesystem::exists(finalPath, error) && !error)
             {
-              result.status = ImportStatus::AlreadyPresent;
-              result.message = "This file is already in the library.";
+              // Same name, possibly stale dedupe data: only call it a
+              // duplicate when the bytes really match.
+              if (HashFile(finalPath) == hash)
+              {
+                result.status = ImportStatus::AlreadyPresent;
+                result.message = "This file is already in the library.";
+              }
+              else
+              {
+                result.status = ImportStatus::Failed;
+                result.message = "A different file with the same name is already in the library.";
+              }
             }
             else
             {

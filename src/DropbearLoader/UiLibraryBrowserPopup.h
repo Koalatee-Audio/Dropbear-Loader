@@ -47,6 +47,7 @@ public:
     std::function<void()> onRescan;
     std::function<void()> onCancelImport;
     std::function<void()> onChooseRoot;
+    std::function<void()> onRemoveDuplicates;
     std::function<void(const std::string& hash, const std::string& name)> onRename;
     std::function<void(const std::string& hash)> onFavourite;
     std::function<void(const std::string& hash)> onDetails;
@@ -909,6 +910,9 @@ private:
     mBarButtons[0]->SetDisabled(mBusy);
     mBarButtons[1]->SetDisabled(mBusy);
     mBarButtons[2]->SetDisabled(mBusy && mMode == Mode::Manage);
+    mBarButtons[4]->SetLabel("REMOVE DUPES");
+    mBarButtons[4]->Hide(mMode != Mode::Manage);
+    mBarButtons[4]->SetDisabled(mBusy);
   }
 
   void BeginRename(const std::string& hash, int row)
@@ -977,19 +981,19 @@ private:
       }, nullptr);
     }
 
-    const float barWidths[4] = {150.f, 150.f, 200.f, 110.f};
+    const float barWidths[5] = {150.f, 150.f, 200.f, 110.f, 150.f};
     const float barGap = 8.f;
     float barWidth = 0.f;
 
     for (float width : barWidths)
       barWidth += width;
 
-    barWidth += barGap * 3.f;
+    barWidth += barGap * 4.f;
     mStatusRect = IRECT(left, barRow.T, right - barWidth - 10.f, barRow.B);
 
     float x = right - barWidth;
 
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 5; i++)
     {
       mBarButtons[i] = addButton(IRECT(x, barRow.T, x + barWidths[i], barRow.B), "", buttonText, nullptr, nullptr);
       x += barWidths[i] + barGap;
@@ -1037,6 +1041,13 @@ private:
       {
         mActions.onRescan();
       }
+    });
+
+    mBarButtons[4]->SetActionFunction([this](IControl*) {
+      mOpenDropdown = -1;
+
+      if (mActions.onRemoveDuplicates)
+        mActions.onRemoveDuplicates();
     });
 
     mSearchEntry = new PresetTextEntryControl(
@@ -1265,7 +1276,7 @@ private:
   std::vector<Item> mItems;
   std::vector<const Item*> mVisible;
   PresetTextEntryControl* mSearchEntry = nullptr;
-  ActionButtonControl* mBarButtons[4] = {nullptr, nullptr, nullptr, nullptr};
+  ActionButtonControl* mBarButtons[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   std::function<void(const std::string&)> mPickHandler;
   std::function<void()> mBrowseHandler;
   PresetScrollDragState mScrollDrag;

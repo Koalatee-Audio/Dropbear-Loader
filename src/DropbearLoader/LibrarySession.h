@@ -1,9 +1,12 @@
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -63,6 +66,7 @@ public:
       return false;
 
     mIndexFile = mRoot / "library.json";
+    LibraryManager::SweepStaleTempFiles(mRoot);
 
     if (!mIndex.Load(mIndexFile, mRoot))
     {
@@ -106,6 +110,7 @@ public:
 
     mRoot = root;
     mIndexFile = root / "library.json";
+    LibraryManager::SweepStaleTempFiles(mRoot);
 
     if (!mIndex.Load(mIndexFile, mRoot))
     {
@@ -318,9 +323,15 @@ public:
 
       if (std::filesystem::exists(target, error) && !error)
       {
-        // Content-addressed names mean an existing target is the same bytes;
-        // drop the duplicate copy.
+        // The name carries only a 64-bit prefix: verify the full content
+        // before deleting the source as a duplicate.
+        if (LibraryManager::HashFile(target) != item->hash)
+          return false;
+
         std::filesystem::remove(item->path, error);
+
+        if (error)
+          return false;
       }
       else
       {
@@ -382,6 +393,111 @@ public:
   {
     static constexpr const char* kValues[] = {"clean", "overdrive", "crunch", "hi_gain", "fuzz"};
     return CycleStringTag(hash, &LibraryItem::toneType, kValues, 5);
+  }
+
+  /**
+   * Files in the library folders whose content already exists under another
+   * path. The indexed path is kept. Sizes are compared before hashing so only
+   * plausible groups are read.
+   */
+  std::vector<std::filesystem::path> FindDuplicateFiles() const
+  {
+    struct Candidate
+    {
+      std::filesystem::path path;
+      std::uintmax_t size = 0;
+    };
+
+    std::vector<Candidate> files;
+    const char* folders[] = {"Models", "Cab IRs", "Reverb IRs"};
+
+    for (const char* folder : folders)
+    {
+      std::error_code error;
+      const auto directory = mRoot / folder;
+
+      if (!std::filesystem::is_directory(directory, error) || error)
+        continue;
+
+      for (std::filesystem::recursive_directory_iterator it(directory, error), end; !error && it != end;
+           it.increment(error))
+      {
+        if (!it->is_regular_file(error) || error)
+          continue;
+
+        const std::string extension = LibraryManager::Detail::LowerExtension(it->path());
+
+        if (extension != ".nam" && extension != ".wav")
+          continue;
+
+        const auto size = it->file_size(error);
+
+        if (error)
+          continue;
+
+        files.push_back({it->path(), size});
+      }
+    }
+
+    std::sort(files.begin(), files.end(), [](const Candidate& a, const Candidate& b) {
+      return a.size != b.size ? a.size < b.size : a.path < b.path;
+    });
+
+    // Seed with the indexed copy of each content so it is the one kept.
+    std::unordered_map<std::string, std::filesystem::path> kept;
+
+    for (const auto& item : mIndex.Items())
+      kept.emplace(item.hash, item.path);
+
+    std::vector<std::filesystem::path> duplicates;
+
+    for (std::size_t begin = 0; begin < files.size();)
+    {
+      std::size_t end = begin + 1;
+
+      while (end < files.size() && files[end].size == files[begin].size)
+        ++end;
+
+      // A unique size cannot be a duplicate.
+      if (end - begin > 1)
+      {
+        for (std::size_t i = begin; i < end; i++)
+        {
+          const std::string hash = LibraryManager::HashFile(files[i].path);
+
+          if (hash.empty())
+            continue;
+
+          const auto inserted = kept.emplace(hash, files[i].path);
+
+          if (!inserted.second && !LibraryIndexDetail::PathsEqual(inserted.first->second, files[i].path))
+            duplicates.push_back(files[i].path);
+        }
+      }
+
+      begin = end;
+    }
+
+    std::sort(duplicates.begin(), duplicates.end());
+    return duplicates;
+  }
+
+  /** Deletes files (duplicates) and reports the first failure. */
+  bool RemoveFiles(const std::vector<std::filesystem::path>& files, std::string& error)
+  {
+    for (const auto& file : files)
+    {
+      std::error_code removeError;
+      std::filesystem::remove(file, removeError);
+
+      if (removeError)
+      {
+        error = "The file could not be deleted: " + removeError.message();
+        return false;
+      }
+    }
+
+    return true;
   }
 
 private:

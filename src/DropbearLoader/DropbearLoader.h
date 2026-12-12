@@ -467,6 +467,8 @@ private:
                           const std::string& tone,
                           const std::string& role);
   void DeleteLibraryItem(const std::string& hash);
+  /** Confirms and deletes library files whose content exists twice. */
+  void RemoveLibraryDuplicates();
   /**
    * Content-hash resolution for preset save/restore. The snapshot is a copy of
    * the library index so restore can run off the UI thread without touching

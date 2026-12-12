@@ -607,7 +607,13 @@ public:
       for (const LibraryItem* item : sorted)
         document["items"].push_back(LibraryIndexDetail::ItemToJson(*item, root));
 
-      return LibraryLocation::WriteFileAtomically(file, document.dump(2));
+      const std::string text = document.dump(2);
+
+      // Refuse to write an index the next launch could not read back.
+      if (text.size() > kMaxIndexBytes)
+        return false;
+
+      return LibraryLocation::WriteFileAtomically(file, text);
     }
     catch (...)
     {
