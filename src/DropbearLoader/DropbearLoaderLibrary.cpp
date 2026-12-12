@@ -540,6 +540,9 @@ void DropbearLoader::ChooseLibraryFolderAt(const std::filesystem::path& root)
   if (mLibrarySession == nullptr)
     return;
 
+  if (LibraryIndexDetail::PathsEqual(root, mLibrarySession->Root()))
+    return;
+
   std::string reason;
 
   if (!LibraryLocation::IsValidRoot(root, &reason))
@@ -553,11 +556,14 @@ void DropbearLoader::ChooseLibraryFolderAt(const std::filesystem::path& root)
   if (graphics == nullptr)
     return;
 
+  const std::string rootText = LibraryLocation::PathToUtf8(root);
+  const std::string message =
+    "Use this folder from now on?\n\n" + rootText +
+    "\n\nPresets and the library will be read from and saved to this folder. Nothing is moved: existing files stay "
+    "in the old folder. Presets resolve imported files by content hash, so they keep working.";
   const auto guard = mPresetChangeAlive;
   graphics->ShowMessageBox(
-    "Use this folder for presets and the library?\n\nPresets resolve imported files by content hash, so they keep "
-    "working after the move. Presets in the old folder are not moved automatically.",
-    "Change data folder", kMB_YESNO, [this, guard, root](EMsgBoxResult result) {
+    message.c_str(), "Set data folder", kMB_YESNO, [this, guard, root](EMsgBoxResult result) {
       if (result != kYES)
         return;
 

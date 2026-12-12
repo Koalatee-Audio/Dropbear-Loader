@@ -654,6 +654,9 @@ void TestLibrarySessionEdits()
   // Invalid names are rejected before touching the index.
   CHECK(!session.Rename(item.hash, ""));
 
+  // Choosing the current root is a no-op, not a failed settings write.
+  CHECK(session.SetRoot(session.Root()));
+
   // Root changes persist to settings and load the new index.
   CHECK(session.SetRoot(secondRoot));
   LibraryLocation::Settings settings;

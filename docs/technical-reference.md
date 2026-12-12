@@ -852,9 +852,9 @@ build, `scripts/package-installer.ps1` invokes Inno Setup (6.6+ or 7) and writes
 `build/installer/DropbearLoader-<version>-win-x64-setup.exe`. The installer lets
 the user choose the app folder and the VST3 folder, and asks for the shared data
 folder (default `Documents\Dropbear Loader`) only when no `settings.json`
-exists yet. The uninstaller offers independent removal of settings, presets and
-the imported library, plus removing the data root itself when it is empty;
-everything is kept by default and during silent uninstalls.
+exists yet. The uninstaller offers independent removal of settings (preselected),
+presets and the imported library; it deletes the data root only when it is left
+empty, and silent uninstalls remove no user data.
 
 The repository URL is
 <https://github.com/Koalatee-Audio/Dropbear-Loader>. The project is released

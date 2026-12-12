@@ -86,8 +86,12 @@ public:
    */
   bool SetRoot(const std::filesystem::path& root)
   {
-    if (root.empty() || LibraryIndexDetail::PathsEqual(root, mRoot))
+    if (root.empty())
       return false;
+
+    // Choosing the current folder is a no-op, not a settings write.
+    if (LibraryIndexDetail::PathsEqual(root, mRoot))
+      return true;
 
     if (mWorker.IsBusy())
       return false;
