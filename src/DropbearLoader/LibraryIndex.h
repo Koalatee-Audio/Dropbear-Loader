@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -451,21 +452,25 @@ public:
   std::size_t MergeFrom(const LibraryIndex& other)
   {
     std::size_t added = 0;
+    std::unordered_map<std::string, std::size_t> positions;
+    positions.reserve(mItems.size());
+
+    for (std::size_t i = 0; i < mItems.size(); i++)
+      positions.emplace(mItems[i].hash, i);
 
     for (const auto& incoming : other.mItems)
     {
-      auto it = std::find_if(mItems.begin(), mItems.end(), [&incoming](const LibraryItem& item) {
-        return item.hash == incoming.hash;
-      });
+      const auto found = positions.find(incoming.hash);
 
-      if (it == mItems.end())
+      if (found == positions.end())
       {
+        positions.emplace(incoming.hash, mItems.size());
         mItems.push_back(incoming);
         ++added;
         continue;
       }
 
-      LibraryItem& existing = *it;
+      LibraryItem& existing = mItems[found->second];
 
       if (incoming.lastUsedAt > existing.lastUsedAt)
       {
@@ -506,12 +511,20 @@ public:
    */
   void PreserveMetadataFrom(const LibraryIndex& other)
   {
+    std::unordered_map<std::string, const LibraryItem*> byHash;
+    byHash.reserve(other.mItems.size());
+
+    for (const auto& item : other.mItems)
+      byHash.emplace(item.hash, &item);
+
     for (auto& item : mItems)
     {
-      const LibraryItem* live = other.FindByHash(item.hash);
+      const auto found = byHash.find(item.hash);
 
-      if (live == nullptr)
+      if (found == byHash.end())
         continue;
+
+      const LibraryItem* live = found->second;
 
       item.displayName = live->displayName.empty() ? item.displayName : live->displayName;
       item.category = live->category.empty() ? item.category : live->category;
