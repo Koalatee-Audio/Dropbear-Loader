@@ -407,6 +407,10 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     UpdateBandUi();
     UpdateGateUi();
     UpdateRoutingUi();
+    // Freshly created controls start at zero. A host resize can rebuild this
+    // tree after the editor opened, so push the current parameter values into
+    // the new controls instead of waiting for the next host change.
+    SendCurrentParamValuesFromDelegate();
     // The rebuild replaced the preset controls; restore their dynamic labels
     // and disabled states on the next idle pass.
     mNeedsPresetUiUpdate.store(true, std::memory_order_release);
