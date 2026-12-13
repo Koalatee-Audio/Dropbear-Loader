@@ -185,6 +185,17 @@ library so they are easy to find and can travel with presets.
   stored relative to the root so moving the root does not invalidate it. A
   missing/corrupt index triggers a background rescan; the filesystem is the
   source of truth.
+- **Index schema changes**: the file carries a top-level `schemaVersion`
+  (`LibraryIndex::kSchemaVersion`, currently 1) and `Load` accepts exactly that
+  version; anything else rejects the whole file and the session clears the index
+  and rescans. Per-entry parsing tolerates missing and unknown fields, so
+  additive changes need no version bump. There is no migration path yet, and
+  display names, tags, favourites, IR role and timestamps live only in
+  `library.json`, so a rescan cannot rebuild them. Any version bump must ship
+  its migration (or an explicit decision to reset that metadata) in the same
+  change: once a new build saves, the old file is overwritten and the old
+  metadata is unrecoverable. Tracked in
+  [issue #5](https://github.com/Koalatee-Audio/Dropbear-Loader/issues/5).
 - **Import**: single file, multi-select (Win32 dialog) or a folder scanned
   recursively. The worker streams each file through SHA-256 while copying to a
   temp file in the destination, validates the content lightly (NAM starts with
