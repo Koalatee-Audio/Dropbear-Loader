@@ -1,9 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <utility>
+#include <vector>
 
 #include "IControls.h"
+
+class ModalStack;
 
 /** Standard close-button rect inside a modal panel header. */
 inline IRECT ModalCloseButtonRect(const IRECT& panelBounds)
@@ -31,6 +35,9 @@ public:
   /** Optional Escape / Return actions, supplied by the popup's owner. */
   void SetEscapeAction(std::function<void()> action) { mEscapeAction = std::move(action); }
   void SetDefaultAction(std::function<void()> action) { mDefaultAction = std::move(action); }
+
+  /** The stack that owns this popup's show/hide ordering. */
+  void SetModalStack(ModalStack* stack) { mStack = stack; }
 
   /** Returns true when this modal consumed the key. */
   bool HandleKey(const IKeyPress& key)
@@ -67,13 +74,7 @@ public:
   }
 
   /** Focusing starts fresh every time the modal is shown. */
-  void Hide(bool hide) override
-  {
-    if (!hide)
-      mFocusIndex = -1;
-
-    IContainerBase::Hide(hide);
-  }
+  void Hide(bool hide) override;
 
 protected:
   void DrawChrome(IGraphics& g)
@@ -139,5 +140,141 @@ private:
 
   std::function<void()> mEscapeAction;
   std::function<void()> mDefaultAction;
+  ModalStack* mStack = nullptr;
   int mFocusIndex = -1;
 };
+
+/**
+ * Owns the modal layer as a stack. Only the top popup is visible; opening a
+ * popup hides the one underneath, and closing the top restores it. Popups
+ * report their own show/hide through ModalPopupControl::Hide, so close
+ * buttons, Escape handling and direct Hide() calls all unwind consistently.
+ */
+class ModalStack
+{
+public:
+  void Open(ModalPopupControl* modal)
+  {
+    if (modal != nullptr)
+      modal->Hide(false);
+  }
+
+  void Close(ModalPopupControl* modal)
+  {
+    if (modal != nullptr)
+      modal->Hide(true);
+  }
+
+  void Toggle(ModalPopupControl* modal)
+  {
+    if (modal == nullptr)
+      return;
+
+    if (IsOpen(modal))
+      Close(modal);
+    else
+      Open(modal);
+  }
+
+  void CloseAll()
+  {
+    if (mStack.empty())
+      return;
+
+    mSyncing = true;
+
+    for (auto it = mStack.rbegin(); it != mStack.rend(); ++it)
+      (*it)->Hide(true);
+
+    mStack.clear();
+    mSyncing = false;
+  }
+
+  /** Forgets the open modals without touching them (editor rebuild). */
+  void Clear()
+  {
+    mStack.clear();
+    mSyncing = false;
+  }
+
+  ModalPopupControl* Top() const { return mStack.empty() ? nullptr : mStack.back(); }
+
+  bool IsOpen(const ModalPopupControl* modal) const
+  {
+    return std::find(mStack.begin(), mStack.end(), modal) != mStack.end();
+  }
+
+private:
+  friend class ModalPopupControl;
+
+  void OnVisibilityChanged(ModalPopupControl* modal, bool hide)
+  {
+    if (mSyncing)
+      return;
+
+    if (hide)
+    {
+      const auto it = std::find(mStack.begin(), mStack.end(), modal);
+
+      if (it == mStack.end())
+        return;
+
+      mSyncing = true;
+
+      // Anything above the closing modal belongs to it; drop it too.
+      for (auto above = it + 1; above != mStack.end(); ++above)
+        (*above)->Hide(true);
+
+      mStack.erase(it, mStack.end());
+      mSyncing = false;
+      ShowTop();
+      return;
+    }
+
+    // A modal being shown goes on top of whatever is already open.
+    if (!mStack.empty() && mStack.back() == modal)
+      return;
+
+    const auto existing = std::find(mStack.begin(), mStack.end(), modal);
+
+    if (existing != mStack.end())
+      mStack.erase(existing);
+
+    mSyncing = true;
+
+    if (!mStack.empty())
+      mStack.back()->Hide(true);
+
+    mStack.push_back(modal);
+    mSyncing = false;
+  }
+
+  void ShowTop()
+  {
+    if (mStack.empty())
+      return;
+
+    ModalPopupControl* top = mStack.back();
+
+    if (top->IsHidden())
+    {
+      mSyncing = true;
+      top->Hide(false);
+      mSyncing = false;
+    }
+  }
+
+  std::vector<ModalPopupControl*> mStack;
+  bool mSyncing = false;
+};
+
+inline void ModalPopupControl::Hide(bool hide)
+{
+  if (!hide)
+    mFocusIndex = -1;
+
+  IContainerBase::Hide(hide);
+
+  if (mStack != nullptr)
+    mStack->OnVisibilityChanged(this, hide);
+}

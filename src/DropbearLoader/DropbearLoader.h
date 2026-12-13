@@ -40,6 +40,10 @@
 using namespace iplug;
 using namespace igraphics;
 
+// The modal layer relies on the namespaces above to keep its control types
+// unqualified like the rest of the UI headers.
+#include "UiModal.h"
+
 class ActionButtonControl;
 class BpmControl;
 class FooterMatchControl;
@@ -279,6 +283,10 @@ public:
   int UnserializeState(const IByteChunk& chunk, int startPos) override;
 
 private:
+  // Owns show/hide ordering for every popup: one visible modal at a time,
+  // with the previous one restored when the top closes.
+  ModalStack mModalStack;
+
   static constexpr int kNumBands = Dropbear::kNumBands;
   static constexpr int kNumIRSlots = Dropbear::kNumIRSlots;
   // The third IR path is the final reverb slot, kept in the same state array.
@@ -434,8 +442,7 @@ private:
                          bool reverbIRsOnly,
                          const char* title,
                          std::function<void(const std::string&)> onSelected,
-                         std::function<void()> onBrowse,
-                         bool keepFxChainPopup = false);
+                         std::function<void()> onBrowse);
   /**
    * Opens the library picker and falls back to the native file dialog from
    * BROWSE FILES. onPath runs with an absolute path that is valid only for the
@@ -446,8 +453,7 @@ private:
                            bool reverbIRsOnly,
                            const char* title,
                            const WDL_String& initialDir,
-                           std::function<void(const char*)> onPath,
-                           bool keepFxChainPopup = false);
+                           std::function<void(const char*)> onPath);
   void PumpLibraryWorker();
   void PollLibrarySearchEntry();
   void RefreshLibraryUi();
@@ -591,8 +597,6 @@ private:
   double CurrentBpm() const;
   void OpenNamPopup(int band);
   void OpenGatePopup();
-  /** Hides the settings layer; keepFxChainPopup leaves the pedal board open. */
-  void CloseSettingsPopups(bool keepFxChainPopup = false);
   void ApplySlimming();
   bool BandHasModel(int band) const;
   int ModelFileCount(int band) const;

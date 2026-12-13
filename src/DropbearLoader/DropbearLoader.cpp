@@ -381,7 +381,10 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   mLayoutFunc = [this](IGraphics* pGraphics) {
     // A window/host resize re-runs this layout for the new bounds. Drop the
     // previous control tree first (the deferred resize waits until nothing is
-    // captured) so controls are rebuilt instead of duplicated.
+    // captured) so controls are rebuilt instead of duplicated. The modal stack
+    // holds raw popup pointers, so forget them before the controls are freed.
+    mModalStack.Clear();
+
     if (pGraphics->NControls() > 0)
       pGraphics->RemoveControls(0);
 
@@ -1874,24 +1877,8 @@ bool DropbearLoader::HandleEditorKey(int virtualKey, bool isUp)
   if (isUp)
     return false;
 
-  // Topmost modal first, matching the order the popups are stacked in.
-  const auto tryPopup = [virtualKey](ModalPopupControl* popup) {
-    return popup != nullptr && !popup->IsHidden() && popup->HandleKey(IKeyPress("", virtualKey));
-  };
-
-  if (tryPopup(mFxAddPopup)) return true;
-  if (tryPopup(mFxChainPopup)) return true;
-
-  for (int b = 0; b < kNumBands; b++)
-    if (tryPopup(mNamPopups[b])) return true;
-
-  if (tryPopup(mGatePopup)) return true;
-  if (tryPopup(mRenamePopup)) return true;
-  if (tryPopup(mCreateFolderPopup)) return true;
-  if (tryPopup(mSaveCopyPopup)) return true;
-  if (tryPopup(mPresetPopup)) return true;
-
-  return false;
+  ModalPopupControl* top = mModalStack.Top();
+  return top != nullptr && top->HandleKey(IKeyPress("", virtualKey));
 }
 
 void DropbearLoader::UpdatePopupAvailability()
@@ -2644,7 +2631,6 @@ double DropbearLoader::CurrentBpm() const
 
 void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
 {
-  CloseSettingsPopups();
   if (mFxChainPopup == nullptr || mFxBoard == nullptr)
     return;
 
@@ -2677,7 +2663,7 @@ void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
     MakeFxBoardCallbacks(scope, band));
   if (mFxChainGainControl)
     mFxChainGainControl->SetDb(chain.outputGainDb);
-  mFxChainPopup->Hide(false);
+  mModalStack.Open(mFxChainPopup);
   mFxBoard->SetDirty(false);
   UpdateAutoLevelButtonStates();
 }
@@ -2713,26 +2699,7 @@ void DropbearLoader::OpenNamPopup(int band)
   if (!BandHasModel(band))
     return;
 
-  for (int i = 0; i < kNumBands; i++)
-  {
-    if (mNamPopups[i] && i != band)
-      mNamPopups[i]->Hide(true);
-  }
-
-  if (mFxChainPopup)
-    mFxChainPopup->Hide(true);
-
-  if (mFxAddPopup)
-    mFxAddPopup->Hide(true);
-
-  if (mGatePopup)
-    mGatePopup->Hide(true);
-
-  if (mPresetPopup)
-    mPresetPopup->Hide(true);
-
-  if (mNamPopups[band])
-    mNamPopups[band]->Hide(!mNamPopups[band]->IsHidden());
+  mModalStack.Toggle(mNamPopups[band]);
 }
 
 void DropbearLoader::OpenGatePopup()
@@ -2742,39 +2709,7 @@ void DropbearLoader::OpenGatePopup()
   if (GetParam(kGateEnable)->Value() <= 0.5)
     return;
 
-  for (int i = 0; i < kNumBands; i++)
-  {
-    if (mNamPopups[i]) mNamPopups[i]->Hide(true);
-  }
-
-  if (mFxChainPopup)
-    mFxChainPopup->Hide(true);
-
-  if (mFxAddPopup)
-    mFxAddPopup->Hide(true);
-
-  if (mPresetPopup)
-    mPresetPopup->Hide(true);
-
-  if (mGatePopup)
-    mGatePopup->Hide(!mGatePopup->IsHidden());
-}
-
-void DropbearLoader::CloseSettingsPopups(bool keepFxChainPopup)
-{
-  for (int i = 0; i < kNumBands; i++)
-  {
-    if (mNamPopups[i]) mNamPopups[i]->Hide(true);
-  }
-  if (mFxChainPopup && !keepFxChainPopup) mFxChainPopup->Hide(true);
-  if (mFxAddPopup) mFxAddPopup->Hide(true);
-  if (mGatePopup) mGatePopup->Hide(true);
-  if (mPresetPopup) mPresetPopup->Hide(true);
-  if (mSaveCopyPopup) mSaveCopyPopup->Hide(true);
-  if (mRenamePopup) mRenamePopup->Hide(true);
-  if (mCreateFolderPopup) mCreateFolderPopup->Hide(true);
-  if (mLibraryPopup) mLibraryPopup->Hide(true);
-  if (mLibraryDetailsPopup) mLibraryDetailsPopup->Hide(true);
+  mModalStack.Toggle(mGatePopup);
 }
 
 // Shared by the topology refresh and the file-label refresh: both need the
@@ -2838,7 +2773,7 @@ void DropbearLoader::UpdateBandUi()
     return;
 
   // A topology change can disable a block whose settings layer is open.
-  CloseSettingsPopups();
+  mModalStack.CloseAll();
 
   // Active blocks read LOW/MID/HIGH in SPLIT mode, or CENTER/LEFT/RIGHT in AMP
   // mode. Inactive blocks read DISABLED with a neutral grey header fill.

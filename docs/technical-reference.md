@@ -705,6 +705,14 @@ effects inside each chain* is free.
   resources; the centred preset group and the standalone settings cog keep
   their existing positions. The left icon group sits between the wordmark and
   the centred selector without overlapping either.
+- Modal popups are siblings on one graphics layer, so `ModalStack` in
+  `UiModal.h` owns their ordering: only the top popup is visible, opening one
+  hides the previous, and hiding the top restores it (close buttons, Escape and
+  direct `Hide()` calls all unwind through `ModalPopupControl::Hide`). Keyboard
+  handling asks the stack for its top popup instead of maintaining a separate
+  z-order list. Callers open nested layers (library details over the library,
+  the IR picker over the pedal board, preset dialogs over the preset browser)
+  without closing their parent first.
 - The full-width main-screen footer sits on a slightly darker 32 px strip. From
   left to right: standalone CPU and latency readouts (Remix processor/timer
   icons), the **OUTPUT MATCH** label and its independent **NAM** / **CAB** /
@@ -795,7 +803,7 @@ src/DropbearLoader/
   UiControls.h                 Umbrella for the UI headers below
   UiStyle.h                    Shared UI palette, text styles and tokens
   UiFont.h                     Shared typography scale (used by editor and pedals)
-  UiModal.h                    Modal popup chrome base and close geometry
+  UiModal.h                    Modal popup chrome base, close geometry and modal stack
   UiEditorControls.h           Editor control widgets and control tag tables
   UiMeterControl.h             Gain meter control and meter colours
   UiStatusControl.h            CPU/latency status readout

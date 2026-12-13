@@ -616,10 +616,12 @@ void DropbearLoader::OpenSaveCopyPopup(bool newPreset)
     return;
 
   const bool wasHidden = mSaveCopyPopup->IsHidden();
-  CloseSettingsPopups();
 
   if (!wasHidden)
+  {
+    mModalStack.Close(mSaveCopyPopup);
     return;
+  }
 
   std::string name;
 
@@ -639,7 +641,7 @@ void DropbearLoader::OpenSaveCopyPopup(bool newPreset)
   // folders that already exist, so there is no free-text folder entry.
   mSaveCopyPopup->SetFolders(PresetManager::ListFolders(), "");
   mSaveCopyPopup->SetName(suggested.Get());
-  mSaveCopyPopup->Hide(false);
+  mModalStack.Open(mSaveCopyPopup);
 }
 
 void DropbearLoader::OpenPresetRenamePopup(const std::string& folder, const std::string& name)
@@ -651,7 +653,7 @@ void DropbearLoader::OpenPresetRenamePopup(const std::string& folder, const std:
 
   const bool wasHidden = mRenamePopup->IsHidden();
 
-  // The modal dialogs are separate top layers; never stack them.
+  // Preset dialogs are alternatives; close siblings before opening this one.
   if (mSaveCopyPopup)
     mSaveCopyPopup->Hide(true);
 
@@ -662,7 +664,7 @@ void DropbearLoader::OpenPresetRenamePopup(const std::string& folder, const std:
     return;
 
   mRenamePopup->SetPreset(folder, name);
-  mRenamePopup->Hide(false);
+  mModalStack.Open(mRenamePopup);
 }
 
 void DropbearLoader::OpenFolderRenamePopup(const std::string& folder)
@@ -674,7 +676,7 @@ void DropbearLoader::OpenFolderRenamePopup(const std::string& folder)
 
   const bool wasHidden = mRenamePopup->IsHidden();
 
-  // The modal dialogs are separate top layers; never stack them.
+  // Preset dialogs are alternatives; close siblings before opening this one.
   if (mSaveCopyPopup)
     mSaveCopyPopup->Hide(true);
 
@@ -685,7 +687,7 @@ void DropbearLoader::OpenFolderRenamePopup(const std::string& folder)
     return;
 
   mRenamePopup->SetFolder(folder);
-  mRenamePopup->Hide(false);
+  mModalStack.Open(mRenamePopup);
 }
 
 void DropbearLoader::OpenCreateFolderPopup()
@@ -697,7 +699,7 @@ void DropbearLoader::OpenCreateFolderPopup()
 
   const bool wasHidden = mCreateFolderPopup->IsHidden();
 
-  // These dialogs are separate top layers; never stack them.
+  // Preset dialogs are alternatives; close siblings before opening this one.
   if (mSaveCopyPopup)
     mSaveCopyPopup->Hide(true);
 
@@ -708,7 +710,7 @@ void DropbearLoader::OpenCreateFolderPopup()
     return;
 
   mCreateFolderPopup->SetName("");
-  mCreateFolderPopup->Hide(false);
+  mModalStack.Open(mCreateFolderPopup);
 }
 
 void DropbearLoader::DeleteCurrentPreset()
@@ -815,12 +817,14 @@ void DropbearLoader::CreatePresetFolder(const std::string& requestedFolder)
 
 void DropbearLoader::OpenPresetManager()
 {
-  const bool wasHidden = mPresetPopup == nullptr || mPresetPopup->IsHidden();
-
-  CloseSettingsPopups();
-
-  if (mPresetPopup == nullptr || !wasHidden)
+  if (mPresetPopup == nullptr)
     return;
+
+  if (!mPresetPopup->IsHidden())
+  {
+    mModalStack.Close(mPresetPopup);
+    return;
+  }
 
   {
     std::lock_guard<std::mutex> lock(mPresetStateMutex);
@@ -828,7 +832,7 @@ void DropbearLoader::OpenPresetManager()
   }
 
   UpdatePresetManagerLists();
-  mPresetPopup->Hide(false);
+  mModalStack.Open(mPresetPopup);
 }
 
 void DropbearLoader::UpdatePresetManagerLists()

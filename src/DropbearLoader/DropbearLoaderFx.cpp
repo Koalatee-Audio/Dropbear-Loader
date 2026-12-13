@@ -354,7 +354,7 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
     mNeedsFxBoardRebind.store(true, std::memory_order_release);
   };
 
-  OpenLibraryOrBrowse(false, true, true, "SELECT IR", initialDir, applyPath, true);
+  OpenLibraryOrBrowse(false, true, true, "SELECT IR", initialDir, applyPath);
 }
 
 void DropbearLoader::RefreshConvolutionIRs()

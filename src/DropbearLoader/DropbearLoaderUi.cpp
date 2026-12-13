@@ -1022,6 +1022,17 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
     // Settings layers are attached last so they draw above every panel.
     // Old comp popups removed (the Compressor effect now lives in FX chains)
 
+    // Every modal joins the shared stack, which owns show/hide ordering.
+    const auto attachModal = [this, pGraphics](ModalPopupControl* popup, int tag = -1) {
+      if (tag >= 0)
+        pGraphics->AttachControl(popup, tag);
+      else
+        pGraphics->AttachControl(popup);
+
+      popup->SetModalStack(&mModalStack);
+      popup->Hide(true);
+    };
+
     for (int b = 0; b < kNumBands; b++)
     {
       const IRECT panel(rects.bounds.MW() - 260.f, rects.bounds.MH() - 140.f,
@@ -1056,8 +1067,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
           }
         });
 
-      pGraphics->AttachControl(pPopup);
-      pPopup->Hide(true);
+      attachModal(pPopup);
       mNamPopups[b] = pPopup;
     }
 
@@ -1098,8 +1108,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
           pContainer->AddChildControl(mFxBoard);
         });
       pPopup->SetTitleRightInset(200.f);
-      pGraphics->AttachControl(pPopup);
-      pPopup->Hide(true);
+      attachModal(pPopup);
       mFxChainPopup = pPopup;
     }
 
@@ -1150,8 +1159,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
           }
         });
 
-      pGraphics->AttachControl(pPopup);
-      pPopup->Hide(true);
+      attachModal(pPopup);
       mGatePopup = pPopup;
     }
 
@@ -1242,8 +1250,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       };
 
       mPresetPopup = new PresetManagerPopupControl(rects.bounds, panel, std::move(actions));
-      pGraphics->AttachControl(mPresetPopup, kCtrlPresetManager);
-      mPresetPopup->Hide(true);
+      attachModal(mPresetPopup, kCtrlPresetManager);
       UpdatePresetManagerLists();
     }
 
@@ -1267,8 +1274,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       actions.onRemoveDuplicates = [this]() { RemoveLibraryDuplicates(); };
 
       mLibraryPopup = new LibraryBrowserPopupControl(rects.bounds, panel, std::move(actions));
-      pGraphics->AttachControl(mLibraryPopup, kCtrlLibraryManager);
-      mLibraryPopup->Hide(true);
+      attachModal(mLibraryPopup, kCtrlLibraryManager);
     }
 
     // Item details editor: attached after the browser so it draws above it.
@@ -1286,8 +1292,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       };
 
       mLibraryDetailsPopup = new LibraryDetailsPopupControl(rects.bounds, panel, std::move(actions));
-      pGraphics->AttachControl(mLibraryDetailsPopup, kCtrlLibraryDetails);
-      mLibraryDetailsPopup->Hide(true);
+      attachModal(mLibraryDetailsPopup, kCtrlLibraryDetails);
     }
 
     {
@@ -1317,8 +1322,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       actions.onCancel = [this]() { mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
       mSaveCopyPopup = new PresetSaveCopyPopupControl(rects.bounds, panel, std::move(actions));
-      pGraphics->AttachControl(mSaveCopyPopup, kCtrlPresetSaveCopy);
-      mSaveCopyPopup->Hide(true);
+      attachModal(mSaveCopyPopup, kCtrlPresetSaveCopy);
     }
 
     {
@@ -1339,8 +1343,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       actions.onCancel = [this]() { mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
       mRenamePopup = new PresetRenamePopupControl(rects.bounds, panel, std::move(actions));
-      pGraphics->AttachControl(mRenamePopup, kCtrlPresetRename);
-      mRenamePopup->Hide(true);
+      attachModal(mRenamePopup, kCtrlPresetRename);
     }
 
     {
@@ -1353,8 +1356,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       actions.onCancel = [this]() { mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
       mCreateFolderPopup = new PresetCreateFolderPopupControl(rects.bounds, panel, std::move(actions));
-      pGraphics->AttachControl(mCreateFolderPopup, kCtrlPresetCreateFolder);
-      mCreateFolderPopup->Hide(true);
+      attachModal(mCreateFolderPopup, kCtrlPresetCreateFolder);
     }
 
     // ADD EFFECT picker: an extra modal above the FX pedal board, laid out like
@@ -1392,8 +1394,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         categories.push_back(std::move(cat));
       }
       mFxAddPopup->SetCategories(std::move(categories));
-      pGraphics->AttachControl(mFxAddPopup);
-      mFxAddPopup->Hide(true);
+      attachModal(mFxAddPopup);
     }
 
 }

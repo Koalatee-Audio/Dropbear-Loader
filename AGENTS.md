@@ -23,6 +23,12 @@ starting. The project-wide rules below apply everywhere.
 - **Reuse the shared scales and tokens** (`UiFont`, `UiStyle`, `StateFormat`) instead of ad-hoc font sizes, colours or magic numbers.
 - **Version and document state-format changes** in `docs/technical-reference.md`; never silently reinterpret old chunks.
 - **Keep DSP realtime-safe**: no allocation, locks or file I/O on the audio thread.
+- **Fix ownership, not call sites.** When a shared helper needs a caller-specific exception (a `keepX` flag, an "except this control" list), move the policy into the layer that owns the state instead of threading flags through callers.
+- **One owner per UI layer.** Modal visibility is owned by `ModalStack` (`UiModal.h`); openers must not hide sibling popups or decide which other popup survives.
+
+## Verification
+
+- **Exercise nested UI paths both ways.** For modal/layer changes, verify the parent is restored after both confirm/select and cancel/close, not just that the top popup appears.
 
 ## iPlug2 framework
 
