@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   windows-x64:
-    name: Windows x64 installer
+    name: Windows x64 release
     runs-on: windows-latest
     timeout-minutes: 60
 
@@ -42,7 +42,8 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      - name: Build installer
+      - name: Resolve version
+        id: version
         shell: pwsh
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -50,10 +51,28 @@ jobs:
         run: |
           $version = ''
           if ($env:IS_TAG -eq 'true') { $version = $env:RELEASE_TAG.TrimStart('v') }
-          if ($version) {
-            ./scripts/package-installer.ps1 -Version $version
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ($env:VERSION) {
+            ./scripts/package-installer.ps1 -Version $env:VERSION
           } else {
             ./scripts/package-installer.ps1
+          }
+
+      - name: Package standalone and VST3
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ($env:VERSION) {
+            ./scripts/package-binaries.ps1 -Version $env:VERSION
+          } else {
+            ./scripts/package-binaries.ps1
           }
 
       - name: Upload installer artifact
@@ -62,9 +81,17 @@ jobs:
           name: DropbearLoader-win-x64-installer
           path: build/installer/*-setup.exe
 
-      - name: Attach installer to release
+      - name: Upload standalone and VST3 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DropbearLoader-win-x64-binaries
+          path: build/packages/*.zip
+
+      - name: Attach release assets
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: build/installer/*-setup.exe
+          files: |
+            build/installer/*-setup.exe
+            build/packages/*.zip
           generate_release_notes: true

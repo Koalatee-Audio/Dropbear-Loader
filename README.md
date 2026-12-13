@@ -94,7 +94,8 @@ default. On uninstall it asks whether to also delete the current user's
 presets and settings in `%LOCALAPPDATA%\Dropbear Loader`. It does not implement
 in-app auto-update; future releases can publish new installer assets.
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds the
-installer and attaches it to the GitHub release.
+installer and also packages portable standalone and VST3 zips, then attaches
+all three to the GitHub release.
 
 ## License and credits
 

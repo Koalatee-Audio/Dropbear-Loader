@@ -854,6 +854,7 @@ tests/
   test_state.cpp               State format checks
 scripts/setup.ps1              Dependency bootstrap script
 scripts/package-installer.ps1  Inno Setup packaging script
+scripts/package-binaries.ps1   Portable standalone/VST3 zip packaging script
 installer/DropbearLoader.iss   Inno Setup script for the Windows x64 installer
 ```
 CMake target names are `DropbearLoader-app`, `DropbearLoader-vst3` and
@@ -874,6 +875,15 @@ folder (default `Documents\Dropbear Loader`) only when no `settings.json`
 exists yet. The uninstaller can remove settings (preselected) or the whole data
 folder with its presets, models and IRs; it also offers Keep data and Cancel,
 and silent uninstalls remove no user data.
+
+`scripts/package-binaries.ps1` packages the same Release outputs without the
+installer: `DropbearLoader-<version>-win-x64-standalone.zip` (the exe plus
+`LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/`) and
+`DropbearLoader-<version>-win-x64-vst3.zip` (the `DropbearLoader.vst3` bundle at
+the zip root, ready to extract into a VST3 folder), both written to
+`build/packages/`. Pushing a `v*` tag runs `.github/workflows/release.yml`, which
+builds everything and attaches the setup exe and both zips to the GitHub
+release; other runs upload them as workflow artifacts.
 
 The repository URL is
 <https://github.com/Koalatee-Audio/Dropbear-Loader>. The project is released
