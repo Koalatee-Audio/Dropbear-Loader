@@ -7,6 +7,7 @@
 #include "IconsFontaudio.h"
 #include "IconsFontRemix.h"
 #include "UiFont.h"
+#include "UiStyle.h"
 
 #include "FxPedalModel.h"
 
@@ -902,7 +903,12 @@ private:
       }
       else
         label.Set("LOAD IR (WAV)");
-      g.DrawText(mSmallText.WithFGColor(theme.dimText), label.Get(), IRECT(ir.L + 4.f, ir.T, ir.R - 4.f, ir.B));
+
+      // Keep long IR names inside the strip instead of letting them run over
+      // the neighbouring pedals.
+      const IText irText = mSmallText.WithFGColor(theme.dimText);
+      const IRECT irTextRect(ir.L + 4.f, ir.T, ir.R - 4.f, ir.B);
+      g.DrawText(irText, FitPresetText(g, label.Get(), irText, irTextRect.W()).Get(), irTextRect);
     }
 
     // Footswitch + LED.

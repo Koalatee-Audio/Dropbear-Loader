@@ -2760,13 +2760,13 @@ void DropbearLoader::OpenGatePopup()
     mGatePopup->Hide(!mGatePopup->IsHidden());
 }
 
-void DropbearLoader::CloseSettingsPopups()
+void DropbearLoader::CloseSettingsPopups(bool keepFxChainPopup)
 {
   for (int i = 0; i < kNumBands; i++)
   {
     if (mNamPopups[i]) mNamPopups[i]->Hide(true);
   }
-  if (mFxChainPopup) mFxChainPopup->Hide(true);
+  if (mFxChainPopup && !keepFxChainPopup) mFxChainPopup->Hide(true);
   if (mFxAddPopup) mFxAddPopup->Hide(true);
   if (mGatePopup) mGatePopup->Hide(true);
   if (mPresetPopup) mPresetPopup->Hide(true);

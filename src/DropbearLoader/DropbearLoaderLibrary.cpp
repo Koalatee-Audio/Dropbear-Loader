@@ -176,14 +176,15 @@ void DropbearLoader::OpenLibraryPicker(bool allowModels,
                                       bool reverbIRsOnly,
                                       const char* title,
                                       std::function<void(const std::string&)> onSelected,
-                                      std::function<void()> onBrowse)
+                                      std::function<void()> onBrowse,
+                                      bool keepFxChainPopup)
 {
   IGraphics* pGraphics = GetUI();
 
   if (pGraphics == nullptr || mLibraryPopup == nullptr)
     return;
 
-  CloseSettingsPopups();
+  CloseSettingsPopups(keepFxChainPopup);
 
   if (!mLibrarySession)
   {
@@ -217,7 +218,8 @@ void DropbearLoader::OpenLibraryOrBrowse(bool allowModels,
                                          bool reverbIRsOnly,
                                          const char* title,
                                          const WDL_String& initialDir,
-                                         std::function<void(const char*)> onPath)
+                                         std::function<void(const char*)> onPath,
+                                         bool keepFxChainPopup)
 {
   if (!onPath)
     return;
@@ -245,7 +247,8 @@ void DropbearLoader::OpenLibraryOrBrowse(bool allowModels,
 
           onPath(chosenFile.Get());
         });
-    });
+    },
+    keepFxChainPopup);
 }
 
 void DropbearLoader::PumpLibraryWorker()
