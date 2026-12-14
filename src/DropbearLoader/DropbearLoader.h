@@ -386,26 +386,18 @@ private:
   EffectChainDescription FxChainFor(FxChainScope scope, int band) const;
   void ApplyFxChainEdit(FxChainScope scope, int band, const EffectChainDescription& edited, bool structural);
   void SetFxChainOutputGain(FxChainScope scope, int band, double db);
-  // Producer side (UI or host restore): hands a heap command to the audio
-  // thread. Consumer side drains them at block start and pushes the retired
-  // objects to the trash stack.
-  void PushFxTrash(FxCommand* command);
-  void FlushFxTrash();
+  // Audio thread: applies queued commands and retires the old DSP. The trash
+  // is destroyed on the UI thread.
   void ApplyFxCommands();
   void DrainFxTrash();
   bool ToggleFxChainEnabled(FxChainScope scope, int band);
-  EffectChain& FxRuntimeChain(FxChainScope scope, int band, int path);
-  // Requires mFx.mFxDescriptionMutex to be held by the caller.
-  EffectChainDescription& FxDescriptionLocked(FxChainScope scope, int band);
   // Producer side: stores the new UI description and hands the matching
   // command to the audio thread under one lock, so description and command
   // order always agree.
   void CommitFxCommand(FxChainScope scope, int band, const EffectChainDescription& description,
                        std::unique_ptr<FxCommand> command);
-  // Builds a full runtime set from mFx.mFxDescriptions (with IRs) and stages it.
+  // Rebuilds a full runtime set from mFx.mFxDescriptions (with IRs) and stages it.
   void RebuildFxRuntimeFromDescriptions();
-  // Pure builder: no plugin state is touched, so it can run without the lock.
-  std::unique_ptr<FxRuntimeSet> BuildFxRuntime(const FxChainSet& descriptions) const;
   void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex);
   void RefreshConvolutionIRs();
   double CurrentBpm() const;

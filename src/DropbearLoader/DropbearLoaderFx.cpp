@@ -21,16 +21,6 @@ EffectChainDescription DropbearLoader::FxChainFor(FxChainScope scope, int band) 
   return mFx.Description(scope, band);
 }
 
-EffectChainDescription& DropbearLoader::FxDescriptionLocked(FxChainScope scope, int band)
-{
-  return mFx.DescriptionLocked(scope, band);
-}
-
-EffectChain& DropbearLoader::FxRuntimeChain(FxChainScope scope, int band, int path)
-{
-  return mFx.RuntimeChain(scope, band, path);
-}
-
 FxBoardCallbacks DropbearLoader::MakeFxBoardCallbacks(FxChainScope scope, int band)
 {
   FxBoardCallbacks cb;
@@ -114,16 +104,6 @@ void DropbearLoader::SetFxChainOutputGain(FxChainScope scope, int band, double d
     mFxChainGainControl->SetDb(edited.outputGainDb);
 }
 
-void DropbearLoader::PushFxTrash(FxCommand* command)
-{
-  mFx.PushTrash(command);
-}
-
-void DropbearLoader::FlushFxTrash()
-{
-  mFx.FlushTrash();
-}
-
 void DropbearLoader::ApplyFxCommands()
 {
   mFx.ApplyCommands();
@@ -190,9 +170,4 @@ void DropbearLoader::RefreshConvolutionIRs()
 void DropbearLoader::RebuildFxRuntimeFromDescriptions()
 {
   mFx.RebuildFromDescriptions(mSampleRate.load(std::memory_order_acquire));
-}
-
-std::unique_ptr<FxRuntimeSet> DropbearLoader::BuildFxRuntime(const FxChainSet& descriptions) const
-{
-  return mFx.BuildRuntime(descriptions, mSampleRate.load(std::memory_order_acquire));
 }
