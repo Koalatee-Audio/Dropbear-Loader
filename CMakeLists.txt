@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DropbearLoader VERSION 0.6.0 LANGUAGES C CXX)
+project(DropbearLoader VERSION 0.6.1 LANGUAGES C CXX)
 
 enable_testing()
 

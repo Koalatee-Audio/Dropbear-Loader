@@ -244,11 +244,12 @@ void DropbearLoader::BuildHeader(IGraphics* pGraphics, const EditorRects& rects)
     const float stripBottom = headerMidY + kControlHeight * 0.5f;
 
     // Brand lockup pinned to the left edge. The preset group stays centred, so
-    // the two never collide.
-    const IRECT brandBounds(rects.bounds.L + kFooterSidePadding, stripTop,
-                            rects.bounds.L + kFooterSidePadding + 210.f, stripBottom);
+    // the two never collide. Taller than the 24 px control band so the wordmark
+    // and the version line can stack.
+    const IRECT brandBounds(rects.bounds.L + kFooterSidePadding, rects.presetHeader.T + 4.f,
+                            rects.bounds.L + kFooterSidePadding + 210.f, rects.presetHeader.B - 4.f);
     pGraphics->AttachControl(new BrandHeaderControl(brandBounds, pGraphics->LoadBitmap(DROPBEAR_LOGO_FN),
-                                                    kBrandText, kBrandName));
+                                                    kBrandText, kBrandName, "v" PLUG_VERSION_STR));
 
     const float nameWidth = 280.f;
     const float navWidth = PresetNavControl::kArrowWidth * 2.f + nameWidth;

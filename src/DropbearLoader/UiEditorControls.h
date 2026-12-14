@@ -79,15 +79,19 @@ private:
 };
 
 // Brand lockup for the left edge of the header strip: the Dropbear emblem
-// followed by the application name, both vertically centred.
+// followed by the application name and version, vertically centred.
 class BrandHeaderControl final : public iplug::igraphics::IControl
 {
 public:
-  BrandHeaderControl(const iplug::igraphics::IRECT& bounds, const iplug::igraphics::IBitmap& logo, const iplug::igraphics::IText& text, const char* name)
+  BrandHeaderControl(const iplug::igraphics::IRECT& bounds, const iplug::igraphics::IBitmap& logo,
+                     const iplug::igraphics::IText& text, const char* name, const char* version)
   : iplug::igraphics::IControl(bounds)
   , mLogo(logo)
   , mText(text)
+  , mVersionText(UiFont::kMicro, iplug::igraphics::IColor(255, 178, 186, 198), "SpaceMono",
+                iplug::igraphics::EAlign::Near)
   , mName(name)
+  , mVersion(version)
   {
     mIgnoreMouse = true;
   }
@@ -105,17 +109,27 @@ public:
     if (mLogo.IsValid())
       g.DrawFittedBitmap(mLogo, logoBounds, &mBlend);
 
-    // Keep the wordmark's text box aligned with the emblem box. An earlier
-    // +2 px downward nudge was compensating for a different font metric and is
-    // no longer correct, so the ink now sits centred with the icon buttons.
-    const iplug::igraphics::IRECT textBounds(logoBounds.R + 7.f, logoBounds.T, mRECT.R, logoBounds.B);
+    // Two stacked lines share the emblem's column: the wordmark on top and the
+    // plugin version underneath, centred as one group on the strip.
+    constexpr float kLineGap = 1.f;
+    const float totalHeight = mText.mSize + kLineGap + mVersionText.mSize;
+    const float top = mRECT.MH() - totalHeight * 0.5f;
+    const float textLeft = logoBounds.R + 7.f;
+
+    const iplug::igraphics::IRECT textBounds(textLeft, top, mRECT.R, top + mText.mSize);
+    const iplug::igraphics::IRECT versionBounds(textLeft, textBounds.B + kLineGap, mRECT.R,
+                                                textBounds.B + kLineGap + mVersionText.mSize);
+
     g.DrawText(mText, mName.Get(), textBounds, &mBlend);
+    g.DrawText(mVersionText, mVersion.Get(), versionBounds, &mBlend);
   }
 
 private:
   iplug::igraphics::IBitmap mLogo;
   iplug::igraphics::IText mText;
+  iplug::igraphics::IText mVersionText;
   WDL_String mName;
+  WDL_String mVersion;
 };
 
 // The footer is a full-width strip at the bottom edge, so it stays square and
