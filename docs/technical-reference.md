@@ -712,8 +712,8 @@ effects inside each chain* is free.
 
 - The top header strip puts the Dropbear emblem and the all-caps
   **DROPBEAR LOADER** wordmark at the left edge, with the plugin version
-  (`v` + `PLUG_VERSION_STR`) stacked under the wordmark in the small mono
-  style. The emblem is the committed
+  (`v` + `PLUG_VERSION_STR`) stacked under the wordmark in the small UI font.
+  The emblem is the committed
   `dropbear-logo.png` / `dropbear-logo@2x.png` pair embedded as `PNG`
   resources; the centred preset group and the standalone settings cog keep
   their existing positions. The left icon group sits between the wordmark and

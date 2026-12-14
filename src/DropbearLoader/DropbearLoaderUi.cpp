@@ -244,10 +244,10 @@ void DropbearLoader::BuildHeader(IGraphics* pGraphics, const EditorRects& rects)
     const float stripBottom = headerMidY + kControlHeight * 0.5f;
 
     // Brand lockup pinned to the left edge. The preset group stays centred, so
-    // the two never collide. Taller than the 24 px control band so the wordmark
-    // and the version line can stack.
-    const IRECT brandBounds(rects.bounds.L + kFooterSidePadding, rects.presetHeader.T + 4.f,
-                            rects.bounds.L + kFooterSidePadding + 210.f, rects.presetHeader.B - 4.f);
+    // the two never collide. It spans the full strip so the wordmark keeps its
+    // original mid-line position while the version stacks underneath.
+    const IRECT brandBounds(rects.bounds.L + kFooterSidePadding, rects.presetHeader.T,
+                            rects.bounds.L + kFooterSidePadding + 210.f, rects.presetHeader.B);
     pGraphics->AttachControl(new BrandHeaderControl(brandBounds, pGraphics->LoadBitmap(DROPBEAR_LOGO_FN),
                                                     kBrandText, kBrandName, "v" PLUG_VERSION_STR));
 

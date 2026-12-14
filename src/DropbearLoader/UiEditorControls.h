@@ -88,8 +88,8 @@ public:
   : iplug::igraphics::IControl(bounds)
   , mLogo(logo)
   , mText(text)
-  , mVersionText(UiFont::kMicro, iplug::igraphics::IColor(255, 178, 186, 198), "SpaceMono",
-                iplug::igraphics::EAlign::Near)
+  , mVersionText(UiFont::kMicro, iplug::igraphics::IColor(255, 178, 186, 198), "IBMPlexSans",
+                iplug::igraphics::EAlign::Near, iplug::igraphics::EVAlign::Top)
   , mName(name)
   , mVersion(version)
   {
@@ -109,18 +109,12 @@ public:
     if (mLogo.IsValid())
       g.DrawFittedBitmap(mLogo, logoBounds, &mBlend);
 
-    // Two stacked lines share the emblem's column: the wordmark on top and the
-    // plugin version underneath, centred as one group on the strip.
-    constexpr float kLineGap = 1.f;
-    const float totalHeight = mText.mSize + kLineGap + mVersionText.mSize;
-    const float top = mRECT.MH() - totalHeight * 0.5f;
-    const float textLeft = logoBounds.R + 7.f;
-
-    const iplug::igraphics::IRECT textBounds(textLeft, top, mRECT.R, top + mText.mSize);
-    const iplug::igraphics::IRECT versionBounds(textLeft, textBounds.B + kLineGap, mRECT.R,
-                                                textBounds.B + kLineGap + mVersionText.mSize);
-
+    // The wordmark keeps its original centred box; the version is stacked in
+    // the remaining strip height below it, so the brand text does not move.
+    const iplug::igraphics::IRECT textBounds(logoBounds.R + 7.f, logoBounds.T, mRECT.R, logoBounds.B);
     g.DrawText(mText, mName.Get(), textBounds, &mBlend);
+
+    const iplug::igraphics::IRECT versionBounds(textBounds.L, textBounds.B, mRECT.R, mRECT.B);
     g.DrawText(mVersionText, mVersion.Get(), versionBounds, &mBlend);
   }
 
