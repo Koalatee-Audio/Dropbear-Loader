@@ -781,7 +781,7 @@ policy it implements, not to the file that happens to call it.
 | Subsystem | Main files | Responsibility |
 |---|---|---|
 | Plugin shell | `DropbearLoader.h`, `DropbearLoader.cpp`, `DropbearLoaderState.cpp`, `DropbearLoaderApp.cpp` | iPlug2 plugin lifecycle, parameter and control-tag enums, editor entry point, top-level audio path, host/preset state (de)serialization, standalone window chrome and timing hooks |
-| State mixins | `AudioBuffers.h`, `EditorControls.h`, `FxRuntimeState.h`, `NamMatchState.h`, `PresetSessionState.h` | Groups of state the shell inherits privately; each owns one concern (audio scratch buffers, editor pointers, FX handoff, match/auto-level jobs, preset identity) |
+| State mixins | `AudioBuffers.h`, `EditorControls.h`, `FxChainController.h`, `MatchController.h`, `PresetController.h`, `LibraryController.h` | State grouped per subsystem: `AudioBuffers` is `mAudio`, the FX/match/preset/library controllers are composed members, and `EditorControls` remains the one inherited mixin |
 | DSP | `BandSplitter.h`, `BandCompressor.h`, `NoiseGate.h`, `ToneEq.h`, `ReverbStage.h`, `ReverbMix.h`, `ReverbNormalizer.h`, `DspUtils.h`, `NamProcessor.h`, `ModelSweep.h`, `AutoLevel.h` | Real-time and offline signal processing plus the shared NAM/IR wrapper; no UI, preset or file-storage policy |
 | Effects | `effects/IEffect.h`, `effects/DriveDsp.h`, `effects/*Effect.h` | One header per effect implementing the `IEffect` contract, plus shared drive cores |
 | FX model and pedal board | `EffectChain.h`, `FxEffectCatalog.h`, `FxNodeParams.h/.cpp`, `FxPedalModel.h`, `FxPedalTheme.h`, `FxPedalBoardControl.h`, `FxChainGainControl.h`, `FxHandoff.h` | Chain descriptions and runtime chain containers, knob specs, pedal-board UI, and the lock-free UI-to-audio handoff |
@@ -873,8 +873,9 @@ src/DropbearLoader/
   AudioBuffers.h               Audio-thread scratch buffers and meter senders
   EditorControls.h             Editor control pointers and UI-only state
   FxChainController.h          FxChainScope, FxCommand, FX handoff, description mirror and runtime graph
-  NamMatchState.h              Model/IR identity, match jobs/worker and auto-level state
-  PresetSessionState.h         Preset identity, dirty snapshot and callback lifetime guard
+  MatchController.h            Model/IR identity, match jobs/worker and auto-level bookkeeping
+  PresetController.h           Preset identity, dirty snapshot and callback lifetime guard
+  LibraryController.h/.cpp     Library session plus the shared index snapshot
   DropbearLoader.cpp           Plugin core: audio path, parameter handling, lifetime
   DropbearLoaderUi.cpp         Editor layout builders (EditorRects + per-section builds)
   DropbearLoaderState.cpp      State (de)serialization (host chunks + presets)
