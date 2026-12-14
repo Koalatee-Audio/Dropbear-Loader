@@ -55,7 +55,7 @@ class DropbearLoader;
   };
 
 /** Selected preset identity, dirty baseline and callback lifetime. */
-struct PresetSessionState
+struct PresetController
 {
   mutable std::mutex mPresetStateMutex;
   std::string mPresetFolder;
@@ -84,4 +84,3 @@ struct PresetSessionState
   // plugin instance that has already been destroyed.
   std::shared_ptr<PresetCallbackGuard> mPresetChangeAlive = std::make_shared<PresetCallbackGuard>();
 };
-

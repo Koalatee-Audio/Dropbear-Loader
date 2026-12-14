@@ -152,13 +152,13 @@ void DropbearLoader::OpenLibrary()
   if (pGraphics == nullptr || mLibraryPopup == nullptr)
     return;
 
-  if (!mLibrarySession)
+  if (!mLibrary.mSession)
   {
-    mLibrarySession = std::make_unique<LibrarySession>();
+    mLibrary.mSession = std::make_unique<LibrarySession>();
 
-    if (!mLibrarySession->Load())
+    if (!mLibrary.mSession->Load())
     {
-      mLibrarySession.reset();
+      mLibrary.mSession.reset();
       ReportLoadError("Could not open the library", "The data folder is not available.");
       return;
     }
@@ -181,13 +181,13 @@ void DropbearLoader::OpenLibraryPicker(bool allowModels,
   if (pGraphics == nullptr || mLibraryPopup == nullptr)
     return;
 
-  if (!mLibrarySession)
+  if (!mLibrary.mSession)
   {
-    mLibrarySession = std::make_unique<LibrarySession>();
+    mLibrary.mSession = std::make_unique<LibrarySession>();
 
-    if (!mLibrarySession->Load())
+    if (!mLibrary.mSession->Load())
     {
-      mLibrarySession.reset();
+      mLibrary.mSession.reset();
       ReportLoadError("Could not open the library", "The data folder is not available.");
       return;
     }
@@ -196,10 +196,10 @@ void DropbearLoader::OpenLibraryPicker(bool allowModels,
   mLibraryPopup->SetPickMode(
     allowModels, allowIRs, reverbIRsOnly, title,
     [this, onSelected = std::move(onSelected)](const std::string& hash) {
-      if (!mLibrarySession || !onSelected)
+      if (!mLibrary.mSession || !onSelected)
         return;
 
-      if (const LibraryItem* item = mLibrarySession->FindByHash(hash))
+      if (const LibraryItem* item = mLibrary.mSession->FindByHash(hash))
         onSelected(LibraryLocation::PathToUtf8(item->path));
     },
     std::move(onBrowse));
@@ -246,11 +246,11 @@ void DropbearLoader::OpenLibraryOrBrowse(bool allowModels,
 
 void DropbearLoader::PumpLibraryWorker()
 {
-  if (!mLibrarySession)
+  if (!mLibrary.mSession)
     return;
 
-  const bool changed = mLibrarySession->Pump();
-  const bool busy = mLibrarySession->Busy();
+  const bool changed = mLibrary.mSession->Pump();
+  const bool busy = mLibrary.mSession->Busy();
 
   if (changed)
     mNeedsLabelUpdate.store(true);
@@ -282,20 +282,20 @@ void DropbearLoader::PollLibrarySearchEntry()
 
 void DropbearLoader::RefreshLibraryItems()
 {
-  if (mLibrarySession == nullptr || mLibraryPopup == nullptr)
+  if (mLibrary.mSession == nullptr || mLibraryPopup == nullptr)
     return;
 
   // Publish a copy for preset save/restore, which may run on another thread.
   {
-    std::lock_guard<std::mutex> lock(mLibrarySnapshotMutex);
-    mLibrarySnapshot = std::make_shared<const LibraryIndex>(mLibrarySession->Index());
-    StampLibrarySnapshot(mLibrarySession->Root());
+    std::lock_guard<std::mutex> lock(mLibrary.mSnapshotMutex);
+    mLibrary.mSnapshot = std::make_shared<const LibraryIndex>(mLibrary.mSession->Index());
+    mLibrary.StampSnapshot(mLibrary.mSession->Root());
   }
 
   std::vector<LibraryBrowserPopupControl::Item> items;
-  items.reserve(mLibrarySession->Index().Items().size());
+  items.reserve(mLibrary.mSession->Index().Items().size());
 
-  for (const auto& entry : mLibrarySession->Index().Items())
+  for (const auto& entry : mLibrary.mSession->Index().Items())
   {
     LibraryBrowserPopupControl::Item item;
     item.hash = entry.hash;
@@ -316,10 +316,10 @@ void DropbearLoader::RefreshLibraryItems()
 
 void DropbearLoader::RefreshLibraryProgress()
 {
-  if (mLibrarySession == nullptr || mLibraryPopup == nullptr)
+  if (mLibrary.mSession == nullptr || mLibraryPopup == nullptr)
     return;
 
-  const LibraryWorker::Progress progress = mLibrarySession->Progress();
+  const LibraryWorker::Progress progress = mLibrary.mSession->Progress();
   std::string status;
 
   if (progress.busy)
@@ -333,7 +333,7 @@ void DropbearLoader::RefreshLibraryProgress()
       status += " - " + std::to_string(percent) + "%";
     }
   }
-  else if (const auto& last = mLibrarySession->LastImport())
+  else if (const auto& last = mLibrary.mSession->LastImport())
   {
     status = "Imported " + std::to_string(last->imported) + ", duplicates " +
              std::to_string(last->alreadyPresent) + ", invalid " + std::to_string(last->invalid) +
@@ -344,8 +344,8 @@ void DropbearLoader::RefreshLibraryProgress()
   }
   else
   {
-    status = std::to_string(mLibrarySession->Index().Items().size()) + " file(s) - " +
-             LibraryLocation::PathToUtf8(mLibrarySession->Root());
+    status = std::to_string(mLibrary.mSession->Index().Items().size()) + " file(s) - " +
+             LibraryLocation::PathToUtf8(mLibrary.mSession->Root());
   }
 
   mLibraryPopup->SetProgress(progress.busy, status);
@@ -361,7 +361,7 @@ void DropbearLoader::ImportLibraryFiles(bool reverbIr)
 {
   IGraphics* pGraphics = GetUI();
 
-  if (pGraphics == nullptr || mLibrarySession == nullptr)
+  if (pGraphics == nullptr || mLibrary.mSession == nullptr)
     return;
 
 #if defined(_WIN32)
@@ -387,7 +387,7 @@ void DropbearLoader::ImportLibraryFiles(bool reverbIr)
 
   pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "nam wav",
                            [this, reverbIr](const WDL_String& chosenFile, const WDL_String&) {
-                             if (chosenFile.GetLength() == 0 || !mLibrarySession)
+                             if (chosenFile.GetLength() == 0 || !mLibrary.mSession)
                                return;
 
                              BeginLibraryImport({std::filesystem::u8path(chosenFile.Get())}, reverbIr);
@@ -399,12 +399,12 @@ void DropbearLoader::ImportLibraryFolder(bool reverbIr)
 {
   IGraphics* pGraphics = GetUI();
 
-  if (pGraphics == nullptr || mLibrarySession == nullptr)
+  if (pGraphics == nullptr || mLibrary.mSession == nullptr)
     return;
 
   std::filesystem::path folder;
   const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
-  const auto initial = settings.lastImportDir.empty() ? mLibrarySession->Root()
+  const auto initial = settings.lastImportDir.empty() ? mLibrary.mSession->Root()
                                                       : std::filesystem::u8path(settings.lastImportDir);
 
 #if defined(_WIN32)
@@ -414,7 +414,7 @@ void DropbearLoader::ImportLibraryFolder(bool reverbIr)
   WDL_String directory;
   directory.Set(LibraryLocation::PathToUtf8(initial).c_str());
   pGraphics->PromptForDirectory(directory, [this, reverbIr](const WDL_String&, const WDL_String& chosenDir) {
-    if (chosenDir.GetLength() > 0 && mLibrarySession)
+    if (chosenDir.GetLength() > 0 && mLibrary.mSession)
       ImportLibraryFolderSources(std::filesystem::u8path(chosenDir.Get()), reverbIr);
   });
   return;
@@ -425,7 +425,7 @@ void DropbearLoader::ImportLibraryFolder(bool reverbIr)
 
 void DropbearLoader::ImportLibraryFolderSources(const std::filesystem::path& folder, bool reverbIr)
 {
-  if (mLibrarySession == nullptr)
+  if (mLibrary.mSession == nullptr)
     return;
 
   const auto sources = LibraryManager::CollectFolderSources(folder);
@@ -444,7 +444,7 @@ void DropbearLoader::ImportLibraryFolderSources(const std::filesystem::path& fol
 
 void DropbearLoader::BeginLibraryImport(std::vector<std::filesystem::path> sources, bool reverbIr)
 {
-  if (sources.empty() || mLibrarySession == nullptr || mLibraryDetailsPopup == nullptr)
+  if (sources.empty() || mLibrary.mSession == nullptr || mLibraryDetailsPopup == nullptr)
     return;
 
   mPendingLibraryImport = std::move(sources);
@@ -474,7 +474,7 @@ void DropbearLoader::ApplyLibraryImport(const std::string& instrument,
                                         const std::string& toneType,
                                         bool reverbIr)
 {
-  if (mLibrarySession == nullptr || mPendingLibraryImport.empty())
+  if (mLibrary.mSession == nullptr || mPendingLibraryImport.empty())
     return;
 
   LibraryManager::ImportTags tags;
@@ -483,9 +483,9 @@ void DropbearLoader::ApplyLibraryImport(const std::string& instrument,
   tags.gearType = gearType;
   tags.toneType = toneType;
 
-  mLibrarySession->ClearLastImport();
+  mLibrary.mSession->ClearLastImport();
 
-  if (!mLibrarySession->ImportFiles(mPendingLibraryImport, reverbIr ? IrRole::Reverb : IrRole::Cab, tags))
+  if (!mLibrary.mSession->ImportFiles(mPendingLibraryImport, reverbIr ? IrRole::Reverb : IrRole::Cab, tags))
     ReportLoadError("Could not import files", "A library task is already running.");
 
   mPendingLibraryImport.clear();
@@ -493,39 +493,39 @@ void DropbearLoader::ApplyLibraryImport(const std::string& instrument,
 
 void DropbearLoader::RescanLibrary()
 {
-  if (mLibrarySession == nullptr)
+  if (mLibrary.mSession == nullptr)
     return;
 
-  if (!mLibrarySession->Rescan())
+  if (!mLibrary.mSession->Rescan())
     ReportLoadError("Could not rescan the library", "Another library task is already running.");
 }
 
 void DropbearLoader::CancelLibraryImport()
 {
-  if (mLibrarySession != nullptr)
-    mLibrarySession->Cancel();
+  if (mLibrary.mSession != nullptr)
+    mLibrary.mSession->Cancel();
 }
 
 void DropbearLoader::ChooseLibraryFolder()
 {
   IGraphics* pGraphics = GetUI();
 
-  if (pGraphics == nullptr || mLibrarySession == nullptr)
+  if (pGraphics == nullptr || mLibrary.mSession == nullptr)
     return;
 
 #if defined(_WIN32)
   std::filesystem::path root;
 
-  if (!PromptForDirectoryAt(static_cast<HWND>(pGraphics->GetWindow()), mLibrarySession->Root(), root))
+  if (!PromptForDirectoryAt(static_cast<HWND>(pGraphics->GetWindow()), mLibrary.mSession->Root(), root))
     return;
 
   ChooseLibraryFolderAt(root);
 #else
   WDL_String directory;
-  directory.Set(LibraryLocation::PathToUtf8(mLibrarySession->Root()).c_str());
+  directory.Set(LibraryLocation::PathToUtf8(mLibrary.mSession->Root()).c_str());
 
   pGraphics->PromptForDirectory(directory, [this](const WDL_String&, const WDL_String& chosenDir) {
-    if (chosenDir.GetLength() > 0 && mLibrarySession)
+    if (chosenDir.GetLength() > 0 && mLibrary.mSession)
       ChooseLibraryFolderAt(std::filesystem::u8path(chosenDir.Get()));
   });
 #endif
@@ -533,10 +533,10 @@ void DropbearLoader::ChooseLibraryFolder()
 
 void DropbearLoader::ChooseLibraryFolderAt(const std::filesystem::path& root)
 {
-  if (mLibrarySession == nullptr)
+  if (mLibrary.mSession == nullptr)
     return;
 
-  if (LibraryIndexDetail::PathsEqual(root, mLibrarySession->Root()))
+  if (LibraryIndexDetail::PathsEqual(root, mLibrary.mSession->Root()))
     return;
 
   std::string reason;
@@ -557,17 +557,17 @@ void DropbearLoader::ChooseLibraryFolderAt(const std::filesystem::path& root)
     "Use this folder from now on?\n\n" + rootText +
     "\n\nPresets and the library will be read from and saved to this folder. Nothing is moved: existing files stay "
     "in the old folder. Presets resolve imported files by content hash, so they keep working.";
-  const auto guard = mPresetChangeAlive;
+  const auto guard = mPreset.mPresetChangeAlive;
   graphics->ShowMessageBox(
     message.c_str(), "Set data folder", kMB_YESNO, [this, guard, root](EMsgBoxResult result) {
       if (result != kYES)
         return;
 
       guard->Invoke([this, root]() {
-        if (mLibrarySession == nullptr)
+        if (mLibrary.mSession == nullptr)
           return;
 
-        if (!mLibrarySession->SetRoot(root))
+        if (!mLibrary.mSession->SetRoot(root))
         {
           ReportLoadError("Could not change data folder",
                           "The settings file could not be written, or a library task is still running.");
@@ -576,14 +576,14 @@ void DropbearLoader::ChooseLibraryFolderAt(const std::filesystem::path& root)
 
         RefreshLibraryUi();
         mNeedsLabelUpdate.store(true);
-        mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+        mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
       });
     });
 }
 
 void DropbearLoader::RenameLibraryItem(const std::string& hash, const std::string& displayName)
 {
-  if (mLibrarySession != nullptr && mLibrarySession->Rename(hash, displayName))
+  if (mLibrary.mSession != nullptr && mLibrary.mSession->Rename(hash, displayName))
   {
     // Slot labels show the library display name, so they must refresh too.
     mNeedsLabelUpdate.store(true);
@@ -593,7 +593,7 @@ void DropbearLoader::RenameLibraryItem(const std::string& hash, const std::strin
 
 void DropbearLoader::ToggleLibraryFavourite(const std::string& hash)
 {
-  if (mLibrarySession != nullptr && mLibrarySession->ToggleFavourite(hash))
+  if (mLibrary.mSession != nullptr && mLibrary.mSession->ToggleFavourite(hash))
     RefreshLibraryUi();
 }
 
@@ -604,7 +604,7 @@ void DropbearLoader::SaveLibraryDetails(const std::string& hash,
                                         const std::string& tone,
                                         const std::string& role)
 {
-  if (mLibrarySession == nullptr)
+  if (mLibrary.mSession == nullptr)
     return;
 
   LibraryManager::ImportTags tags;
@@ -614,16 +614,16 @@ void DropbearLoader::SaveLibraryDetails(const std::string& hash,
   tags.toneType = tone;
 
   // One index write and one UI refresh for the whole edit.
-  if (mLibrarySession->UpdateTags(hash, tags, role == "Reverb" ? IrRole::Reverb : IrRole::Cab))
+  if (mLibrary.mSession->UpdateTags(hash, tags, role == "Reverb" ? IrRole::Reverb : IrRole::Cab))
     RefreshLibraryUi();
 }
 
 void DropbearLoader::OpenLibraryDetails(const std::string& hash)
 {
-  if (mLibrarySession == nullptr || mLibraryDetailsPopup == nullptr)
+  if (mLibrary.mSession == nullptr || mLibraryDetailsPopup == nullptr)
     return;
 
-  const LibraryItem* item = mLibrarySession->FindByHash(hash);
+  const LibraryItem* item = mLibrary.mSession->FindByHash(hash);
 
   if (item == nullptr)
     return;
@@ -642,10 +642,10 @@ void DropbearLoader::DeleteLibraryItem(const std::string& hash)
 {
   IGraphics* pGraphics = GetUI();
 
-  if (pGraphics == nullptr || mLibrarySession == nullptr)
+  if (pGraphics == nullptr || mLibrary.mSession == nullptr)
     return;
 
-  const LibraryItem* item = mLibrarySession->FindByHash(hash);
+  const LibraryItem* item = mLibrary.mSession->FindByHash(hash);
 
   if (item == nullptr)
     return;
@@ -653,7 +653,7 @@ void DropbearLoader::DeleteLibraryItem(const std::string& hash)
   const std::string name = item->displayName;
   const std::string message = "Delete \"" + name +
                               "\" from the library?\n\nPresets that reference this file will lose it.";
-  const auto guard = mPresetChangeAlive;
+  const auto guard = mPreset.mPresetChangeAlive;
 
   pGraphics->ShowMessageBox(message.c_str(), "Delete library file", kMB_YESNO,
                             [this, guard, hash](EMsgBoxResult result) {
@@ -661,12 +661,12 @@ void DropbearLoader::DeleteLibraryItem(const std::string& hash)
                                 return;
 
                               guard->Invoke([this, hash]() {
-                                if (!mLibrarySession)
+                                if (!mLibrary.mSession)
                                   return;
 
                                 std::string error;
 
-                                if (!mLibrarySession->Remove(hash, error))
+                                if (!mLibrary.mSession->Remove(hash, error))
                                   ReportLoadError("Could not delete library file", error);
 
                                 RefreshLibraryUi();
@@ -678,10 +678,10 @@ void DropbearLoader::RemoveLibraryDuplicates()
 {
   IGraphics* pGraphics = GetUI();
 
-  if (pGraphics == nullptr || mLibrarySession == nullptr)
+  if (pGraphics == nullptr || mLibrary.mSession == nullptr)
     return;
 
-  const auto duplicates = mLibrarySession->FindDuplicateFiles();
+  const auto duplicates = mLibrary.mSession->FindDuplicateFiles();
 
   if (duplicates.empty())
   {
@@ -701,7 +701,7 @@ void DropbearLoader::RemoveLibraryDuplicates()
     message += "...\n";
 
   message += "\nThe library keeps one copy of each file.";
-  const auto guard = mPresetChangeAlive;
+  const auto guard = mPreset.mPresetChangeAlive;
 
   pGraphics->ShowMessageBox(message.c_str(), "Remove duplicates", kMB_YESNO,
                             [this, guard, duplicates](EMsgBoxResult result) {
@@ -709,12 +709,12 @@ void DropbearLoader::RemoveLibraryDuplicates()
                                 return;
 
                               guard->Invoke([this, duplicates]() {
-                                if (!mLibrarySession)
+                                if (!mLibrary.mSession)
                                   return;
 
                                 std::string error;
 
-                                if (!mLibrarySession->RemoveFiles(duplicates, error))
+                                if (!mLibrary.mSession->RemoveFiles(duplicates, error))
                                   ReportLoadError("Could not remove duplicates", error);
 
                                 RefreshLibraryUi();
@@ -722,86 +722,3 @@ void DropbearLoader::RemoveLibraryDuplicates()
                             });
 }
 
-void DropbearLoader::StampLibrarySnapshot(const std::filesystem::path& root) const
-{
-  mLibrarySnapshotRoot = root;
-
-  std::error_code error;
-  const auto indexFile = root / "library.json";
-  const auto writeTime = std::filesystem::last_write_time(indexFile, error);
-
-  if (error)
-  {
-    mLibrarySnapshotStampValid = false;
-    mLibrarySnapshotWriteTime = {};
-    mLibrarySnapshotSize = 0;
-    return;
-  }
-
-  const auto size = std::filesystem::file_size(indexFile, error);
-  mLibrarySnapshotStampValid = !error;
-  mLibrarySnapshotWriteTime = writeTime;
-  mLibrarySnapshotSize = error ? 0 : size;
-}
-
-std::shared_ptr<const LibraryIndex> DropbearLoader::LibrarySnapshot() const
-{
-  std::lock_guard<std::mutex> lock(mLibrarySnapshotMutex);
-
-  const LibraryLocation::Settings settings = LibraryLocation::LoadSettings();
-  const auto root = settings.dataRoot.empty() ? LibraryLocation::DefaultRoot() : settings.dataRoot;
-  const auto indexFile = root / "library.json";
-
-  std::error_code error;
-  const auto writeTime = std::filesystem::last_write_time(indexFile, error);
-  const bool stampValid = !error;
-  std::uintmax_t size = 0;
-
-  if (stampValid)
-  {
-    size = std::filesystem::file_size(indexFile, error);
-
-    if (error)
-      size = 0;
-  }
-
-  const bool sameStamp =
-    mLibrarySnapshotStampValid == stampValid &&
-    (!stampValid || (mLibrarySnapshotWriteTime == writeTime && mLibrarySnapshotSize == size));
-
-  if (mLibrarySnapshot && mLibrarySnapshotRoot == root && sameStamp)
-    return mLibrarySnapshot;
-
-  // (Re)read the index when the file changed or nothing is cached yet.
-  LibraryIndex loaded;
-
-  if (loaded.Load(indexFile, root))
-    mLibrarySnapshot = std::make_shared<const LibraryIndex>(std::move(loaded));
-  else
-    mLibrarySnapshot = std::make_shared<const LibraryIndex>();
-
-  StampLibrarySnapshot(root);
-  return mLibrarySnapshot;
-}
-
-std::string DropbearLoader::ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const
-{
-  const auto snapshot = LibrarySnapshot();
-  return ResolveContentPath(path, Sha256::ToHex(hash), *snapshot);
-}
-
-std::string DropbearLoader::FileDisplayName(const char* path) const
-{
-  if (path == nullptr || path[0] == '\0')
-    return {};
-
-  const std::string stored(path);
-  const auto snapshot = LibrarySnapshot();
-
-  if (const LibraryItem* item = snapshot->FindByPath(LibraryLocation::PathFromUtf8(stored)))
-    return item->displayName;
-
-  // The index may be missing or stale: never show the physical hash suffix.
-  return LibraryIndexDetail::DisplayNameFromFileName(
-    LibraryLocation::PathToUtf8(std::filesystem::u8path(stored).stem()));
-}

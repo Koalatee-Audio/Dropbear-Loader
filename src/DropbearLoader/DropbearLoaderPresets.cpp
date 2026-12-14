@@ -51,7 +51,7 @@ void DropbearLoader::RefreshPresetParamCache()
   // Called on the UI thread after a restore; stores are lock-free so a
   // concurrent automation callback never blocks here either.
   for (int i = 0; i < kNumParams; i++)
-    mPresetParamCache[static_cast<size_t>(i)].store(GetParam(i)->Value(), std::memory_order_release);
+    mPreset.mPresetParamCache[static_cast<size_t>(i)].store(GetParam(i)->Value(), std::memory_order_release);
 }
 
 PresetSnapshot DropbearLoader::CapturePresetSnapshot()
@@ -61,18 +61,18 @@ PresetSnapshot DropbearLoader::CapturePresetSnapshot()
   // Parameter values are cached from OnParamChange() instead of being read
   // ad-hoc here, so a comparison cannot mix values from different edits.
   for (int i = 0; i < kNumParams; i++)
-    snapshot.params[static_cast<size_t>(i)] = mPresetParamCache[static_cast<size_t>(i)].load(std::memory_order_acquire);
+    snapshot.params[static_cast<size_t>(i)] = mPreset.mPresetParamCache[static_cast<size_t>(i)].load(std::memory_order_acquire);
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
 
     for (int b = 0; b < kNumBands; b++)
       snapshot.models[static_cast<size_t>(b)] =
-        mModelPaths[b].Get() != nullptr ? mModelPaths[b].Get() : "";
+        mMatch.mModelPaths[b].Get() != nullptr ? mMatch.mModelPaths[b].Get() : "";
 
     for (int slot = 0; slot < kNumIRFiles; slot++)
       snapshot.irs[static_cast<size_t>(slot)] =
-        mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
+        mMatch.mSharedIRPaths[slot].Get() != nullptr ? mMatch.mSharedIRPaths[slot].Get() : "";
   }
 
   // FX chains are not parameters, so serialize their descriptions too. The UI
@@ -97,9 +97,9 @@ PresetSnapshot DropbearLoader::CapturePresetSnapshot()
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    snapshot.folder = mPresetFolder;
-    snapshot.name = mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    snapshot.folder = mPreset.mPresetFolder;
+    snapshot.name = mPreset.mPresetName;
   }
 
   return snapshot;
@@ -111,53 +111,53 @@ void DropbearLoader::SetPresetBaseline()
   PresetSnapshot snapshot = CapturePresetSnapshot();
 
   {
-    std::lock_guard<std::mutex> lock(mPresetSnapshotMutex);
-    mSavedPresetSnapshot = std::move(snapshot);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetSnapshotMutex);
+    mPreset.mSavedPresetSnapshot = std::move(snapshot);
   }
 
-  mPresetDirty.store(false, std::memory_order_release);
+  mPreset.mPresetDirty.store(false, std::memory_order_release);
 }
 
 void DropbearLoader::UpdatePresetDirtyState()
 {
-  if (mPresetDirtySuppression.load(std::memory_order_acquire) > 0)
+  if (mPreset.mPresetDirtySuppression.load(std::memory_order_acquire) > 0)
     return;
 
   const PresetSnapshot current = CapturePresetSnapshot();
   bool dirty = false;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetSnapshotMutex);
-    dirty = !(current == mSavedPresetSnapshot);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetSnapshotMutex);
+    dirty = !(current == mPreset.mSavedPresetSnapshot);
   }
 
   // The optimistic flag in MarkPresetDirty() can be wrong in both directions
   // (a restore touches every parameter, an edit can be undone), so publish the
   // reconciled value and refresh the star whenever it actually changed.
-  if (mPresetDirty.exchange(dirty, std::memory_order_acq_rel) != dirty)
-    mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  if (mPreset.mPresetDirty.exchange(dirty, std::memory_order_acq_rel) != dirty)
+    mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::MarkPresetDirty()
 {
-  if (mPresetDirtySuppression.load(std::memory_order_acquire) > 0)
+  if (mPreset.mPresetDirtySuppression.load(std::memory_order_acquire) > 0)
     return;
 
   // OnParamChange can be called on the audio thread, so keep this path cheap.
   // OnIdle reconciles the flag against the real state, which also clears the
   // misleading dot after a restore touches every parameter.
-  if (!mPresetDirty.exchange(true, std::memory_order_release))
-    mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  if (!mPreset.mPresetDirty.exchange(true, std::memory_order_release))
+    mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 DropbearLoader::PresetDirtySuppression::PresetDirtySuppression(DropbearLoader& plugin) : plugin(plugin)
 {
-  plugin.mPresetDirtySuppression.fetch_add(1, std::memory_order_acq_rel);
+  plugin.mPreset.mPresetDirtySuppression.fetch_add(1, std::memory_order_acq_rel);
 }
 
 DropbearLoader::PresetDirtySuppression::~PresetDirtySuppression()
 {
-  plugin.mPresetDirtySuppression.fetch_sub(1, std::memory_order_acq_rel);
+  plugin.mPreset.mPresetDirtySuppression.fetch_sub(1, std::memory_order_acq_rel);
 }
 
 void DropbearLoader::SetParameterValue(int paramIdx, double value)
@@ -173,10 +173,10 @@ void DropbearLoader::SetParameterValue(int paramIdx, double value)
   // Publish the value first so the audio thread sees it immediately, then let
   // iPlug notify the host and both parameter callbacks. The guard prevents the
   // nested OnParamChange() from repeating forced routing decisions.
-  mApplyingForcedParam.store(true, std::memory_order_release);
+  mPreset.mApplyingForcedParam.store(true, std::memory_order_release);
   pParam->Set(value);
   SendParameterValueFromUI(paramIdx, pParam->GetNormalized());
-  mApplyingForcedParam.store(false, std::memory_order_release);
+  mPreset.mApplyingForcedParam.store(false, std::memory_order_release);
 }
 
 std::vector<std::string> DropbearLoader::CachedListPresets(const std::string& folder) const
@@ -203,10 +203,10 @@ void DropbearLoader::RefreshPresetUi()
   bool dirty = false;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
-    dirty = mPresetDirty.load(std::memory_order_acquire);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    folder = mPreset.mPresetFolder;
+    name = mPreset.mPresetName;
+    dirty = mPreset.mPresetDirty.load(std::memory_order_acquire);
   }
 
   if (mPresetNavControl)
@@ -246,7 +246,7 @@ void DropbearLoader::RequestPresetChange(std::function<void()> action)
 
   UpdatePresetDirtyState();
 
-  if (!mPresetDirty.load(std::memory_order_acquire))
+  if (!mPreset.mPresetDirty.load(std::memory_order_acquire))
   {
     action();
     return;
@@ -261,9 +261,9 @@ void DropbearLoader::RequestPresetChange(std::function<void()> action)
   std::string name;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    folder = mPreset.mPresetFolder;
+    name = mPreset.mPresetName;
   }
 
   // Name the preset being abandoned. Root is the browser's "All Presets" row,
@@ -281,7 +281,7 @@ void DropbearLoader::RequestPresetChange(std::function<void()> action)
 
   const std::string message = "The currently active preset (" + identity + ") has unsaved changes. Discard them?";
 
-  const auto guard = mPresetChangeAlive;
+  const auto guard = mPreset.mPresetChangeAlive;
   pGraphics->ShowMessageBox(message.c_str(), "Unsaved preset changes",
                             kMB_YESNO,
                             [guard, action](EMsgBoxResult result) {
@@ -296,9 +296,9 @@ void DropbearLoader::StepPreset(int direction)
   std::string currentName;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    currentName = mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    folder = mPreset.mPresetFolder;
+    currentName = mPreset.mPresetName;
   }
 
   const std::vector<std::string> presets = CachedListPresets(folder);
@@ -348,17 +348,17 @@ void DropbearLoader::LoadPreset(const std::string& folder, const std::string& na
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetFolder = folder;
-    mPresetName = name;
-    mPresetBrowserFolder = folder;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    mPreset.mPresetFolder = folder;
+    mPreset.mPresetName = name;
+    mPreset.mPresetBrowserFolder = folder;
   }
 
   SetPresetBaseline();
   OnRestoreState();
   DirtyParametersFromUI();
   RefreshFxButtonStates();
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::SavePreset(const std::string& requestedFolder, const std::string& requestedName)
@@ -388,15 +388,15 @@ void DropbearLoader::SavePreset(const std::string& requestedFolder, const std::s
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetFolder = folder;
-    mPresetName = name;
-    mPresetBrowserFolder = folder;
-    mPresetDirty.store(false, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    mPreset.mPresetFolder = folder;
+    mPreset.mPresetName = name;
+    mPreset.mPresetBrowserFolder = folder;
+    mPreset.mPresetDirty.store(false, std::memory_order_release);
   }
 
   SetPresetBaseline();
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::RenamePreset(const std::string& folder,
@@ -435,22 +435,22 @@ void DropbearLoader::RenamePreset(const std::string& folder,
   bool wasCurrent = false;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    wasCurrent = folder == mPresetFolder && oldName == mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    wasCurrent = folder == mPreset.mPresetFolder && oldName == mPreset.mPresetName;
 
     if (wasCurrent)
-      mPresetName = safeName;
+      mPreset.mPresetName = safeName;
   }
 
   if (wasCurrent)
   {
     // The name is part of the dirty snapshot; update both sides so a pure
     // rename does not suddenly look like an unsaved edit.
-    std::lock_guard<std::mutex> lock(mPresetSnapshotMutex);
-    mSavedPresetSnapshot.name = safeName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetSnapshotMutex);
+    mPreset.mSavedPresetSnapshot.name = safeName;
   }
 
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::RenamePresetFolder(const std::string& oldFolder, const std::string& requestedFolder)
@@ -485,25 +485,25 @@ void DropbearLoader::RenamePresetFolder(const std::string& oldFolder, const std:
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
 
-    if (mPresetBrowserFolder == oldFolder)
-      mPresetBrowserFolder = requestedFolder;
+    if (mPreset.mPresetBrowserFolder == oldFolder)
+      mPreset.mPresetBrowserFolder = requestedFolder;
 
-    if (mPresetFolder == oldFolder)
-      mPresetFolder = requestedFolder;
+    if (mPreset.mPresetFolder == oldFolder)
+      mPreset.mPresetFolder = requestedFolder;
   }
 
   {
     // Identity is part of the dirty snapshot; update both sides so renaming
     // a folder with unsaved edits does not change the dirty state.
-    std::lock_guard<std::mutex> lock(mPresetSnapshotMutex);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetSnapshotMutex);
 
-    if (mSavedPresetSnapshot.folder == oldFolder)
-      mSavedPresetSnapshot.folder = requestedFolder;
+    if (mPreset.mSavedPresetSnapshot.folder == oldFolder)
+      mPreset.mSavedPresetSnapshot.folder = requestedFolder;
   }
 
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::DeletePreset(const std::string& folder, const std::string& name)
@@ -523,18 +523,18 @@ void DropbearLoader::DeletePreset(const std::string& folder, const std::string& 
   bool wasCurrent = false;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    wasCurrent = mPresetFolder == safeFolder && mPresetName == safeName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    wasCurrent = mPreset.mPresetFolder == safeFolder && mPreset.mPresetName == safeName;
 
     if (wasCurrent)
     {
       // The settings remain in memory as a New Preset, but the file is gone.
-      mPresetName.clear();
-      mPresetDirty.store(true, std::memory_order_release);
+      mPreset.mPresetName.clear();
+      mPreset.mPresetDirty.store(true, std::memory_order_release);
     }
   }
 
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::SaveCurrentPreset()
@@ -543,9 +543,9 @@ void DropbearLoader::SaveCurrentPreset()
   std::string name;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    folder = mPreset.mPresetFolder;
+    name = mPreset.mPresetName;
   }
 
   // An unsaved New Preset has no file to overwrite, so the save icon opens the
@@ -564,7 +564,7 @@ void DropbearLoader::StartNewPreset()
   // RequestPresetChange() shows the same "unsaved changes. Discard them?"
   // confirmation used when switching presets, then runs this on the UI thread.
   RequestPresetChange([this]() {
-    if (UnserializeState(mDefaultStateChunk, 0) < 0)
+    if (UnserializeState(mPreset.mDefaultStateChunk, 0) < 0)
     {
       ReportLoadError("Could not start a new preset", "The default state could not be restored.");
       return;
@@ -581,9 +581,9 @@ void DropbearLoader::ResetCurrentPreset()
   std::string name;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    folder = mPreset.mPresetFolder;
+    name = mPreset.mPresetName;
   }
 
   if (name.empty())
@@ -600,9 +600,9 @@ void DropbearLoader::RenameCurrentPreset()
   std::string name;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    folder = mPreset.mPresetFolder;
+    name = mPreset.mPresetName;
   }
 
   OpenPresetRenamePopup(folder, name);
@@ -626,8 +626,8 @@ void DropbearLoader::OpenSaveCopyPopup(bool newPreset)
   std::string name;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    name = mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    name = mPreset.mPresetName;
   }
 
   WDL_String suggested;
@@ -719,9 +719,9 @@ void DropbearLoader::DeleteCurrentPreset()
   std::string name;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    folder = mPresetFolder;
-    name = mPresetName;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    folder = mPreset.mPresetFolder;
+    name = mPreset.mPresetName;
   }
 
   if (!name.empty())
@@ -740,10 +740,10 @@ void DropbearLoader::ConfirmDeletePreset(const std::string& folder, const std::s
   bool dirty = false;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    currentFolder = mPresetFolder;
-    currentName = mPresetName;
-    dirty = mPresetDirty.load(std::memory_order_acquire);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    currentFolder = mPreset.mPresetFolder;
+    currentName = mPreset.mPresetName;
+    dirty = mPreset.mPresetDirty.load(std::memory_order_acquire);
   }
 
   std::string message = "Delete preset \"" + name + "\" from " + (folder.empty() ? "the root folder" : folder) + "?";
@@ -751,7 +751,7 @@ void DropbearLoader::ConfirmDeletePreset(const std::string& folder, const std::s
   if (folder == currentFolder && name == currentName && dirty)
     message += "\n\nThe currently active preset has unsaved changes. They will be discarded.";
 
-  const auto guard = mPresetChangeAlive;
+  const auto guard = mPreset.mPresetChangeAlive;
   pGraphics->ShowMessageBox(message.c_str(), "Delete preset", kMB_YESNO,
                             [this, guard, folder, name](EMsgBoxResult result) {
                               if (result == kYES)
@@ -768,20 +768,20 @@ void DropbearLoader::DeletePresetFolder(const std::string& folder)
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
 
-    if (mPresetBrowserFolder == folder)
-      mPresetBrowserFolder.clear();
+    if (mPreset.mPresetBrowserFolder == folder)
+      mPreset.mPresetBrowserFolder.clear();
 
-    if (mPresetFolder == folder)
+    if (mPreset.mPresetFolder == folder)
     {
-      mPresetFolder.clear();
-      mPresetName.clear();
-      mPresetDirty.store(true, std::memory_order_release);
+      mPreset.mPresetFolder.clear();
+      mPreset.mPresetName.clear();
+      mPreset.mPresetDirty.store(true, std::memory_order_release);
     }
   }
 
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::CreatePresetFolder(const std::string& requestedFolder)
@@ -807,12 +807,12 @@ void DropbearLoader::CreatePresetFolder(const std::string& requestedFolder)
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetBrowserFolder = folder;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    mPreset.mPresetBrowserFolder = folder;
   }
 
   UpdatePresetManagerLists();
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 }
 
 void DropbearLoader::OpenPresetManager()
@@ -827,8 +827,8 @@ void DropbearLoader::OpenPresetManager()
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetBrowserFolder = mPresetFolder;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    mPreset.mPresetBrowserFolder = mPreset.mPresetFolder;
   }
 
   UpdatePresetManagerLists();
@@ -846,11 +846,11 @@ void DropbearLoader::UpdatePresetManagerLists()
   bool dirty = false;
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    selectedFolder = mPresetFolder;
-    selectedName = mPresetName;
-    browserFolder = mPresetBrowserFolder;
-    dirty = mPresetDirty.load(std::memory_order_acquire);
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    selectedFolder = mPreset.mPresetFolder;
+    selectedName = mPreset.mPresetName;
+    browserFolder = mPreset.mPresetBrowserFolder;
+    dirty = mPreset.mPresetDirty.load(std::memory_order_acquire);
   }
 
   // The root row is a true All Presets view. Other rows still show only their

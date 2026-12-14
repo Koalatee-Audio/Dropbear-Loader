@@ -1035,7 +1035,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
           const IRECT board(panel.L + 12.f, panel.T + 46.f, panel.R - 12.f, panel.B - 12.f);
           mFxBoard = new FxPedalBoardControl(board, MakeFxBoardCallbacks(FxChainScope::BlockPost, 0));
-          mFxBoard->SetDisplayNameResolver([this](const std::string& path) { return FileDisplayName(path.c_str()); });
+          mFxBoard->SetDisplayNameResolver([this](const std::string& path) { return mLibrary.FileDisplayName(path.c_str()); });
           // The board is rebound when the popup opens; a scope/band left over
           // from the previous editor generation must not drive auto-level.
           mFxChainScope = FxChainScope::BlockPost;
@@ -1108,8 +1108,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
       actions.onFolderSelected = [this](const std::string& folder) {
         {
-          std::lock_guard<std::mutex> lock(mPresetStateMutex);
-          mPresetBrowserFolder = folder;
+          std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+          mPreset.mPresetBrowserFolder = folder;
         }
 
         UpdatePresetManagerLists();
@@ -1122,16 +1122,16 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         std::string browserFolder;
 
         {
-          std::lock_guard<std::mutex> lock(mPresetStateMutex);
-          browserFolder = mPresetBrowserFolder;
+          std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+          browserFolder = mPreset.mPresetBrowserFolder;
         }
 
         RequestPresetChange([this, folder, name, browserFolder]() {
           LoadPreset(folder, name);
 
           {
-            std::lock_guard<std::mutex> lock(mPresetStateMutex);
-            mPresetBrowserFolder = browserFolder;
+            std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+            mPreset.mPresetBrowserFolder = browserFolder;
           }
 
           UpdatePresetManagerLists();
@@ -1163,9 +1163,9 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         bool currentDirty = false;
 
         {
-          std::lock_guard<std::mutex> lock(mPresetStateMutex);
-          currentFolder = mPresetFolder;
-          currentDirty = mPresetDirty.load(std::memory_order_acquire);
+          std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+          currentFolder = mPreset.mPresetFolder;
+          currentDirty = mPreset.mPresetDirty.load(std::memory_order_acquire);
         }
 
         if (currentFolder == folder)
@@ -1176,7 +1176,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
             message += "\nThe currently active preset has unsaved changes. They will be discarded.";
         }
 
-        const auto guard = mPresetChangeAlive;
+        const auto guard = mPreset.mPresetChangeAlive;
         pGraphics->ShowMessageBox(message.c_str(), "Delete folder", kMB_YESNO,
                                   [this, guard, folder](EMsgBoxResult result) {
                                     if (result == kYES)
@@ -1240,7 +1240,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
         if (pGraphics != nullptr && PresetManager::Exists(folder, name))
         {
-          const auto guard = mPresetChangeAlive;
+          const auto guard = mPreset.mPresetChangeAlive;
           const std::string message = "A preset named \"" + name + "\" already exists in " +
                                       (folder.empty() ? "the root folder" : folder) + ". Overwrite it?";
           pGraphics->ShowMessageBox(message.c_str(), "Save preset", kMB_YESNO,
@@ -1254,7 +1254,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         SavePreset(folder, name);
       };
 
-      actions.onCancel = [this]() { mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
+      actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
       mSaveCopyPopup = new PresetSaveCopyPopupControl(rects.bounds, panel, std::move(actions));
       attachModal(mSaveCopyPopup, kCtrlPresetSaveCopy);
@@ -1275,7 +1275,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
           RenamePreset(folder, oldName, newName);
       };
 
-      actions.onCancel = [this]() { mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
+      actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
       mRenamePopup = new PresetRenamePopupControl(rects.bounds, panel, std::move(actions));
       attachModal(mRenamePopup, kCtrlPresetRename);
@@ -1288,7 +1288,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
       actions.onCreate = [this](const std::string& folder) { CreatePresetFolder(folder); };
 
-      actions.onCancel = [this]() { mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
+      actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
       mCreateFolderPopup = new PresetCreateFolderPopupControl(rects.bounds, panel, std::move(actions));
       attachModal(mCreateFolderPopup, kCtrlPresetCreateFolder);

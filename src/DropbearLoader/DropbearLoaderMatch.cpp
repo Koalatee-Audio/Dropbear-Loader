@@ -35,32 +35,32 @@ void DropbearLoader::UpdateMatching()
     int counter = 0;
 
     {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      path.Set(mModelPaths[b].Get());
-      counter = mModelLoadCounter[b];
+      std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+      path.Set(mMatch.mModelPaths[b].Get());
+      counter = mMatch.mModelLoadCounter[b];
     }
 
     const bool lite = GetParam(kNamLite)->Value() > 0.5;
-    const bool changed = !mMatchKeyValid[b] || mMatchKeyCounter[b] != counter ||
-                         mMatchKeySampleRate[b] != sampleRate || mMatchKeyLite[b] != lite ||
-                         mNamMatchKeyEnabled[b] != namGainMatch ||
-                         std::strcmp(mMatchKeyPath[b].Get(), path.Get()) != 0;
+    const bool changed = !mMatch.mMatchKeyValid[b] || mMatch.mMatchKeyCounter[b] != counter ||
+                         mMatch.mMatchKeySampleRate[b] != sampleRate || mMatch.mMatchKeyLite[b] != lite ||
+                         mMatch.mNamMatchKeyEnabled[b] != namGainMatch ||
+                         std::strcmp(mMatch.mMatchKeyPath[b].Get(), path.Get()) != 0;
 
     if (!changed)
       continue;
 
-    mMatchKeyPath[b].Set(path.Get());
-    mMatchKeyCounter[b] = counter;
-    mMatchKeySampleRate[b] = sampleRate;
-    mMatchKeyLite[b] = lite;
-    mNamMatchKeyEnabled[b] = namGainMatch;
-    mMatchKeyValid[b] = true;
+    mMatch.mMatchKeyPath[b].Set(path.Get());
+    mMatch.mMatchKeyCounter[b] = counter;
+    mMatch.mMatchKeySampleRate[b] = sampleRate;
+    mMatch.mMatchKeyLite[b] = lite;
+    mMatch.mNamMatchKeyEnabled[b] = namGainMatch;
+    mMatch.mMatchKeyValid[b] = true;
 
     if (!namGainMatch || path.GetLength() == 0)
     {
       // A load that was deferred for matching still has to land when the match
       // switch is turned off; stage it at unity before cancelling the job.
-      if (!namGainMatch && path.GetLength() > 0 && mPendingModelApply[b].load(std::memory_order_acquire))
+      if (!namGainMatch && path.GetLength() > 0 && mMatch.mPendingModelApply[b].load(std::memory_order_acquire))
       {
         if (!StageMatchedModel(b, path.Get(), sampleRate, 1.0))
           HandleFileLoadFailure(FileTargetKind::Model, b, path.Get(),
@@ -72,7 +72,7 @@ void DropbearLoader::UpdateMatching()
     }
     else
     {
-      RequestModelMatch(b, path.Get(), lite, mPendingModelApply[b].load(std::memory_order_acquire));
+      RequestModelMatch(b, path.Get(), lite, mMatch.mPendingModelApply[b].load(std::memory_order_acquire));
     }
   }
 
@@ -82,35 +82,35 @@ void DropbearLoader::UpdateMatching()
     int counter = 0;
 
     {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      path.Set(mSharedIRPaths[slot].Get());
-      counter = mIRLoadCounter[slot];
+      std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+      path.Set(mMatch.mSharedIRPaths[slot].Get());
+      counter = mMatch.mIRLoadCounter[slot];
     }
 
     // Only the final reverb slot accepts a stereo IR. Include its channel count
     // in the key so swapping mono/stereo files retriggers gain matching. The
     // reverb is always measured; its own match flag only gates application.
     const bool isReverb = slot == kReverbIRSlot;
-    const bool stereoIR = isReverb && mReverbIRStereo.load(std::memory_order_acquire);
+    const bool stereoIR = isReverb && mMatch.mReverbIRStereo.load(std::memory_order_acquire);
     const bool matchEnabled = isReverb || irGainMatch;
-    const bool changed = !mIRMatchKeyValid[slot] || mIRMatchKeyCounter[slot] != counter ||
-                         mIRMatchKeySampleRate[slot] != sampleRate || mIRMatchKeyEnabled[slot] != matchEnabled ||
-                         mIRMatchKeyStereo[slot] != stereoIR ||
-                         std::strcmp(mIRMatchKeyPath[slot].Get(), path.Get()) != 0;
+    const bool changed = !mMatch.mIRMatchKeyValid[slot] || mMatch.mIRMatchKeyCounter[slot] != counter ||
+                         mMatch.mIRMatchKeySampleRate[slot] != sampleRate || mMatch.mIRMatchKeyEnabled[slot] != matchEnabled ||
+                         mMatch.mIRMatchKeyStereo[slot] != stereoIR ||
+                         std::strcmp(mMatch.mIRMatchKeyPath[slot].Get(), path.Get()) != 0;
 
     if (!changed)
       continue;
 
-    mIRMatchKeyPath[slot].Set(path.Get());
-    mIRMatchKeyCounter[slot] = counter;
-    mIRMatchKeySampleRate[slot] = sampleRate;
-    mIRMatchKeyEnabled[slot] = matchEnabled;
-    mIRMatchKeyStereo[slot] = stereoIR;
-    mIRMatchKeyValid[slot] = true;
+    mMatch.mIRMatchKeyPath[slot].Set(path.Get());
+    mMatch.mIRMatchKeyCounter[slot] = counter;
+    mMatch.mIRMatchKeySampleRate[slot] = sampleRate;
+    mMatch.mIRMatchKeyEnabled[slot] = matchEnabled;
+    mMatch.mIRMatchKeyStereo[slot] = stereoIR;
+    mMatch.mIRMatchKeyValid[slot] = true;
 
     if (!matchEnabled || path.GetLength() == 0)
     {
-      if (!matchEnabled && path.GetLength() > 0 && mPendingIRApply[slot].load(std::memory_order_acquire))
+      if (!matchEnabled && path.GetLength() > 0 && mMatch.mPendingIRApply[slot].load(std::memory_order_acquire))
       {
         if (!StageMatchedIR(slot, path.Get(), sampleRate, 1.0))
           HandleFileLoadFailure(FileTargetKind::IR, slot, path.Get(),
@@ -122,7 +122,7 @@ void DropbearLoader::UpdateMatching()
     }
     else
     {
-      RequestIRMatch(slot, path.Get(), stereoIR, mPendingIRApply[slot].load(std::memory_order_acquire));
+      RequestIRMatch(slot, path.Get(), stereoIR, mMatch.mPendingIRApply[slot].load(std::memory_order_acquire));
     }
   }
 }
@@ -133,10 +133,10 @@ void DropbearLoader::RequestModelMatch(int band, const char* path, bool lite, bo
   if (band < 0 || band >= kNumBands || path == nullptr || path[0] == '\0')
     return;
 
-  const int generation = mMatchGeneration[band].fetch_add(1) + 1;
+  const int generation = mMatch.mMatchGeneration[band].fetch_add(1) + 1;
 
-  mMatchPending[band].store(true);
-  mMatchFailed[band].store(false);
+  mMatch.mMatchPending[band].store(true);
+  mMatch.mMatchFailed[band].store(false);
   // Do not reset the published gain here. The old model is still audible while
   // the new one is measured; a measured gain is applied with the DSP swap.
 
@@ -150,18 +150,18 @@ void DropbearLoader::RequestModelMatch(int band, const char* path, bool lite, bo
   job.applyOnComplete = applyOnComplete;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    job.previousPath = mPreviousModelPath[band].Get();
-    job.previousCounter = mPreviousModelCounter[band];
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    job.previousPath = mMatch.mPreviousModelPath[band].Get();
+    job.previousCounter = mMatch.mPreviousModelCounter[band];
   }
 
   {
-    std::lock_guard<std::mutex> lock(mMatchThreadMutex);
-    mMatchThreadQueue.push_back(std::move(job));
+    std::lock_guard<std::mutex> lock(mMatch.mMatchThreadMutex);
+    mMatch.mMatchThreadQueue.push_back(std::move(job));
   }
 
   mNeedsLabelUpdate.store(true);
-  mMatchThreadCv.notify_one();
+  mMatch.mMatchThreadCv.notify_one();
 }
 
 void DropbearLoader::CancelModelMatch(int band)
@@ -170,10 +170,10 @@ void DropbearLoader::CancelModelMatch(int band)
     return;
 
   // Bumping the generation makes any queued or running job discard its result.
-  mMatchGeneration[band].fetch_add(1);
-  mMatchPending[band].store(false);
-  mMatchFailed[band].store(false);
-  mPendingModelApply[band].store(false, std::memory_order_release);
+  mMatch.mMatchGeneration[band].fetch_add(1);
+  mMatch.mMatchPending[band].store(false);
+  mMatch.mMatchFailed[band].store(false);
+  mMatch.mPendingModelApply[band].store(false, std::memory_order_release);
   // Keep the current gain: the old model may still be playing, and match off
   // already forces unity in ProcessBlock().
 }
@@ -184,10 +184,10 @@ void DropbearLoader::RequestIRMatch(int slot, const char* path, bool stereoIR, b
   if (slot < 0 || slot >= kNumIRFiles || path == nullptr || path[0] == '\0')
     return;
 
-  const int generation = mIRMatchGeneration[slot].fetch_add(1) + 1;
+  const int generation = mMatch.mIRMatchGeneration[slot].fetch_add(1) + 1;
 
-  mIRMatchPending[slot].store(true);
-  mIRMatchFailed[slot].store(false);
+  mMatch.mIRMatchPending[slot].store(true);
+  mMatch.mIRMatchFailed[slot].store(false);
 
   MatchJob job;
   job.kind = MatchKind::IR;
@@ -199,18 +199,18 @@ void DropbearLoader::RequestIRMatch(int slot, const char* path, bool stereoIR, b
   job.applyOnComplete = applyOnComplete;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    job.previousPath = mPreviousIRPath[slot].Get();
-    job.previousCounter = mPreviousIRCounter[slot];
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    job.previousPath = mMatch.mPreviousIRPath[slot].Get();
+    job.previousCounter = mMatch.mPreviousIRCounter[slot];
   }
 
   {
-    std::lock_guard<std::mutex> lock(mMatchThreadMutex);
-    mMatchThreadQueue.push_back(std::move(job));
+    std::lock_guard<std::mutex> lock(mMatch.mMatchThreadMutex);
+    mMatch.mMatchThreadQueue.push_back(std::move(job));
   }
 
   mNeedsLabelUpdate.store(true);
-  mMatchThreadCv.notify_one();
+  mMatch.mMatchThreadCv.notify_one();
 }
 
 void DropbearLoader::CancelIRMatch(int slot)
@@ -218,10 +218,10 @@ void DropbearLoader::CancelIRMatch(int slot)
   if (slot < 0 || slot >= kNumIRFiles)
     return;
 
-  mIRMatchGeneration[slot].fetch_add(1);
-  mIRMatchPending[slot].store(false);
-  mIRMatchFailed[slot].store(false);
-  mPendingIRApply[slot].store(false, std::memory_order_release);
+  mMatch.mIRMatchGeneration[slot].fetch_add(1);
+  mMatch.mIRMatchPending[slot].store(false);
+  mMatch.mIRMatchFailed[slot].store(false);
+  mMatch.mPendingIRApply[slot].store(false, std::memory_order_release);
   // Keep the current gain for the same reason as CancelModelMatch().
 }
 
@@ -308,26 +308,26 @@ void DropbearLoader::MatchThreadFn()
     MatchJob job;
 
     {
-      std::unique_lock<std::mutex> lock(mMatchThreadMutex);
-      mMatchThreadCv.wait(lock, [this] { return mMatchThreadStop.load() || !mMatchThreadQueue.empty(); });
+      std::unique_lock<std::mutex> lock(mMatch.mMatchThreadMutex);
+      mMatch.mMatchThreadCv.wait(lock, [this] { return mMatch.mMatchThreadStop.load() || !mMatch.mMatchThreadQueue.empty(); });
 
-      if (mMatchThreadStop.load())
+      if (mMatch.mMatchThreadStop.load())
         return;
 
-      job = std::move(mMatchThreadQueue.front());
-      mMatchThreadQueue.pop_front();
+      job = std::move(mMatch.mMatchThreadQueue.front());
+      mMatch.mMatchThreadQueue.pop_front();
     }
 
     if (job.kind == MatchKind::AutoLevel)
     {
       // Skip jobs that a newer auto-level click has already superseded.
-      if (job.generation == mAutoLevelGeneration[job.autoSlot].load())
+      if (job.generation == mMatch.mAutoLevelGeneration[job.autoSlot].load())
         RunAutoLevelMatch(job);
     }
     else if (job.kind == MatchKind::IR)
     {
       // Skip jobs that a newer load has already superseded.
-      if (job.generation == mIRMatchGeneration[job.irSlot].load())
+      if (job.generation == mMatch.mIRMatchGeneration[job.irSlot].load())
         RunIRMatch(job);
     }
     else if (job.kind == MatchKind::Restore)
@@ -339,7 +339,7 @@ void DropbearLoader::MatchThreadFn()
     else
     {
       // Skip jobs that a newer load has already superseded.
-      if (job.generation == mMatchGeneration[job.band].load())
+      if (job.generation == mMatch.mMatchGeneration[job.band].load())
         RunModelMatch(job);
     }
   }
@@ -358,12 +358,12 @@ void DropbearLoader::RunModelMatch(const MatchJob& job)
     return;
 
   const auto fail = [this, &job, band](const std::string& reason = std::string()) {
-    if (job.generation != mMatchGeneration[band].load())
+    if (job.generation != mMatch.mMatchGeneration[band].load())
       return;
 
-    mMatchFailed[band].store(true);
-    mMatchPending[band].store(false);
-    mPendingModelApply[band].store(false, std::memory_order_release);
+    mMatch.mMatchFailed[band].store(true);
+    mMatch.mMatchPending[band].store(false);
+    mMatch.mPendingModelApply[band].store(false, std::memory_order_release);
     mNeedsLabelUpdate.store(true);
 
     // The old model may still be audible. Put its path/counter back before
@@ -391,7 +391,7 @@ void DropbearLoader::RunModelMatch(const MatchJob& job)
 
   double matchedGain = 0.0;
   const auto isCancelled = [this, band, &job]() {
-    return mShuttingDown.load() || job.generation != mMatchGeneration[band].load();
+    return mShuttingDown.load() || job.generation != mMatch.mMatchGeneration[band].load();
   };
 
   const SweepGain::Status sweepStatus = SweepGain::Measure(
@@ -408,10 +408,10 @@ void DropbearLoader::RunModelMatch(const MatchJob& job)
   }
 
   // Re-check: a newer load may have arrived while the sweep was running.
-  if (job.generation != mMatchGeneration[band].load())
+  if (job.generation != mMatch.mMatchGeneration[band].load())
     return;
 
-  if (job.applyOnComplete && mPendingModelApply[band].load(std::memory_order_acquire))
+  if (job.applyOnComplete && mMatch.mPendingModelApply[band].load(std::memory_order_acquire))
   {
     if (!StageMatchedModel(band, job.path.c_str(), job.sampleRate, matchedGain))
     {
@@ -419,7 +419,7 @@ void DropbearLoader::RunModelMatch(const MatchJob& job)
       return;
     }
 
-    mPendingModelApply[band].store(false, std::memory_order_release);
+    mMatch.mPendingModelApply[band].store(false, std::memory_order_release);
   }
   else
   {
@@ -429,8 +429,8 @@ void DropbearLoader::RunModelMatch(const MatchJob& job)
       mBands[band][side].SetMatchGain(matchedGain);
   }
 
-  mMatchPending[band].store(false);
-  mMatchFailed[band].store(false);
+  mMatch.mMatchPending[band].store(false);
+  mMatch.mMatchFailed[band].store(false);
   mNeedsLabelUpdate.store(true);
 }
 
@@ -453,12 +453,12 @@ void DropbearLoader::RunIRMatch(const MatchJob& job)
     return;
 
   const auto fail = [this, &job, slot](const std::string& reason = std::string()) {
-    if (job.generation != mIRMatchGeneration[slot].load())
+    if (job.generation != mMatch.mIRMatchGeneration[slot].load())
       return;
 
-    mIRMatchFailed[slot].store(true);
-    mIRMatchPending[slot].store(false);
-    mPendingIRApply[slot].store(false, std::memory_order_release);
+    mMatch.mIRMatchFailed[slot].store(true);
+    mMatch.mIRMatchPending[slot].store(false);
+    mMatch.mPendingIRApply[slot].store(false, std::memory_order_release);
     mNeedsLabelUpdate.store(true);
 
     RestoreFileTarget(FileTargetKind::IR, slot, job.previousPath, job.previousCounter);
@@ -482,7 +482,7 @@ void DropbearLoader::RunIRMatch(const MatchJob& job)
 
   double matchedGain = 0.0;
   const auto isCancelled = [this, slot, &job]() {
-    return mShuttingDown.load() || job.generation != mIRMatchGeneration[slot].load();
+    return mShuttingDown.load() || job.generation != mMatch.mIRMatchGeneration[slot].load();
   };
 
   // A stereo IR's two outputs are summed for the measurement, so the combined
@@ -502,10 +502,10 @@ void DropbearLoader::RunIRMatch(const MatchJob& job)
   }
 
   // Re-check: a newer load may have arrived while the sweep was running.
-  if (job.generation != mIRMatchGeneration[slot].load())
+  if (job.generation != mMatch.mIRMatchGeneration[slot].load())
     return;
 
-  if (job.applyOnComplete && mPendingIRApply[slot].load(std::memory_order_acquire))
+  if (job.applyOnComplete && mMatch.mPendingIRApply[slot].load(std::memory_order_acquire))
   {
     if (!StageMatchedIR(slot, job.path.c_str(), job.sampleRate, matchedGain))
     {
@@ -513,7 +513,7 @@ void DropbearLoader::RunIRMatch(const MatchJob& job)
       return;
     }
 
-    mPendingIRApply[slot].store(false, std::memory_order_release);
+    mMatch.mPendingIRApply[slot].store(false, std::memory_order_release);
   }
   else
   {
@@ -522,8 +522,8 @@ void DropbearLoader::RunIRMatch(const MatchJob& job)
       mSharedIRChains[slot][side].SetMatchGain(matchedGain);
   }
 
-  mIRMatchPending[slot].store(false);
-  mIRMatchFailed[slot].store(false);
+  mMatch.mIRMatchPending[slot].store(false);
+  mMatch.mIRMatchFailed[slot].store(false);
   mNeedsLabelUpdate.store(true);
 }
 
@@ -540,12 +540,12 @@ void DropbearLoader::RunReverbMatch(const MatchJob& job)
     return;
 
   const auto fail = [this, &job](const std::string& reason = std::string()) {
-    if (job.generation != mIRMatchGeneration[slot].load())
+    if (job.generation != mMatch.mIRMatchGeneration[slot].load())
       return;
 
-    mIRMatchFailed[slot].store(true);
-    mIRMatchPending[slot].store(false);
-    mPendingIRApply[slot].store(false, std::memory_order_release);
+    mMatch.mIRMatchFailed[slot].store(true);
+    mMatch.mIRMatchPending[slot].store(false);
+    mMatch.mPendingIRApply[slot].store(false, std::memory_order_release);
     mNeedsLabelUpdate.store(true);
     RestoreFileTarget(FileTargetKind::IR, slot, job.previousPath, job.previousCounter);
 
@@ -572,7 +572,7 @@ void DropbearLoader::RunReverbMatch(const MatchJob& job)
   }
 
   const auto isCancelled = [this, &job]() {
-    return mShuttingDown.load() || job.generation != mIRMatchGeneration[slot].load();
+    return mShuttingDown.load() || job.generation != mMatch.mIRMatchGeneration[slot].load();
   };
 
   std::vector<sample> pass0L(static_cast<size_t>(kMatchBlockSize));
@@ -602,7 +602,7 @@ void DropbearLoader::RunReverbMatch(const MatchJob& job)
   const ReverbNormalizer::Result result =
     ReverbNormalizer::MeasureMatchGainStereo(job.sampleRate, kMatchBlockSize, processBlock, isCancelled);
 
-  if (job.generation != mIRMatchGeneration[slot].load())
+  if (job.generation != mMatch.mIRMatchGeneration[slot].load())
     return;
 
   if (!result.valid)
@@ -613,7 +613,7 @@ void DropbearLoader::RunReverbMatch(const MatchJob& job)
 
   const double gain = DBToAmp(result.gainDb);
 
-  if (job.applyOnComplete && mPendingIRApply[slot].load(std::memory_order_acquire))
+  if (job.applyOnComplete && mMatch.mPendingIRApply[slot].load(std::memory_order_acquire))
   {
     if (!StageMatchedIR(slot, job.path.c_str(), job.sampleRate, gain))
     {
@@ -621,7 +621,7 @@ void DropbearLoader::RunReverbMatch(const MatchJob& job)
       return;
     }
 
-    mPendingIRApply[slot].store(false, std::memory_order_release);
+    mMatch.mPendingIRApply[slot].store(false, std::memory_order_release);
   }
   else
   {
@@ -630,8 +630,8 @@ void DropbearLoader::RunReverbMatch(const MatchJob& job)
       mReverbIRChains[side].SetMatchGain(gain);
   }
 
-  mIRMatchPending[slot].store(false);
-  mIRMatchFailed[slot].store(false);
+  mMatch.mIRMatchPending[slot].store(false);
+  mMatch.mIRMatchFailed[slot].store(false);
   mNeedsLabelUpdate.store(true);
 }
 

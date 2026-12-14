@@ -64,7 +64,7 @@ AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
   snapshot.namMatch = GetParam(kNamGainMatch)->Value() > 0.5;
   snapshot.irMatch = GetParam(kIRGainMatch)->Value() > 0.5;
   snapshot.reverbMatch = GetParam(kReverbMatchEnable)->Value() > 0.5;
-  snapshot.reverbStereo = mReverbIRStereo.load(std::memory_order_acquire);
+  snapshot.reverbStereo = mMatch.mReverbIRStereo.load(std::memory_order_acquire);
 
   for (int b = 0; b < kNumBands; b++)
   {
@@ -78,7 +78,7 @@ AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
     snapshot.mute[b] = GetParam(kMuteParams[b])->Value() > 0.5;
     snapshot.solo[b] = GetParam(kSoloParams[b])->Value() > 0.5;
     snapshot.irBypass[b] = GetParam(kIRBypassParams[b])->Value() > 0.5;
-    snapshot.namGain[b] = mNamMatchedGain[b].load(std::memory_order_acquire);
+    snapshot.namGain[b] = mMatch.mNamMatchedGain[b].load(std::memory_order_acquire);
   }
 
   snapshot.irInDb = GetParam(kSharedIRIn)->Value();
@@ -89,14 +89,14 @@ AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
   snapshot.centerMixPercent = GetParam(kIRMixCenter)->Value();
   snapshot.irSlotLevelDb[0] = GetParam(kIRALevel)->Value();
   snapshot.irSlotLevelDb[1] = GetParam(kIRBLevel)->Value();
-  snapshot.irGain[0] = mIRMatchedGain[0].load(std::memory_order_acquire);
-  snapshot.irGain[1] = mIRMatchedGain[1].load(std::memory_order_acquire);
+  snapshot.irGain[0] = mMatch.mIRMatchedGain[0].load(std::memory_order_acquire);
+  snapshot.irGain[1] = mMatch.mIRMatchedGain[1].load(std::memory_order_acquire);
 
   snapshot.reverbLevelDb = GetParam(kReverbLevelDb)->Value();
   snapshot.reverbTrimDb = GetParam(kReverbTrimDb)->Value();
   snapshot.reverbHighPassHz = GetParam(kReverbIRHighPassHz)->Value();
   snapshot.reverbLowPassHz = GetParam(kReverbIRLowPassHz)->Value();
-  snapshot.reverbGain = mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire);
+  snapshot.reverbGain = mMatch.mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire);
 
   snapshot.fxChainScope = mFxChainScope;
   snapshot.fxChainBand = mFxChainBand;
@@ -107,15 +107,15 @@ AutoLevelSnapshot DropbearLoader::CaptureAutoLevelSnapshot()
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
 
     for (int b = 0; b < kNumBands; b++)
-      snapshot.modelPaths[b] = mModelPaths[b].Get() != nullptr ? mModelPaths[b].Get() : "";
+      snapshot.modelPaths[b] = mMatch.mModelPaths[b].Get() != nullptr ? mMatch.mModelPaths[b].Get() : "";
 
     for (int slot = 0; slot < kNumIRSlots; slot++)
-      snapshot.irPaths[slot] = mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
+      snapshot.irPaths[slot] = mMatch.mSharedIRPaths[slot].Get() != nullptr ? mMatch.mSharedIRPaths[slot].Get() : "";
 
-    snapshot.reverbPath = mSharedIRPaths[kReverbIRSlot].Get() != nullptr ? mSharedIRPaths[kReverbIRSlot].Get() : "";
+    snapshot.reverbPath = mMatch.mSharedIRPaths[kReverbIRSlot].Get() != nullptr ? mMatch.mSharedIRPaths[kReverbIRSlot].Get() : "";
   }
 
   return snapshot;
@@ -127,10 +127,10 @@ void DropbearLoader::RequestAutoLevel(int slot)
     return;
 
   // A new click supersedes any running measurement for this slot.
-  const int generation = mAutoLevelGeneration[slot].fetch_add(1) + 1;
+  const int generation = mMatch.mAutoLevelGeneration[slot].fetch_add(1) + 1;
 
-  mAutoLevelResultReady[slot].store(false, std::memory_order_release);
-  mAutoLevelPending[slot].store(true, std::memory_order_release);
+  mMatch.mAutoLevelResultReady[slot].store(false, std::memory_order_release);
+  mMatch.mAutoLevelPending[slot].store(true, std::memory_order_release);
 
   MatchJob job;
   job.kind = MatchKind::AutoLevel;
@@ -156,8 +156,8 @@ void DropbearLoader::RequestAutoLevel(int slot)
     job.autoTarget = AutoLevelTarget::ChainOut;
     // Freeze the chain the popup is editing, so a reopened popup elsewhere
     // cannot redirect the result.
-    mAutoLevelChainScope = mFxChainScope;
-    mAutoLevelChainBand = mFxChainBand;
+    mMatch.mAutoLevelChainScope = mFxChainScope;
+    mMatch.mAutoLevelChainBand = mFxChainBand;
     job.autoBand = mFxChainBand;
   }
   else
@@ -168,14 +168,14 @@ void DropbearLoader::RequestAutoLevel(int slot)
   job.autoSnapshot = std::make_unique<AutoLevelSnapshot>(CaptureAutoLevelSnapshot());
 
   {
-    std::lock_guard<std::mutex> lock(mMatchThreadMutex);
-    mMatchThreadQueue.push_back(std::move(job));
+    std::lock_guard<std::mutex> lock(mMatch.mMatchThreadMutex);
+    mMatch.mMatchThreadQueue.push_back(std::move(job));
   }
 
   // Light the button immediately; the label refresh after completion restores
   // it in the same pass that reports the new knob value.
   UpdateAutoLevelButtonStates();
-  mMatchThreadCv.notify_one();
+  mMatch.mMatchThreadCv.notify_one();
 }
 
 void DropbearLoader::RunAutoLevelMatch(const MatchJob& job)
@@ -185,7 +185,7 @@ void DropbearLoader::RunAutoLevelMatch(const MatchJob& job)
 
   const int slot = job.autoSlot;
   const auto isCancelled = [this, slot, &job]() {
-    return mShuttingDown.load() || job.generation != mAutoLevelGeneration[slot].load();
+    return mShuttingDown.load() || job.generation != mMatch.mAutoLevelGeneration[slot].load();
   };
 
   double resultDb = 0.0;
@@ -217,15 +217,15 @@ void DropbearLoader::RunAutoLevelMatch(const MatchJob& job)
 
   if (ok)
   {
-    mAutoLevelResultDb[slot].store(resultDb, std::memory_order_release);
-    mAutoLevelResultReady[slot].store(true, std::memory_order_release);
+    mMatch.mAutoLevelResultDb[slot].store(resultDb, std::memory_order_release);
+    mMatch.mAutoLevelResultReady[slot].store(true, std::memory_order_release);
   }
   else if (!error.empty())
   {
     ReportLoadError("Auto level", error);
   }
 
-  mAutoLevelPending[slot].store(false, std::memory_order_release);
+  mMatch.mAutoLevelPending[slot].store(false, std::memory_order_release);
   mNeedsLabelUpdate.store(true, std::memory_order_release);
 }
 
@@ -1242,15 +1242,15 @@ void DropbearLoader::FlushAutoLevelResults()
 {
   for (int slot = 0; slot < kNumAutoLevelSlots; slot++)
   {
-    if (!mAutoLevelResultReady[slot].exchange(false, std::memory_order_acq_rel))
+    if (!mMatch.mAutoLevelResultReady[slot].exchange(false, std::memory_order_acq_rel))
       continue;
 
-    const double valueDb = mAutoLevelResultDb[slot].load(std::memory_order_acquire);
+    const double valueDb = mMatch.mAutoLevelResultDb[slot].load(std::memory_order_acquire);
 
     // The FX-chain slot has no parameter: its gain lives on the chain itself.
     if (slot == kAutoSlotChainOut)
     {
-      SetFxChainOutputGain(mAutoLevelChainScope, mAutoLevelChainBand, valueDb);
+      SetFxChainOutputGain(mMatch.mAutoLevelChainScope, mMatch.mAutoLevelChainBand, valueDb);
       continue;
     }
 
@@ -1296,15 +1296,15 @@ void DropbearLoader::UpdateAutoLevelButtonStates()
     {
       // The render uses the block's published match gain, so wait for its
       // own measurement to settle first.
-      available = IsBlockActive(slot, ampMode, ampCount, splitMode) && !mMatchPending[slot].load();
+      available = IsBlockActive(slot, ampMode, ampCount, splitMode) && !mMatch.mMatchPending[slot].load();
     }
     else if (slot == kAutoSlotIROut)
     {
-      available = anyIR && !mIRMatchPending[0].load() && !mIRMatchPending[1].load();
+      available = anyIR && !mMatch.mIRMatchPending[0].load() && !mMatch.mIRMatchPending[1].load();
     }
     else if (slot == kAutoSlotReverbOut)
     {
-      available = hasReverb && !mIRMatchPending[kReverbIRSlot].load();
+      available = hasReverb && !mMatch.mIRMatchPending[kReverbIRSlot].load();
     }
     else if (slot == kAutoSlotChainOut)
     {
@@ -1315,13 +1315,13 @@ void DropbearLoader::UpdateAutoLevelButtonStates()
       // The whole-chain render folds in every published gain, so it waits for
       // all pending model/IR measurements.
       for (int b = 0; b < kNumBands && available; b++)
-        available = !mMatchPending[b].load();
+        available = !mMatch.mMatchPending[b].load();
 
       for (int s = 0; s < kNumIRFiles && available; s++)
-        available = !mIRMatchPending[s].load();
+        available = !mMatch.mIRMatchPending[s].load();
     }
 
-    const bool pending = mAutoLevelPending[slot].load();
+    const bool pending = mMatch.mAutoLevelPending[slot].load();
 
     pButton->SetDisabled(!available || pending);
     pButton->SetColor(pending ? kPrimaryAccentColor : kButtonOffColor);

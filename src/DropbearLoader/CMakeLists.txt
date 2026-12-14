@@ -95,11 +95,14 @@ iplug_add_plugin(DropbearLoader
     FxNodeParams.cpp
     DataRoot.h
     LibraryIndex.h
+    LibraryController.h
+    LibraryController.cpp
     LibraryLocation.h
     LibraryManager.h
     LibrarySession.h
     LibraryWorker.h
     MatchConstants.h
+    MatchController.h
     NameUtils.h
     IconsFontaudio.h
     IconsFontRemix.h
@@ -108,6 +111,7 @@ iplug_add_plugin(DropbearLoader
     NamProcessor.h
     NoiseGate.h
     PresetManager.h
+    PresetController.h
     PresetList.h
     ReverbMix.h
     ReverbNormalizer.h

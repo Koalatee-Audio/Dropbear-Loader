@@ -1,7 +1,7 @@
 #pragma once
 
 // NAM/IR matching state: loaded-file identity, match jobs and their worker,
-// and the per-section auto-level bookkeeping. Inherited by DropbearLoader.
+// and the per-section auto-level bookkeeping. Held by DropbearLoader as the mMatch member.
 
 #include <array>
 #include <atomic>
@@ -125,7 +125,7 @@
     std::array<int, Dropbear::kNumIRFiles> restoreIRCounters{};
   };
 
-struct NamMatchState
+struct MatchController
 {
   std::atomic<double> mNamMatchedGain[Dropbear::kNumBands];
   // A load that is waiting for its measurement keeps the old DSP active. The
@@ -192,4 +192,3 @@ struct NamMatchState
   // a state-restore thread) and read by the UI and state serialization.
   mutable std::mutex mPathMutex;
 };
-

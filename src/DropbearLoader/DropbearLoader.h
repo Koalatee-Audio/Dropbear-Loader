@@ -8,17 +8,18 @@
 #include "AudioBuffers.h"
 #include "ControlTags.h"
 #include "DropbearConstants.h"
+#include "LibraryController.h"
 #include "ParamIds.h"
 #include "DspUtils.h"
 #include "EditorControls.h"
 #include "EffectChain.h"
 #include "FxChainController.h"
 #include "FxHandoff.h"
+#include "MatchController.h"
 #include "NamProcessor.h"
-#include "NamMatchState.h"
 #include "NoiseGate.h"
 #include "PresetList.h"
-#include "PresetSessionState.h"
+#include "PresetController.h"
 #include "ReverbStage.h"
 #include "StateFormat.h"
 #include "ToneEq.h"
@@ -69,8 +70,17 @@ const int kNumPresets = 1;
 static_assert(kNumParams == StateFormat::kNumParams,
               "StateFormat::kNumParams must match the EParams count");
 
-class DropbearLoader final : public iplug::Plugin, private EditorControls,
-                             private NamMatchState, private PresetSessionState
+/**
+ * Plugin shell. Subsystem state lives in named members, so this class mainly
+ * orchestrates:
+ *   mAudio    AudioBuffers        audio-thread scratch buffers and meter senders
+ *   mPreset   PresetController    preset identity, dirty baseline, callback guard
+ *   mMatch    MatchController     match worker, job queue, auto-level bookkeeping
+ *   mFx       FxChainController   FX descriptions, handoff queues, runtime graph
+ *   mLibrary  LibraryController   library session and index snapshot
+ * Editor controls are still inherited from EditorControls.
+ */
+class DropbearLoader final : public iplug::Plugin, private EditorControls
 {
 public:
   DropbearLoader(const InstanceInfo& info);
@@ -98,6 +108,10 @@ private:
   ModalStack mModalStack;
   // FX descriptions, handoff queues and the audio-thread runtime graph.
   FxChainController mFx;
+  // Preset identity, dirty baseline and deferred-callback lifetime.
+  PresetController mPreset;
+  // Match worker, job queue and auto-level bookkeeping.
+  MatchController mMatch;
 
   static constexpr int kNumBands = Dropbear::kNumBands;
   static constexpr int kNumIRSlots = Dropbear::kNumIRSlots;
@@ -297,17 +311,6 @@ private:
   void DeleteLibraryItem(const std::string& hash);
   /** Confirms and deletes library files whose content exists twice. */
   void RemoveLibraryDuplicates();
-  /**
-   * Content-hash resolution for preset save/restore. The snapshot is a copy of
-   * the library index so restore can run off the UI thread without touching
-   * the live session.
-   */
-  std::shared_ptr<const LibraryIndex> LibrarySnapshot() const;
-  /** Records the snapshot's root and library.json stamp (caller holds the mutex). */
-  void StampLibrarySnapshot(const std::filesystem::path& root) const;
-  std::string ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const;
-  /** Library display name for a loaded path, or its filename when not in the library. */
-  std::string FileDisplayName(const char* path) const;
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
   bool WriteState(IByteChunk& chunk) const;
   bool SerializePresetState(IByteChunk& chunk, const std::string& folder, const std::string& name) const;
@@ -543,19 +546,7 @@ private:
   std::deque<FileLoadFailure> mFileRecoveryQueue;
   std::optional<FileLoadFailure> mActiveFileRecovery;
 
-  // Lazily created on the first library open. Defined in
-  // DropbearLoaderLibrary.cpp; the out-of-line destructor sees its full type.
-  std::unique_ptr<LibrarySession> mLibrarySession;
-
-  // Path resolution snapshot shared with preset serialization. Mutex-protected
-  // because host state callbacks may not run on the editor thread.
-  mutable std::mutex mLibrarySnapshotMutex;
-  mutable std::shared_ptr<const LibraryIndex> mLibrarySnapshot;
-  // Stamp of the library.json the snapshot was taken from, so external
-  // changes invalidate it without polling the whole file.
-  mutable std::filesystem::path mLibrarySnapshotRoot;
-  mutable std::filesystem::file_time_type mLibrarySnapshotWriteTime{};
-  mutable std::uintmax_t mLibrarySnapshotSize = 0;
-  mutable bool mLibrarySnapshotStampValid = false;
+  // User library session and its shared index snapshot.
+  LibraryController mLibrary;
 
 };
