@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <algorithm>
+
+#include "ControlTags.h"
 #include "UiStyle.h"
 
 
@@ -29,59 +32,59 @@ const int kSharedIRClearTags[2] = {kCtrlSharedIRClearA, kCtrlSharedIRClearB};
 const char* const kBandNames[3] = {"LOW", "MID", "HIGH"};
 // Panels use the same 4 px corner radius and dark hairline border as the flag
 // buttons, so the band, IR and reverb blocks read as one family of controls.
-class RoundedPanelControl final : public IControl
+class RoundedPanelControl final : public iplug::igraphics::IControl
 {
 public:
-  RoundedPanelControl(const IRECT& bounds, const IColor& fillColor, const IColor& borderColor)
-  : IControl(bounds)
+  RoundedPanelControl(const iplug::igraphics::IRECT& bounds, const iplug::igraphics::IColor& fillColor, const iplug::igraphics::IColor& borderColor)
+  : iplug::igraphics::IControl(bounds)
   , mFillColor(fillColor)
   , mBorderColor(borderColor)
   {
     mIgnoreMouse = true;
   }
 
-  void Draw(IGraphics& g) override
+  void Draw(iplug::igraphics::IGraphics& g) override
   {
     g.FillRoundRect(mFillColor, mRECT, 4.f, &mBlend);
     g.DrawRoundRect(mBorderColor, mRECT, 4.f, &mBlend, 1.f);
   }
 
 private:
-  IColor mFillColor;
-  IColor mBorderColor;
+  iplug::igraphics::IColor mFillColor;
+  iplug::igraphics::IColor mBorderColor;
 };
 
 // The header mirrors the footer: same dark strip, with the hairline on its
 // bottom edge so it separates from the canvas below the preset controls.
-class HeaderBackgroundControl final : public IControl
+class HeaderBackgroundControl final : public iplug::igraphics::IControl
 {
 public:
-  HeaderBackgroundControl(const IRECT& bounds, const IColor& fillColor, const IColor& borderColor)
-  : IControl(bounds)
+  HeaderBackgroundControl(const iplug::igraphics::IRECT& bounds, const iplug::igraphics::IColor& fillColor, const iplug::igraphics::IColor& borderColor)
+  : iplug::igraphics::IControl(bounds)
   , mFillColor(fillColor)
   , mBorderColor(borderColor)
   {
     mIgnoreMouse = true;
   }
 
-  void Draw(IGraphics& g) override
+  void Draw(iplug::igraphics::IGraphics& g) override
   {
     g.FillRect(mFillColor, mRECT, &mBlend);
     g.DrawLine(mBorderColor, mRECT.L, mRECT.B, mRECT.R, mRECT.B, &mBlend, 1.f);
   }
 
 private:
-  IColor mFillColor;
-  IColor mBorderColor;
+  iplug::igraphics::IColor mFillColor;
+  iplug::igraphics::IColor mBorderColor;
 };
 
 // Brand lockup for the left edge of the header strip: the Dropbear emblem
 // followed by the application name, both vertically centred.
-class BrandHeaderControl final : public IControl
+class BrandHeaderControl final : public iplug::igraphics::IControl
 {
 public:
-  BrandHeaderControl(const IRECT& bounds, const IBitmap& logo, const IText& text, const char* name)
-  : IControl(bounds)
+  BrandHeaderControl(const iplug::igraphics::IRECT& bounds, const iplug::igraphics::IBitmap& logo, const iplug::igraphics::IText& text, const char* name)
+  : iplug::igraphics::IControl(bounds)
   , mLogo(logo)
   , mText(text)
   , mName(name)
@@ -89,7 +92,7 @@ public:
     mIgnoreMouse = true;
   }
 
-  void Draw(IGraphics& g) override
+  void Draw(iplug::igraphics::IGraphics& g) override
   {
     // The emblem is a 24x24 (48x48 @2x) bitmap. DrawBitmap does not scale the
     // image to the destination rect, it only clips, so drawing it into a 20 px
@@ -97,7 +100,7 @@ public:
     // properly into the same 20 px box as the header icon buttons.
     constexpr float kLogoSize = 20.f;
     const float logoTop = mRECT.MH() - kLogoSize * 0.5f;
-    const IRECT logoBounds(mRECT.L, logoTop, mRECT.L + kLogoSize, logoTop + kLogoSize);
+    const iplug::igraphics::IRECT logoBounds(mRECT.L, logoTop, mRECT.L + kLogoSize, logoTop + kLogoSize);
 
     if (mLogo.IsValid())
       g.DrawFittedBitmap(mLogo, logoBounds, &mBlend);
@@ -105,57 +108,57 @@ public:
     // Keep the wordmark's text box aligned with the emblem box. An earlier
     // +2 px downward nudge was compensating for a different font metric and is
     // no longer correct, so the ink now sits centred with the icon buttons.
-    const IRECT textBounds(logoBounds.R + 7.f, logoBounds.T, mRECT.R, logoBounds.B);
+    const iplug::igraphics::IRECT textBounds(logoBounds.R + 7.f, logoBounds.T, mRECT.R, logoBounds.B);
     g.DrawText(mText, mName.Get(), textBounds, &mBlend);
   }
 
 private:
-  IBitmap mLogo;
-  IText mText;
+  iplug::igraphics::IBitmap mLogo;
+  iplug::igraphics::IText mText;
   WDL_String mName;
 };
 
 // The footer is a full-width strip at the bottom edge, so it stays square and
 // simply separates from the canvas with a dark top hairline.
-class FooterBackgroundControl final : public IControl
+class FooterBackgroundControl final : public iplug::igraphics::IControl
 {
 public:
-  FooterBackgroundControl(const IRECT& bounds, const IColor& fillColor, const IColor& borderColor)
-  : IControl(bounds)
+  FooterBackgroundControl(const iplug::igraphics::IRECT& bounds, const iplug::igraphics::IColor& fillColor, const iplug::igraphics::IColor& borderColor)
+  : iplug::igraphics::IControl(bounds)
   , mFillColor(fillColor)
   , mBorderColor(borderColor)
   {
     mIgnoreMouse = true;
   }
 
-  void Draw(IGraphics& g) override
+  void Draw(iplug::igraphics::IGraphics& g) override
   {
     g.FillRect(mFillColor, mRECT, &mBlend);
     g.DrawLine(mBorderColor, mRECT.L, mRECT.T, mRECT.R, mRECT.T, &mBlend, 1.f);
   }
 
 private:
-  IColor mFillColor;
-  IColor mBorderColor;
+  iplug::igraphics::IColor mFillColor;
+  iplug::igraphics::IColor mBorderColor;
 };
 
 // ITextControl keeps its background colour protected, so block headers use a
 // tiny subclass that can switch to the neutral disabled fill at runtime and
 // round the header corners to match the panels and buttons.
-class BandHeaderControl final : public ITextControl
+class BandHeaderControl final : public iplug::igraphics::ITextControl
 {
 public:
   using ITextControl::ITextControl;
 
-  void SetBackgroundColor(const IColor& color)
+  void SetBackgroundColor(const iplug::igraphics::IColor& color)
   {
     mBGColor = color;
     SetDirty(false);
   }
 
-  void Draw(IGraphics& g) override
+  void Draw(iplug::igraphics::IGraphics& g) override
   {
-    const IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
+    const iplug::igraphics::IBlend* pBlend = IsDisabled() ? &mBlend : nullptr;
     g.FillRoundRect(mBGColor, mRECT, 4.f, pBlend);
     g.DrawRoundRect(kPanelBorderColor, mRECT, 4.f, pBlend, 1.f);
 
@@ -168,15 +171,15 @@ public:
 // iPlug2's EndsRounded tab shape only rounds the two top corners of a
 // horizontal strip. Round both corners of each outer segment so the group has
 // the same 4 px corner radius as the other buttons, with square inner joins.
-class OuterRoundedTabSwitchControl : public IVTabSwitchControl
+class OuterRoundedTabSwitchControl : public iplug::igraphics::IVTabSwitchControl
 {
 public:
   using IVTabSwitchControl::IVTabSwitchControl;
 
-  void DrawButton(IGraphics& g, const IRECT& bounds, bool pressed, bool mouseOver,
+  void DrawButton(iplug::igraphics::IGraphics& g, const iplug::igraphics::IRECT& bounds, bool pressed, bool mouseOver,
                   ETabSegment segment, bool disabled) override
   {
-    if (mDirection == EDirection::Horizontal)
+    if (mDirection == iplug::igraphics::EDirection::Horizontal)
     {
       const bool roundLeft = segment == ETabSegment::Start;
       const bool roundRight = segment == ETabSegment::End;
@@ -185,7 +188,7 @@ public:
     }
     else
     {
-      IVTabSwitchControl::DrawButton(g, bounds, pressed, mouseOver, segment, disabled);
+      iplug::igraphics::IVTabSwitchControl::DrawButton(g, bounds, pressed, mouseOver, segment, disabled);
     }
   }
 };
@@ -198,7 +201,7 @@ class AmpModeTabSwitchControl final : public OuterRoundedTabSwitchControl
 public:
   using OuterRoundedTabSwitchControl::OuterRoundedTabSwitchControl;
 
-  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  void OnMouseDown(float x, float y, const iplug::igraphics::IMouseMod& mod) override
   {
     const int index = GetButtonForPoint(x, y);
 
@@ -208,14 +211,14 @@ public:
     SetDirty(true);
   }
 
-  void DrawWidget(IGraphics& g) override
+  void DrawWidget(iplug::igraphics::IGraphics& g) override
   {
     const int selected = mNumStates - 1 - GetSelectedIdx();
     ETabSegment segment = ETabSegment::Start;
 
     for (int i = 0; i < mNumStates; i++)
     {
-      const IRECT r = mButtons.Get()[i];
+      const iplug::igraphics::IRECT r = mButtons.Get()[i];
 
       if (i > 0)
         segment = ETabSegment::Mid;
@@ -233,4 +236,72 @@ public:
         DrawButtonText(g, r, isSelected, isMouseOver, segment, isDisabled, mTabLabels.Get(i)->Get());
     }
   }
+};
+
+// Project-local dial look: keep iPlug2's editable-value behavior and arc, but
+// draw the knob face as an outline only and replace the radial pointer line
+// with a small light dot.
+class DialKnobControl final : public iplug::igraphics::IVKnobControl
+{
+public:
+  using IVKnobControl::IVKnobControl;
+
+  // PromptUserInput() would use IControl::mText, which is not the styled value
+  // readout below the dial. Open the editor with the value style directly so
+  // the dark field and light text match the rest of the plugin.
+  void OnMouseDown(float x, float y, const iplug::igraphics::IMouseMod& mod) override
+  {
+    if (mStyle.showValue && mValueBounds.Contains(x, y))
+    {
+      iplug::igraphics::IGraphics* pGraphics = GetUI();
+      const iplug::IParam* pParam = GetParam(0);
+
+      if (pGraphics != nullptr && pParam != nullptr)
+      {
+        WDL_String currentText;
+        pParam->GetDisplay(currentText, false);
+
+        if (GetPromptShowsParamLabel())
+        {
+          currentText.Append(" ");
+          currentText.Append(pParam->GetLabel());
+        }
+
+        // Keep the full readout height so the 13 px entry text is not clipped,
+        // and center it in the drawn entry control.
+        const iplug::igraphics::IText entryText =
+          WithTextEntryColors(mStyle.valueText).WithVAlign(iplug::igraphics::EVAlign::Middle);
+        pGraphics->CreateTextEntry(*this, entryText, InsetTextEntryRect(mValueBounds, 2.f, 0.f), currentText.Get(), 0);
+      }
+    }
+    else
+      iplug::igraphics::IKnobControlBase::OnMouseDown(x, y, mod);
+
+    SetDirty(false);
+  }
+
+  void DrawHandle(iplug::igraphics::IGraphics& g, const iplug::igraphics::IRECT& bounds) override
+  {
+    g.DrawEllipse(GetColor(iplug::igraphics::kX1), bounds, &mBlend, mStyle.frameThickness);
+  }
+
+  void DrawPointer(iplug::igraphics::IGraphics& g, float angle, float cx, float cy, float radius) override
+  {
+    constexpr float kDotDistanceFrac = 0.76f;
+    // Scale with the knob: the small IR trims have very little inner radius,
+    // where a fixed 2.5 px dot looked oversized.
+    const float dotRadius = std::clamp(radius * 0.25f, 1.f, 2.5f);
+    float point[2][2];
+    iplug::igraphics::RadialPoints(angle, cx, cy, radius * kDotDistanceFrac, radius * kDotDistanceFrac, 2, point);
+    g.FillCircle(kKnobDotColor, point[0][0], point[0][1], dotRadius, &mBlend);
+  }
+};
+
+// Tag bundle for one prev / load / next / status file row.
+struct FileRowTags
+{
+  int prev = -1;
+  int load = -1;
+  int next = -1;
+  int label = -1;
 };

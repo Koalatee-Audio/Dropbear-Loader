@@ -21,64 +21,6 @@
 
 namespace
 {
-// Project-local dial look: keep iPlug2's editable-value behavior and arc, but
-// draw the knob face as an outline only and replace the radial pointer line
-// with a small light dot.
-class DialKnobControl final : public IVKnobControl
-{
-public:
-  using IVKnobControl::IVKnobControl;
-
-  // PromptUserInput() would use IControl::mText, which is not the styled value
-  // readout below the dial. Open the editor with the value style directly so
-  // the dark field and light text match the rest of the plugin.
-  void OnMouseDown(float x, float y, const IMouseMod& mod) override
-  {
-    if (mStyle.showValue && mValueBounds.Contains(x, y))
-    {
-      IGraphics* pGraphics = GetUI();
-      const IParam* pParam = GetParam(0);
-
-      if (pGraphics != nullptr && pParam != nullptr)
-      {
-        WDL_String currentText;
-        pParam->GetDisplay(currentText, false);
-
-        if (GetPromptShowsParamLabel())
-        {
-          currentText.Append(" ");
-          currentText.Append(pParam->GetLabel());
-        }
-
-        // Keep the full readout height so the 13 px entry text is not clipped,
-        // and center it in the drawn entry control.
-        const IText entryText = WithTextEntryColors(mStyle.valueText).WithVAlign(EVAlign::Middle);
-        pGraphics->CreateTextEntry(*this, entryText, InsetTextEntryRect(mValueBounds, 2.f, 0.f), currentText.Get(), 0);
-      }
-    }
-    else
-      IKnobControlBase::OnMouseDown(x, y, mod);
-
-    SetDirty(false);
-  }
-
-  void DrawHandle(IGraphics& g, const IRECT& bounds) override
-  {
-    g.DrawEllipse(GetColor(kX1), bounds, &mBlend, mStyle.frameThickness);
-  }
-
-  void DrawPointer(IGraphics& g, float angle, float cx, float cy, float radius) override
-  {
-    constexpr float kDotDistanceFrac = 0.76f;
-    // Scale with the knob: the small IR trims have very little inner radius,
-    // where a fixed 2.5 px dot looked oversized.
-    const float dotRadius = std::clamp(radius * 0.25f, 1.f, 2.5f);
-    float point[2][2];
-    RadialPoints(angle, cx, cy, radius * kDotDistanceFrac, radius * kDotDistanceFrac, 2, point);
-    g.FillCircle(kKnobDotColor, point[0][0], point[0][1], dotRadius, &mBlend);
-  }
-};
-
 // Every dial exposes an editable value readout: click the number (or right-click
 // the dial) to type an exact value instead of dragging. iPlug2 calls this
 // "valueIsEditable"; the flag also enables the hover highlight on the readout.
@@ -118,13 +60,6 @@ ActionButtonControl* AttachAutoLevelButton(IGraphics* pGraphics, int tag, const 
   pGraphics->AttachControl(pButton, tag);
   return pButton;
 }
-struct FileRowTags
-{
-  int prev = -1;
-  int load = -1;
-  int next = -1;
-  int label = -1;
-};
 // Shared prev / load / next / status-row construction for models and IR slots.
 // The three buttons share edges: the outer segments round only their outside
 // corners while the center stays square, matching the split-mode selector.
@@ -587,7 +522,7 @@ void DropbearLoader::BuildBandPanels(IGraphics* pGraphics, const EditorRects& re
         const bool en = ToggleFxChainEnabled(FxChainScope::GlobalPre, 0);
         if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
       });
-    pGPre->SetOn(mFxDescriptions.globalPre[0].enabled);
+    pGPre->SetOn(mFx.mFxDescriptions.globalPre[0].enabled);
     pGPre->SetTooltip("Click left to toggle the global Pre FX chain; the pencil opens the pedal board when enabled");
     pGraphics->AttachControl(pGPre);
     mGlobalPreFxButton = pGPre;
@@ -602,7 +537,7 @@ void DropbearLoader::BuildBandPanels(IGraphics* pGraphics, const EditorRects& re
         const bool en = ToggleFxChainEnabled(FxChainScope::GlobalPost, 0);
         if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
       });
-    pGPost->SetOn(mFxDescriptions.globalPost[0].enabled);
+    pGPost->SetOn(mFx.mFxDescriptions.globalPost[0].enabled);
     pGPost->SetTooltip("Click left to toggle the global Post FX chain (wet-only); the pencil opens the pedal board when enabled");
     pGraphics->AttachControl(pGPost);
     mGlobalPostFxButton = pGPost;
@@ -728,7 +663,7 @@ void DropbearLoader::BuildBandPanels(IGraphics* pGraphics, const EditorRects& re
           const bool en = ToggleFxChainEnabled(FxChainScope::BlockPre, b);
           if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
         });
-      pPreFx->SetOn(mFxDescriptions.blockPre[b][0].enabled);
+      pPreFx->SetOn(mFx.mFxDescriptions.blockPre[b][0].enabled);
       pPreFx->SetTooltip("Click left side to toggle Pre FX chain; pencil opens editor");
       pGraphics->AttachControl(pPreFx);
       mBlockPreFxButtons[b] = pPreFx;
@@ -743,7 +678,7 @@ void DropbearLoader::BuildBandPanels(IGraphics* pGraphics, const EditorRects& re
           const bool en = ToggleFxChainEnabled(FxChainScope::BlockPost, b);
           if (auto* sb = dynamic_cast<SplitButtonControl*>(ctrl)) sb->SetOn(en);
         });
-      pPostFx->SetOn(mFxDescriptions.blockPost[b][0].enabled);
+      pPostFx->SetOn(mFx.mFxDescriptions.blockPost[b][0].enabled);
       pPostFx->SetTooltip("Click left side to toggle Post FX chain; pencil opens editor when enabled");
       pGraphics->AttachControl(pPostFx);
       mBlockPostFxButtons[b] = pPostFx;

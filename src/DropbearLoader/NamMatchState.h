@@ -15,7 +15,7 @@
 
 #include "DropbearConstants.h"
 #include "DspUtils.h"
-#include "FxRuntimeState.h" // FxChainScope
+#include "FxChainController.h" // FxChainScope
 #include "IPlugConstants.h"
 #include "wdlstring.h"
 

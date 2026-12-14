@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "effects/ConvolutionReverbEffect.h"
+#include "IrLimits.h"
 #include "wav.h" // nam::detail::load_wav_ir
 
 /**
@@ -40,8 +40,7 @@ inline bool DecodeConvolutionIR(const std::string& path, double hostSr,
     // load_wav_ir is channel-major; SetIR expects interleaved. Linearly
     // resample when the WAV rate differs from the host rate.
     const double ratio = (fileSr > 0.0) ? fileSr / hostSr : 1.0;
-    const int framesOut = std::clamp(static_cast<int>(std::lround(frames / ratio)), 1,
-                                     ConvolutionReverbEffect::kMaxIRTaps);
+    const int framesOut = std::clamp(static_cast<int>(std::lround(frames / ratio)), 1, IrLimits::kMaxTaps);
     interleaved.assign(static_cast<size_t>(framesOut) * static_cast<size_t>(channels), 0.f);
     for (int o = 0; o < framesOut; o++)
     {

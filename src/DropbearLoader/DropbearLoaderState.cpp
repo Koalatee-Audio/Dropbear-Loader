@@ -49,8 +49,8 @@ bool DropbearLoader::WriteState(IByteChunk& chunk) const
   // the audio thread may be swapping those at any moment.
   StateFormat::ChainSet chains;
   {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-    chains = mFxDescriptions;
+    std::lock_guard<std::mutex> lock(mFx.mFxDescriptionMutex);
+    chains = mFx.mFxDescriptions;
   }
 
   // Content identity for every referenced file the library knows about. This is
@@ -175,11 +175,11 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   // data; the expensive runtime build (effect construction + IR decode) runs on
   // the match worker.
   {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-    mFxDescriptions = chains;
-    mFxDescriptionGeneration++;
+    std::lock_guard<std::mutex> lock(mFx.mFxDescriptionMutex);
+    mFx.mFxDescriptions = chains;
+    mFx.mFxDescriptionGeneration++;
   }
-  mNeedsFxBoardRebind.store(true, std::memory_order_release);
+  mFx.mNeedsFxBoardRebind.store(true, std::memory_order_release);
 
   // Advertise the restored paths immediately (plain strings) so the preset
   // baseline and UI agree even though the DSP loads on the worker. The old

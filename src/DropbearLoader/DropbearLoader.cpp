@@ -347,27 +347,27 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
   for (int side = 0; side < kNumPaths; side++)
   {
-    mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mMix[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mDry[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mReverbScratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mMix[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mDry[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mReverbScratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
 
     for (int b = 0; b < kNumBands; b++)
-      mBandBuffers[b][side].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mBandBuffers[b][side].assign(BandSplitter::kMaxBlockSize, 0.0);
 
-    for (auto& scratch : mIRScratch)
+    for (auto& scratch : mAudio.mIRScratch)
       scratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
   }
 
   for (int pass = 0; pass < 2; pass++)
   {
     for (int out = 0; out < 2; out++)
-      mReverbStereoWet[pass][out].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mReverbStereoWet[pass][out].assign(BandSplitter::kMaxBlockSize, 0.0);
   }
 
-  mGateSidechain.assign(BandSplitter::kMaxBlockSize, 0.0);
-  mInputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
-  mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
+  mAudio.mGateSidechain.assign(BandSplitter::kMaxBlockSize, 0.0);
+  mAudio.mInputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
+  mAudio.mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
 
 #if IPLUG_EDITOR
   // The layout is fixed-pixel and designed for PLUG_WIDTH x PLUG_HEIGHT, so
@@ -451,15 +451,15 @@ DropbearLoader::~DropbearLoader()
   // Reclaim commands the audio thread never consumed and anything it retired.
   {
     std::unique_ptr<FxCommand> command;
-    while (mFxCommands.Pop(command))
+    while (mFx.mFxCommands.Pop(command))
     {
     }
   }
-  while (mFxTrashPending != nullptr)
+  while (mFx.mFxTrashPending != nullptr)
   {
-    FxCommand* next = mFxTrashPending->next;
-    delete mFxTrashPending;
-    mFxTrashPending = next;
+    FxCommand* next = mFx.mFxTrashPending->next;
+    delete mFx.mFxTrashPending;
+    mFx.mFxTrashPending = next;
   }
   DrainFxTrash();
 
@@ -559,13 +559,13 @@ void DropbearLoader::PrepareAudioState(double sampleRate)
       std::clamp(static_cast<int>(std::lround(GetParam(kCrossoverAlign)->Value())), 0, 2));
     mSplitters[side].SetCrossovers(GetParam(kLowSplit)->Value(), GetParam(kHighSplit)->Value(), true);
     mGates[side].Reset(sampleRate);
-    mGlobalPre[side].Reset(sampleRate);
-    mGlobalPost[side].Reset(sampleRate);
+    mFx.mRuntime.globalPre[side].Reset(sampleRate);
+    mFx.mRuntime.globalPost[side].Reset(sampleRate);
 
     for (int b = 0; b < kNumBands; b++)
     {
-      mBlockPre[b][side].Reset(sampleRate);
-      mBlockPost[b][side].Reset(sampleRate);
+      mFx.mRuntime.blockPre[b][side].Reset(sampleRate);
+      mFx.mRuntime.blockPost[b][side].Reset(sampleRate);
     }
   }
 
@@ -653,40 +653,40 @@ void DropbearLoader::PrepareAudioState(double sampleRate)
   mPostFilterEnabled = GetParam(kPostFilter)->Value() > 0.5;
   // Reset() rebuilt the runtime effects from node descriptions, so any
   // Convolution Reverb IRs have to be re-decoded on the UI thread.
-  mNeedsConvolutionIRRefresh.store(true, std::memory_order_release);
+  mFx.mNeedsConvolutionIRRefresh.store(true, std::memory_order_release);
 
   for (int side = 0; side < kNumPaths; side++)
   {
-    mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mMix[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mDry[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mReverbScratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mMix[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mDry[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mReverbScratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
     mWidenDelayWet[side].Reset(sampleRate);
     mWidenDelayDry[side].Reset(sampleRate);
 
     for (int b = 0; b < kNumBands; b++)
-      mBandBuffers[b][side].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mBandBuffers[b][side].assign(BandSplitter::kMaxBlockSize, 0.0);
 
     for (int slot = 0; slot < kNumIRSlots; slot++)
-      mIRScratch[slot][side].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mIRScratch[slot][side].assign(BandSplitter::kMaxBlockSize, 0.0);
   }
 
   for (int pass = 0; pass < 2; pass++)
   {
     for (int out = 0; out < 2; out++)
-      mReverbStereoWet[pass][out].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mReverbStereoWet[pass][out].assign(BandSplitter::kMaxBlockSize, 0.0);
   }
 
-  mGateSidechain.assign(BandSplitter::kMaxBlockSize, 0.0);
-  mInputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
-  mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
+  mAudio.mGateSidechain.assign(BandSplitter::kMaxBlockSize, 0.0);
+  mAudio.mInputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
+  mAudio.mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
 
-  mInputMeterSender.Reset(sampleRate);
-  mOutputMeterSender.Reset(sampleRate);
+  mAudio.mInputMeterSender.Reset(sampleRate);
+  mAudio.mOutputMeterSender.Reset(sampleRate);
   // Keep iPlug's 5 ms RMS / 1 ms attack / 100 ms decay defaults, but hold peaks
   // long enough to read them without editing framework code.
-  mInputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
-  mOutputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
+  mAudio.mInputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
+  mAudio.mOutputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
 
   ResetGainSmoothers(sampleRate);
   mNeedsSlimUpdate.store(true);
@@ -710,13 +710,13 @@ void DropbearLoader::ResetAudioStateNoAlloc(double sampleRate)
     mSplitters[side].SetCrossovers(GetParam(kLowSplit)->Value(), GetParam(kHighSplit)->Value(), true);
     mGates[side].Reset(sampleRate);
 
-    mGlobalPre[side].Flush();
-    mGlobalPost[side].Flush();
+    mFx.mRuntime.globalPre[side].Flush();
+    mFx.mRuntime.globalPost[side].Flush();
 
     for (int b = 0; b < kNumBands; b++)
     {
-      mBlockPre[b][side].Flush();
-      mBlockPost[b][side].Flush();
+      mFx.mRuntime.blockPre[b][side].Flush();
+      mFx.mRuntime.blockPost[b][side].Flush();
     }
 
     mReverbFilters[side].SetFrequencies(reverbHighPassHz, reverbLowPassHz);
@@ -815,11 +815,11 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
     return;
   }
 
-  if (static_cast<size_t>(nFrames) > mReverbScratch[0].size() ||
-      static_cast<size_t>(nFrames) > mReverbScratch[1].size())
+  if (static_cast<size_t>(nFrames) > mAudio.mReverbScratch[0].size() ||
+      static_cast<size_t>(nFrames) > mAudio.mReverbScratch[1].size())
     return;
 
-  sample* dry[2] = {mReverbScratch[0].data(), mReverbScratch[1].data()};
+  sample* dry[2] = {mAudio.mReverbScratch[0].data(), mAudio.mReverbScratch[1].data()};
   sample* wet[2] = {left, right};
   const bool stereoReverb = statusL.irChannels == 2;
 
@@ -829,7 +829,7 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
     {
       for (int out = 0; out < 2; out++)
       {
-        if (static_cast<size_t>(nFrames) > mReverbStereoWet[pass][out].size())
+        if (static_cast<size_t>(nFrames) > mAudio.mReverbStereoWet[pass][out].size())
           return;
       }
     }
@@ -837,13 +837,13 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
     for (int pass = 0; pass < 2; pass++)
     {
       std::copy(wet[pass], wet[pass] + nFrames, dry[pass]);
-      mReverbIRChains[pass].ProcessIRToStereo(dry[pass], mReverbStereoWet[pass][0].data(),
-                                              mReverbStereoWet[pass][1].data(), nFrames);
+      mReverbIRChains[pass].ProcessIRToStereo(dry[pass], mAudio.mReverbStereoWet[pass][0].data(),
+                                              mAudio.mReverbStereoWet[pass][1].data(), nFrames);
     }
 
-    ReverbMix::MixTrueStereoPasses(mReverbStereoFilters, mReverbStereoWet[0][0].data(),
-                                   mReverbStereoWet[0][1].data(), mReverbStereoWet[1][0].data(),
-                                   mReverbStereoWet[1][1].data(), wet[0], wet[1], nFrames);
+    ReverbMix::MixTrueStereoPasses(mReverbStereoFilters, mAudio.mReverbStereoWet[0][0].data(),
+                                   mAudio.mReverbStereoWet[0][1].data(), mAudio.mReverbStereoWet[1][0].data(),
+                                   mAudio.mReverbStereoWet[1][1].data(), wet[0], wet[1], nFrames);
 
     const double matchedGain = GetParam(kReverbMatchEnable)->Value() > 0.5
                                  ? mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire)
@@ -910,12 +910,12 @@ void DropbearLoader::PublishBlockTempo()
   // Push tempo into all chains (for tempo-synced delays)
   for (int p = 0; p < kNumPaths; p++)
   {
-    mGlobalPre[p].SetTempo(blockBpm);
-    mGlobalPost[p].SetTempo(blockBpm);
+    mFx.mRuntime.globalPre[p].SetTempo(blockBpm);
+    mFx.mRuntime.globalPost[p].SetTempo(blockBpm);
     for (int b = 0; b < kNumBands; b++)
     {
-      mBlockPre[b][p].SetTempo(blockBpm);
-      mBlockPost[b][p].SetTempo(blockBpm);
+      mFx.mRuntime.blockPre[b][p].SetTempo(blockBpm);
+      mFx.mRuntime.blockPost[b][p].SetTempo(blockBpm);
     }
   }
 }
@@ -1031,7 +1031,7 @@ void DropbearLoader::BuildInputPaths(iplug::sample** inputs, int offset, int nCh
       const sample value = nChansIn > 0 ? sum / static_cast<sample>(nChansIn) : static_cast<sample>(0.0);
 
       for (int path = 0; path < activePaths; path++)
-        mInput[path][i] = value;
+        mAudio.mInput[path][i] = value;
     }
   }
   else if (layout.ampMode && layout.ampCount >= 3)
@@ -1040,9 +1040,9 @@ void DropbearLoader::BuildInputPaths(iplug::sample** inputs, int offset, int nCh
     {
       const sample left = nChansIn > 0 ? inputs[0][offset + i] : static_cast<sample>(0.0);
       const sample right = nChansIn > 1 ? inputs[1][offset + i] : left;
-      mInput[0][i] = left;
-      mInput[1][i] = (left + right) * static_cast<sample>(0.5);
-      mInput[2][i] = right;
+      mAudio.mInput[0][i] = left;
+      mAudio.mInput[1][i] = (left + right) * static_cast<sample>(0.5);
+      mAudio.mInput[2][i] = right;
     }
   }
   else
@@ -1051,8 +1051,8 @@ void DropbearLoader::BuildInputPaths(iplug::sample** inputs, int offset, int nCh
     {
       const sample left = nChansIn > 0 ? inputs[0][offset + i] : static_cast<sample>(0.0);
       const sample right = nChansIn > 1 ? inputs[1][offset + i] : left;
-      mInput[0][i] = left;
-      mInput[1][i] = right;
+      mAudio.mInput[0][i] = left;
+      mAudio.mInput[1][i] = right;
     }
   }
 }
@@ -1065,10 +1065,10 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
 
   // OUTPUT gain is ramped per path instead of multiplying each block raw.
   for (int path = 0; path < activePaths; path++)
-    ApplySmoothedGain(mMix[path].data(), numFrames, mOutputGainSmoother[path],
+    ApplySmoothedGain(mAudio.mMix[path].data(), numFrames, mOutputGainSmoother[path],
                       DBToAmp(GetParam(kOutputGain)->Value()));
 
-  iplug::sample* outL = mOutputMeterBuffer.data();
+  iplug::sample* outL = mAudio.mOutputMeterBuffer.data();
   iplug::sample* outR = outL + BandSplitter::kMaxBlockSize;
 
   if (!layout.ampMode || layout.ampCount == 1)
@@ -1077,8 +1077,8 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     {
       for (int i = 0; i < numFrames; i++)
       {
-        const sample out = mMix[0][i];
-        mMix[0][i] = out;
+        const sample out = mAudio.mMix[0][i];
+        mAudio.mMix[0][i] = out;
         outL[i] = outR[i] = out;
       }
     }
@@ -1086,11 +1086,11 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     {
       for (int i = 0; i < numFrames; i++)
       {
-        const sample left = mMix[0][i];
-        const sample right = mMix[1][i];
+        const sample left = mAudio.mMix[0][i];
+        const sample right = mAudio.mMix[1][i];
 
-        mMix[0][i] = left;
-        mMix[1][i] = right;
+        mAudio.mMix[0][i] = left;
+        mAudio.mMix[1][i] = right;
         outL[i] = left;
         outR[i] = right;
       }
@@ -1101,7 +1101,7 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
       // a centred signal keeps its level.
       for (int i = 0; i < numFrames; i++)
       {
-        const sample out = (mMix[0][i] + mMix[1][i]) * static_cast<sample>(0.5);
+        const sample out = (mAudio.mMix[0][i] + mAudio.mMix[1][i]) * static_cast<sample>(0.5);
 
         outL[i] = outR[i] = out;
       }
@@ -1112,11 +1112,11 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     // Two amps are always stereo: amp 1 to output 1, amp 2 to output 2.
     for (int i = 0; i < numFrames; i++)
     {
-      const sample left = mMix[0][i];
-      const sample right = mMix[1][i];
+      const sample left = mAudio.mMix[0][i];
+      const sample right = mAudio.mMix[1][i];
 
-      mMix[0][i] = left;
-      mMix[1][i] = right;
+      mAudio.mMix[0][i] = left;
+      mAudio.mMix[1][i] = right;
       outL[i] = left;
       outR[i] = right;
     }
@@ -1130,15 +1130,15 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
 
     for (int i = 0; i < numFrames; i++)
     {
-      const sample left = mMix[0][i];
-      const sample center = mMix[1][i];
-      const sample right = mMix[2][i];
+      const sample left = mAudio.mMix[0][i];
+      const sample center = mAudio.mMix[1][i];
+      const sample right = mAudio.mMix[2][i];
       const sample foldedLeft = left + center * centerGain;
       const sample foldedRight = right + center * centerGain;
 
-      mMix[0][i] = left;
-      mMix[1][i] = center;
-      mMix[2][i] = right;
+      mAudio.mMix[0][i] = left;
+      mAudio.mMix[1][i] = center;
+      mAudio.mMix[2][i] = right;
       outL[i] = foldedLeft;
       outR[i] = foldedRight;
     }
@@ -1166,7 +1166,7 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
   }
 
   iplug::sample* outPtrs[2] = {outL, outR};
-  mOutputMeterSender.ProcessBlock(outPtrs, numFrames, kCtrlOutputMeter, 2, 0);
+  mAudio.mOutputMeterSender.ProcessBlock(outPtrs, numFrames, kCtrlOutputMeter, 2, 0);
 }
 
 void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
@@ -1279,7 +1279,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
   {
     for (int path = 0; path < kNumPaths; path++)
       for (int b = activeBlocks; b < mLastActiveBlocks; b++)
-        mBlockPost[b][path].Flush();
+        mFx.mRuntime.blockPost[b][path].Flush();
   }
   mLastActiveBlocks = activeBlocks;
 
@@ -1326,12 +1326,12 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
   // Each active block is processed once. In split mode every path owns all its
   // bands; in multi-amp mode block N owns output path N.
   const auto processBlock = [&](int block, int path, int numFrames) {
-    iplug::sample* blockBuffer = mBandBuffers[block][path].data();
+    iplug::sample* blockBuffer = mAudio.mBandBuffers[block][path].data();
     const NamChain::Status status = mBands[block][path].GetStatus();
     const bool hasModel = status.hasModel;
 
     // Per-block Pre FX
-    mBlockPre[block][path].Process(blockBuffer, numFrames);
+    mFx.mRuntime.blockPre[block][path].Process(blockBuffer, numFrames);
 
     // Per-block drive into the model, smoothed so knob changes do not zipper.
     ApplySmoothedGain(blockBuffer, numFrames, mDriveSmoother[block][path],
@@ -1346,7 +1346,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       GetParam(kEqParams[block][2])->Value(), false);
 
     // Per-block Post FX (contains the Compressor effect)
-    mBlockPost[block][path].Process(blockBuffer, numFrames);
+    mFx.mRuntime.blockPost[block][path].Process(blockBuffer, numFrames);
 
     ApplySmoothedGain(blockBuffer, numFrames, mBlockOutSmoother[block][path], blockGain[block]);
 
@@ -1367,60 +1367,60 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       const iplug::sample* rawPaths[kNumPaths] = {nullptr, nullptr, nullptr};
 
       for (int path = 0; path < activePaths; path++)
-        rawPaths[path] = mInput[path].data();
+        rawPaths[path] = mAudio.mInput[path].data();
 
-      NoiseGateUtil::CombineSidechain(rawPaths, activePaths, mGateSidechain.data(), numFrames);
+      NoiseGateUtil::CombineSidechain(rawPaths, activePaths, mAudio.mGateSidechain.data(), numFrames);
 
       for (int path = 0; path < activePaths; path++)
-        mGates[path].Process(mGateSidechain.data(), mInput[path].data(), mInput[path].data(), numFrames);
+        mGates[path].Process(mAudio.mGateSidechain.data(), mAudio.mInput[path].data(), mAudio.mInput[path].data(), numFrames);
     }
 
     // Input gain follows the gate, so raising it cannot change when the gate
     // opens and the IN meter shows the same level the models receive.
     for (int path = 0; path < activePaths; path++)
     {
-      ApplySmoothedGain(mInput[path].data(), numFrames, mInputGainSmoother[path],
+      ApplySmoothedGain(mAudio.mInput[path].data(), numFrames, mInputGainSmoother[path],
                         DBToAmp(GetParam(kInputGain)->Value()));
     }
 
     // Meter the post-gain, post-gate model input (before Global Pre). Three-amp mode meters the
     // outer L/R paths.
     {
-      iplug::sample* inL = mInputMeterBuffer.data();
+      iplug::sample* inL = mAudio.mInputMeterBuffer.data();
       iplug::sample* inR = inL + BandSplitter::kMaxBlockSize;
 
       for (int i = 0; i < numFrames; i++)
       {
         if (activePaths == 1)
-          inL[i] = inR[i] = mInput[0][i];
+          inL[i] = inR[i] = mAudio.mInput[0][i];
         else if (layout.ampMode && layout.ampCount >= 3)
         {
-          inL[i] = mInput[0][i];
-          inR[i] = mInput[2][i];
+          inL[i] = mAudio.mInput[0][i];
+          inR[i] = mAudio.mInput[2][i];
         }
         else
         {
-          inL[i] = mInput[0][i];
-          inR[i] = mInput[1][i];
+          inL[i] = mAudio.mInput[0][i];
+          inR[i] = mAudio.mInput[1][i];
         }
       }
 
       iplug::sample* inPtrs[2] = {inL, inR};
-      mInputMeterSender.ProcessBlock(inPtrs, numFrames, kCtrlInputMeter, 2, 0);
+      mAudio.mInputMeterSender.ProcessBlock(inPtrs, numFrames, kCtrlInputMeter, 2, 0);
     }
 
     // Global Pre FX (per path)
     for (int path = 0; path < activePaths; path++)
     {
-      mGlobalPre[path].Process(mInput[path].data(), numFrames);
+      mFx.mRuntime.globalPre[path].Process(mAudio.mInput[path].data(), numFrames);
     }
 
     if (layout.useCrossover)
     {
       for (int path = 0; path < activePaths; path++)
       {
-        mSplitters[path].Process(mInput[path].data(), mBandBuffers[0][path].data(), mBandBuffers[1][path].data(),
-                                 mBandBuffers[2][path].data(), numFrames);
+        mSplitters[path].Process(mAudio.mInput[path].data(), mAudio.mBandBuffers[0][path].data(), mAudio.mBandBuffers[1][path].data(),
+                                 mAudio.mBandBuffers[2][path].data(), numFrames);
       }
     }
     else
@@ -1432,7 +1432,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       {
         for (int block = 0; block < activeBlocks; block++)
         {
-          std::copy(mInput[block].begin(), mInput[block].begin() + numFrames, mBandBuffers[block][block].begin());
+          std::copy(mAudio.mInput[block].begin(), mAudio.mInput[block].begin() + numFrames, mAudio.mBandBuffers[block][block].begin());
         }
       }
       else
@@ -1441,7 +1441,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         {
           for (int block = 0; block < activeBlocks; block++)
           {
-            std::copy(mInput[path].begin(), mInput[path].begin() + numFrames, mBandBuffers[block][path].begin());
+            std::copy(mAudio.mInput[path].begin(), mAudio.mInput[path].begin() + numFrames, mAudio.mBandBuffers[block][path].begin());
           }
         }
       }
@@ -1468,8 +1468,8 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     // and sent through the shared IR stage below.
     for (int path = 0; path < activePaths; path++)
     {
-      std::fill(mMix[path].begin(), mMix[path].begin() + numFrames, 0.0);
-      std::fill(mDry[path].begin(), mDry[path].begin() + numFrames, 0.0);
+      std::fill(mAudio.mMix[path].begin(), mAudio.mMix[path].begin() + numFrames, 0.0);
+      std::fill(mAudio.mDry[path].begin(), mAudio.mDry[path].begin() + numFrames, 0.0);
     }
 
     for (int path = 0; path < activePaths; path++)
@@ -1479,10 +1479,10 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         if (layout.ampMode && layout.ampCount >= 2 && block != path)
           continue;
 
-        auto& destination = irBypass[block] ? mDry[path] : mMix[path];
+        auto& destination = irBypass[block] ? mAudio.mDry[path] : mAudio.mMix[path];
 
         for (int i = 0; i < numFrames; i++)
-          destination[i] += mBandBuffers[block][path][i];
+          destination[i] += mAudio.mBandBuffers[block][path][i];
       }
     }
 
@@ -1492,20 +1492,20 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     {
       if (widenSamples[path] > 0.0)
       {
-        mWidenDelayWet[path].Process(mMix[path].data(), numFrames, widenSamples[path]);
-        mWidenDelayDry[path].Process(mDry[path].data(), numFrames, widenSamples[path]);
+        mWidenDelayWet[path].Process(mAudio.mMix[path].data(), numFrames, widenSamples[path]);
+        mWidenDelayDry[path].Process(mAudio.mDry[path].data(), numFrames, widenSamples[path]);
       }
       else
       {
-        mWidenDelayWet[path].Write(mMix[path].data(), numFrames);
-        mWidenDelayDry[path].Write(mDry[path].data(), numFrames);
+        mWidenDelayWet[path].Write(mAudio.mMix[path].data(), numFrames);
+        mWidenDelayDry[path].Write(mAudio.mDry[path].data(), numFrames);
       }
     }
 
     // Global Post FX (wet-only, before IR)
     for (int path = 0; path < activePaths; path++)
     {
-      mGlobalPost[path].Process(mMix[path].data(), numFrames);
+      mFx.mRuntime.globalPost[path].Process(mAudio.mMix[path].data(), numFrames);
     }
 
     for (int path = 0; path < activePaths; path++)
@@ -1513,7 +1513,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       if (!anyIR)
         continue;
 
-      ApplySmoothedGain(mMix[path].data(), numFrames, mIRInSmoother[path],
+      ApplySmoothedGain(mAudio.mMix[path].data(), numFrames, mIRInSmoother[path],
                         DBToAmp(GetParam(kSharedIRIn)->Value()));
 
       bool processed[kNumIRSlots] = {false, false};
@@ -1525,8 +1525,8 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         if (!loaded)
           continue;
 
-        auto& scratch = mIRScratch[slot][path];
-        std::copy(mMix[path].begin(), mMix[path].begin() + numFrames, scratch.begin());
+        auto& scratch = mAudio.mIRScratch[slot][path];
+        std::copy(mAudio.mMix[path].begin(), mAudio.mMix[path].begin() + numFrames, scratch.begin());
 
         mSharedIRChains[slot][path].ProcessIR(scratch.data(), numFrames);
 
@@ -1548,13 +1548,13 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         for (int slot = 0; slot < kNumIRSlots; slot++)
         {
           if (processed[slot])
-            sum += mIRScratch[slot][path][i];
+            sum += mAudio.mIRScratch[slot][path][i];
         }
 
-        mMix[path][i] = sum;
+        mAudio.mMix[path][i] = sum;
       }
 
-      ApplySmoothedGain(mMix[path].data(), numFrames, mIROutSmoother[path],
+      ApplySmoothedGain(mAudio.mMix[path].data(), numFrames, mIROutSmoother[path],
                         DBToAmp(GetParam(kSharedIROut)->Value()));
     }
 
@@ -1562,7 +1562,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     for (int path = 0; path < activePaths; path++)
     {
       for (int i = 0; i < numFrames; i++)
-        mMix[path][i] += mDry[path][i];
+        mAudio.mMix[path][i] += mAudio.mDry[path][i];
     }
 
     FoldAndWriteOutputs(outputs, offset, numFrames, layout, outputStereo, nChansOut);
@@ -1850,14 +1850,14 @@ void DropbearLoader::RefreshFxButtonStates()
   bool globalPost = false;
 
   {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-    globalPre = mFxDescriptions.globalPre[0].enabled;
-    globalPost = mFxDescriptions.globalPost[0].enabled;
+    std::lock_guard<std::mutex> lock(mFx.mFxDescriptionMutex);
+    globalPre = mFx.mFxDescriptions.globalPre[0].enabled;
+    globalPost = mFx.mFxDescriptions.globalPost[0].enabled;
 
     for (int b = 0; b < kNumBands; b++)
     {
-      blockPre[b] = mFxDescriptions.blockPre[b][0].enabled;
-      blockPost[b] = mFxDescriptions.blockPost[b][0].enabled;
+      blockPre[b] = mFx.mFxDescriptions.blockPre[b][0].enabled;
+      blockPost[b] = mFx.mFxDescriptions.blockPost[b][0].enabled;
     }
   }
 
@@ -1901,7 +1901,7 @@ void DropbearLoader::OnIdle()
   // Retired DSP is destroyed here, on the message thread, never in the audio
   // callback. Commands that could not fit in the ring are retried too.
   DrainFxTrash();
-  mFxCommands.FlushOverflow();
+  mFx.mFxCommands.FlushOverflow();
 
   for (int b = 0; b < kNumBands; b++)
     for (int p = 0; p < kNumPaths; p++)
@@ -1968,18 +1968,18 @@ void DropbearLoader::OnIdle()
 
   // A restore replaced the chain descriptions; rebind an open board so its
   // next edit cannot commit the pre-restore copy over the restored chain.
-  if (mNeedsFxBoardRebind.exchange(false, std::memory_order_acq_rel) && mFxBoard && mFxChainPopup &&
+  if (mFx.mNeedsFxBoardRebind.exchange(false, std::memory_order_acq_rel) && mFxBoard && mFxChainPopup &&
       !mFxChainPopup->IsHidden())
     OpenFxChainPopup(mFxChainScope, mFxChainBand);
 
   if (mBpmControl) mBpmControl->Tick();
-  if (mNeedsConvolutionIRRefresh.exchange(false, std::memory_order_acq_rel))
+  if (mFx.mNeedsConvolutionIRRefresh.exchange(false, std::memory_order_acq_rel))
     RefreshConvolutionIRs();
   UpdatePopupAvailability();
   UpdateHostLatency();
 
-  mInputMeterSender.TransmitData(*this);
-  mOutputMeterSender.TransmitData(*this);
+  mAudio.mInputMeterSender.TransmitData(*this);
+  mAudio.mOutputMeterSender.TransmitData(*this);
 
   UpdateStandaloneChrome();
 

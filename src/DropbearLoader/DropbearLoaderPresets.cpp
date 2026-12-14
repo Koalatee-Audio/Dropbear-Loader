@@ -78,20 +78,20 @@ PresetSnapshot DropbearLoader::CapturePresetSnapshot()
   // FX chains are not parameters, so serialize their descriptions too. The UI
   // mirror already contains every staged edit, so there is nothing to overlay.
   {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
+    std::lock_guard<std::mutex> lock(mFx.mFxDescriptionMutex);
 
     for (int path = 0; path < kNumPaths; path++)
     {
-      snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.globalPre[path]));
-      snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.globalPost[path]));
+      snapshot.chains.push_back(ChainSnapshotBytes(mFx.mFxDescriptions.globalPre[path]));
+      snapshot.chains.push_back(ChainSnapshotBytes(mFx.mFxDescriptions.globalPost[path]));
     }
 
     for (int b = 0; b < kNumBands; b++)
     {
       for (int path = 0; path < kNumPaths; path++)
       {
-        snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.blockPre[b][path]));
-        snapshot.chains.push_back(ChainSnapshotBytes(mFxDescriptions.blockPost[b][path]));
+        snapshot.chains.push_back(ChainSnapshotBytes(mFx.mFxDescriptions.blockPre[b][path]));
+        snapshot.chains.push_back(ChainSnapshotBytes(mFx.mFxDescriptions.blockPost[b][path]));
       }
     }
   }

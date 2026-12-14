@@ -10,7 +10,7 @@
 class SettingsPopupControl final : public ModalPopupControl
 {
 public:
-  SettingsPopupControl(const IRECT& bounds, const IRECT& panelBounds, const char* title, AttachFunc attachFunc)
+  SettingsPopupControl(const iplug::igraphics::IRECT& bounds, const iplug::igraphics::IRECT& panelBounds, const char* title, AttachFunc attachFunc)
   : ModalPopupControl(bounds, panelBounds)
   {
     SetIgnoreMouse(false);
@@ -33,7 +33,7 @@ public:
   }
 
   /** Header title alignment; defaults to centred for the other popups. */
-  void SetTitleAlign(EAlign align)
+  void SetTitleAlign(iplug::igraphics::EAlign align)
   {
     mTitleAlign = align;
     SetDirty(false);
@@ -46,21 +46,21 @@ public:
     SetDirty(false);
   }
 
-  void Draw(IGraphics& g) override
+  void Draw(iplug::igraphics::IGraphics& g) override
   {
     DrawChrome(g);
 
-    const IText title(UiFont::kPopupTitle, mTitleAlign, COLOR_WHITE);
-    g.DrawText(title, mTitle.Get(), IRECT(mPanelBounds.L + mTitleLeftInset, mPanelBounds.T + 10.f,
+    const iplug::igraphics::IText title(UiFont::kPopupTitle, mTitleAlign, iplug::igraphics::COLOR_WHITE);
+    g.DrawText(title, mTitle.Get(), iplug::igraphics::IRECT(mPanelBounds.L + mTitleLeftInset, mPanelBounds.T + 10.f,
                                           mPanelBounds.R - mTitleRightInset, mPanelBounds.T + 38.f));
   }
 
-  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  void OnMouseDown(float x, float y, const iplug::igraphics::IMouseMod& mod) override
   {
     mPressOutside = mod.L && !mPanelBounds.Contains(x, y) && mRECT.Contains(x, y);
   }
 
-  void OnMouseUp(float x, float y, const IMouseMod& mod) override
+  void OnMouseUp(float x, float y, const iplug::igraphics::IMouseMod& mod) override
   {
     if (!mPressOutside)
       return;
@@ -73,7 +73,7 @@ public:
 
   void OnMouseOut() override
   {
-    IControl::OnMouseOut();
+    iplug::igraphics::IControl::OnMouseOut();
     mPressOutside = false;
   }
 
@@ -81,6 +81,6 @@ private:
   WDL_String mTitle;
   float mTitleRightInset = 44.f;
   float mTitleLeftInset = 8.f;
-  EAlign mTitleAlign = EAlign::Center;
+  iplug::igraphics::EAlign mTitleAlign = iplug::igraphics::EAlign::Center;
   bool mPressOutside = false;
 };

@@ -6,12 +6,14 @@
 #include "BandCompressor.h"
 #include "BandSplitter.h"
 #include "AudioBuffers.h"
+#include "ControlTags.h"
 #include "DropbearConstants.h"
+#include "ParamIds.h"
 #include "DspUtils.h"
 #include "EditorControls.h"
 #include "EffectChain.h"
+#include "FxChainController.h"
 #include "FxHandoff.h"
-#include "FxRuntimeState.h"
 #include "NamProcessor.h"
 #include "NamMatchState.h"
 #include "NoiseGate.h"
@@ -21,6 +23,7 @@
 #include "StateFormat.h"
 #include "ToneEq.h"
 #include "UiListingCache.h"
+#include "UiModal.h"
 
 #include <array>
 #include <atomic>
@@ -39,10 +42,6 @@
 
 using namespace iplug;
 using namespace igraphics;
-
-// The modal layer relies on the namespaces above to keep its control types
-// unqualified like the rest of the UI headers.
-#include "UiModal.h"
 
 class ActionButtonControl;
 class BpmControl;
@@ -67,200 +66,11 @@ class StatusIconsControl;
 
 const int kNumPresets = 1;
 
-enum EParams
-{
-  kInputGain = 0,
-  kLowSplit,
-  kHighSplit,
-  kLowLevel,
-  kMidLevel,
-  kHighLevel,
-  kOutputGain,
-  // Parameter IDs are fixed by the current state format; changing this enum
-  // requires a kStateVersion bump.
-  kGateEnable,
-  kGateThreshold,
-  kLowMute,
-  kMidMute,
-  kHighMute,
-  kLowSolo,
-  kMidSolo,
-  kHighSolo,
-  // One global model-size switch for all three NAM blocks. LITE uses NAM
-  // slimming on models that support it; there is no per-block variant, so a
-  // preset can never carry a mixed FULL/LITE state.
-  kNamLite,
-  // NAM gain matching. The model EQ is always active and transparent at 0 dB.
-  kNamGainMatch,
-  // Original EQ parameters. These now control the low band only.
-  kEqLow,
-  kEqMid,
-  kEqHigh,
-  // Shared cabinet IR stage: input/output trim, A/B blend and automatic gain
-  // matching. The reverb has its own independent match flag below.
-  kSharedIRIn,
-  kSharedIROut,
-  kSharedIRMix,
-  kIRGainMatch,
-  // Per-band bypass of the shared IR stage.
-  kLowIRBypass,
-  kMidIRBypass,
-  kHighIRBypass,
-  // EQ for the mid and high bands, appended to keep the original IDs stable.
-  kMidEqLow,
-  kMidEqMid,
-  kMidEqHigh,
-  kHighEqLow,
-  kHighEqMid,
-  kHighEqHigh,
-  // Re-applies each band's split filter after its model.
-  kPostFilter,
-  // Split topology: 0 = no split (1 NAM block), 1 = low / mid+high (2 NAM
-  // blocks), 2 = low / mid / high (3 NAM blocks). Appended last.
-  kSplitMode,
-  // Gain into each band's NAM model, so one capture can be driven harder
-  // without changing the other bands. Appended after the split mode.
-  kLowDrive,
-  kMidDrive,
-  kHighDrive,
-  // Global noise-gate timing.
-  kGateAttack,
-  kGateCloseFade,
-  kGateDetectSmooth,
-  kGateHold,
-  kGateHysteresis,
-  // Routing and per-side IR blending. Both routing switches default to mono,
-  // so the original render is unchanged until the user opts in.
-  kInputStereoMode,
-  kOutputStereoMode,
-  kIRMixLeft,
-  kIRMixRight,
-  // Manual per-slot cabinet IR trims, applied after CAB MATCH.
-  kIRALevel,
-  kIRBLevel,
-  // Crossover alignment: 0 = BW2, 1 = LR2, 2 = LR4 (default).
-  kCrossoverAlign,
-  // Routing mode. In SPLIT mode kSplitMode still selects 1-3 frequency bands;
-  // in AMP mode kAmpCount selects 1-3 full-range parallel amp blocks.
-  kAmpModeEnabled,
-  kAmpCount,
-  // IR A/B mix for the centre amp in three-amp mode.
-  kIRMixCenter,
-  // Set once the first-entry per-amp IR mixes have been applied, so later mode
-  // switches never overwrite user edits.
-  kAmpMixInitialized,
-  // Mono-input stereo widening. The delay runs just before the shared IR stage;
-  // 0 ms is not a valid selection, so the separate enable flag controls bypass.
-  kWidenEnable,
-  kWidenDelayMs,
-  // Final reverb IR: dB wet send and a simple post-convolution tone shelf pair.
-  kReverbLevelDb,
-  kReverbIRLowPassHz,
-  kReverbIRHighPassHz,
-  // Manual trim after automatic reverb matching, plus the match enable flag.
-  kReverbTrimDb,
-  kReverbMatchEnable,
-  // Tempo. In plugin builds the DAW BPM is used; in standalone the value is
-  // editable in the footer. Future time-based effects read CurrentBpm().
-  kBpm,
-  kNumParams
-};
-
 static_assert(kNumParams == StateFormat::kNumParams,
               "StateFormat::kNumParams must match the EParams count");
 
-enum ECtrlTags
-{
-  kCtrlLowModelLabel = 100,
-  kCtrlMidModelLabel,
-  kCtrlHighModelLabel,
-  kCtrlInputMeter,
-  kCtrlOutputMeter,
-  kCtrlSharedIRLabelA,
-  kCtrlSharedIRLabelB,
-  kCtrlLowHeader,
-  kCtrlMidHeader,
-  kCtrlHighHeader,
-  kCtrlStatusReadout,
-  kCtrlLowLoad,
-  kCtrlMidLoad,
-  kCtrlHighLoad,
-  kCtrlLowPrev,
-  kCtrlMidPrev,
-  kCtrlHighPrev,
-  kCtrlLowNext,
-  kCtrlMidNext,
-  kCtrlHighNext,
-  kCtrlSharedIRLoadA,
-  kCtrlSharedIRLoadB,
-  kCtrlSharedIRPrevA,
-  kCtrlSharedIRPrevB,
-  kCtrlSharedIRNextA,
-  kCtrlSharedIRNextB,
-  // Settings cog beside each band's NAM file controls.
-  kCtrlLowNamSettings,
-  kCtrlMidNamSettings,
-  kCtrlHighNamSettings,
-  // Gate split button in the top row.
-  kCtrlGateSettings,
-  // Mono/stereo toggle under INPUT; OUTPUT mode + widening split button.
-  kCtrlInputMode,
-  kCtrlOutputMode,
-  // Reserved: widening is now two segments of kCtrlOutputMode, but keeping
-  // these values avoids shifting the tags that follow.
-  kCtrlWidenEnable,
-  kCtrlWidenValue,
-  // Main-screen footer split controls.
-  kCtrlFooterSplitMethod,
-  kCtrlFooterMatch,
-  // Icon button between a band's file strip and settings cog: unload its model.
-  kCtrlLowUnload,
-  kCtrlMidUnload,
-  kCtrlHighUnload,
-  // Icon buttons replacing the text CLEAR buttons on the shared IR slots.
-  kCtrlSharedIRClearA,
-  kCtrlSharedIRClearB,
-  // Final reverb IR file strip in its own block below the shared IRs.
-  kCtrlReverbLabel,
-  kCtrlReverbPrev,
-  kCtrlReverbLoad,
-  kCtrlReverbNext,
-  kCtrlReverbClear,
-  // Top-centre preset header: the arrows and browser name are one grouped
-  // control. The arrow tags stay reserved so later control tags do not shift.
-  kCtrlPresetPrev,
-  kCtrlPresetName,
-  kCtrlPresetNext,
-  kCtrlPresetSave,
-  kCtrlPresetCopy,
-  kCtrlPresetDelete,
-  kCtrlPresetManager,
-  kCtrlPresetSaveCopy,
-  kCtrlPresetRename,
-  kCtrlPresetCreateFolder,
-  // Standalone-only header cog for audio settings.
-  kCtrlAppSettings,
-  // Auto-level icon buttons: three per-block OUT LEVELs, the shared IR OUT,
-  // the reverb wet send and the main OUTPUT knob.
-  kCtrlAutoLowLevel,
-  kCtrlAutoMidLevel,
-  kCtrlAutoHighLevel,
-  kCtrlAutoIROut,
-  kCtrlAutoReverbOut,
-  kCtrlAutoOutput,
-  // Header preset actions. Appended so the existing tag values stay put;
-  // kCtrlPresetRename is the rename dialog's tag, not this button's.
-  kCtrlPresetNew,
-  kCtrlPresetReset,
-  kCtrlPresetRenameButton,
-  // Library browser entry point and the popup layers themselves.
-  kCtrlLibraryButton,
-  kCtrlLibraryManager,
-  kCtrlLibraryDetails
-};
-
-class DropbearLoader final : public iplug::Plugin, private AudioBuffers, private EditorControls,
-                             private FxRuntimeState, private NamMatchState, private PresetSessionState
+class DropbearLoader final : public iplug::Plugin, private EditorControls,
+                             private NamMatchState, private PresetSessionState
 {
 public:
   DropbearLoader(const InstanceInfo& info);
@@ -286,6 +96,8 @@ private:
   // Owns show/hide ordering for every popup: one visible modal at a time,
   // with the previous one restored when the top closes.
   ModalStack mModalStack;
+  // FX descriptions, handoff queues and the audio-thread runtime graph.
+  FxChainController mFx;
 
   static constexpr int kNumBands = Dropbear::kNumBands;
   static constexpr int kNumIRSlots = Dropbear::kNumIRSlots;
@@ -577,18 +389,17 @@ private:
   void PushFxTrash(FxCommand* command);
   void FlushFxTrash();
   void ApplyFxCommands();
-  void ApplyFxCommand(FxCommand& command);
   void DrainFxTrash();
   bool ToggleFxChainEnabled(FxChainScope scope, int band);
   EffectChain& FxRuntimeChain(FxChainScope scope, int band, int path);
-  // Requires mFxDescriptionMutex to be held by the caller.
+  // Requires mFx.mFxDescriptionMutex to be held by the caller.
   EffectChainDescription& FxDescriptionLocked(FxChainScope scope, int band);
   // Producer side: stores the new UI description and hands the matching
   // command to the audio thread under one lock, so description and command
   // order always agree.
   void CommitFxCommand(FxChainScope scope, int band, const EffectChainDescription& description,
                        std::unique_ptr<FxCommand> command);
-  // Builds a full runtime set from mFxDescriptions (with IRs) and stages it.
+  // Builds a full runtime set from mFx.mFxDescriptions (with IRs) and stages it.
   void RebuildFxRuntimeFromDescriptions();
   // Pure builder: no plugin state is touched, so it can run without the lock.
   std::unique_ptr<FxRuntimeSet> BuildFxRuntime(const FxChainSet& descriptions) const;
@@ -655,6 +466,9 @@ private:
   // split/stereo routing still runs at most two of them.
   static constexpr int kNumPaths = Dropbear::kNumPaths;
 
+  // Audio-thread scratch buffers and meter senders (see AudioBuffers.h).
+  AudioBuffers mAudio;
+
   NamChain mBands[kNumBands][kNumPaths];
   NamChain mSharedIRChains[kNumIRSlots][kNumPaths];
   NamChain mReverbIRChains[kNumPaths];
@@ -664,11 +478,6 @@ private:
   ReverbStage mReverbStereoFilters[2][2];
   BandSplitter mSplitters[kNumPaths];
   NoiseGate mGates[kNumPaths];
-  // Effect chains
-  EffectChain mGlobalPre[kNumPaths];
-  EffectChain mGlobalPost[kNumPaths];
-  EffectChain mBlockPre[kNumBands][kNumPaths];
-  EffectChain mBlockPost[kNumBands][kNumPaths];
 
   ToneEq mModelEq[kNumBands][kNumPaths];
   bool mPostFilterEnabled = true;

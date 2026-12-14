@@ -9,6 +9,7 @@
 #include "MeterMath.h"
 #include "ReverbMix.h"
 #include "ReverbNormalizer.h"
+#include "SweepGain.h"
 #include "UiControls.h"
 
 #include <algorithm>
@@ -393,14 +394,14 @@ void DropbearLoader::RunModelMatch(const MatchJob& job)
     return mShuttingDown.load() || job.generation != mMatchGeneration[band].load();
   };
 
-  const DspUtils::SweepGainStatus sweepStatus = DspUtils::MeasureSweepGain(
+  const SweepGain::Status sweepStatus = SweepGain::Measure(
     job.sampleRate, kMatchBlockSize, kMatchMaxGainDb,
     [&chain](iplug::sample* buffer, int frames) { chain.ProcessModel(buffer, frames); }, isCancelled, matchedGain);
 
-  if (sweepStatus == DspUtils::SweepGainStatus::Interrupted)
+  if (sweepStatus == SweepGain::Status::Interrupted)
     return;
 
-  if (sweepStatus == DspUtils::SweepGainStatus::Invalid)
+  if (sweepStatus == SweepGain::Status::Invalid)
   {
     fail("The NAM gain sweep could not be measured");
     return;
@@ -486,15 +487,15 @@ void DropbearLoader::RunIRMatch(const MatchJob& job)
 
   // A stereo IR's two outputs are summed for the measurement, so the combined
   // stereo tail is normalised rather than one channel being over-emphasised.
-  const DspUtils::SweepGainStatus status = DspUtils::MeasureSweepGain(
+  const SweepGain::Status status = SweepGain::Measure(
     job.sampleRate, kMatchBlockSize, kMatchMaxGainDb,
     [&chain](iplug::sample* buffer, int frames) { chain.ProcessIRToStereoSum(buffer, frames); }, isCancelled,
     matchedGain);
 
-  if (status == DspUtils::SweepGainStatus::Interrupted)
+  if (status == SweepGain::Status::Interrupted)
     return;
 
-  if (status == DspUtils::SweepGainStatus::Invalid)
+  if (status == SweepGain::Status::Invalid)
   {
     fail("The IR gain sweep could not be measured");
     return;

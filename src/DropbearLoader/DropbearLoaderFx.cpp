@@ -3,7 +3,6 @@
 
 #include "DropbearLoader.h"
 
-#include "ConvolutionIRLoader.h"
 #include "FxChainGainControl.h"
 #include "FxPedalBoardControl.h"
 #include "FxPedalModel.h"
@@ -11,91 +10,25 @@
 
 #include <algorithm>
 #include <functional>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
-namespace
-{
-struct DecodedIR
-{
-  std::vector<float> samples;
-  int frames = 0;
-  int channels = 0;
-};
 
-// Decodes an IR once per path/chain and caches it by path, so a structural edit
-// or a full rebuild does not decode the same WAV three times per chain.
-using IRCache = std::map<std::string, DecodedIR>;
-
-void InstallIRs(EffectChain& chain, double sampleRate, IRCache& cache)
-{
-  for (size_t i = 0; i < chain.nodes.size(); i++)
-  {
-    const auto* rp = std::get_if<ConvolutionReverbParams>(&chain.nodes[i].params);
-    if (rp == nullptr)
-      continue;
-
-    auto* fx = dynamic_cast<ConvolutionReverbEffect*>(chain.EffectAt(i));
-    if (fx == nullptr)
-      continue;
-
-    auto [it, inserted] = cache.try_emplace(rp->irPath);
-    if (inserted)
-      DecodeConvolutionIR(rp->irPath, sampleRate, it->second.samples, it->second.frames, it->second.channels);
-
-    const DecodedIR& ir = it->second;
-    if (ir.frames > 0)
-      fx->SetIR(ir.samples.data(), ir.frames, ir.channels);
-    else
-      fx->SetIR(nullptr, 0, 0);
-  }
-}
-} // namespace
 
 EffectChainDescription DropbearLoader::FxChainFor(FxChainScope scope, int band) const
 {
-  const int b = std::clamp(band, 0, kNumBands - 1);
-  std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-
-  switch (scope)
-  {
-    case FxChainScope::GlobalPre: return mFxDescriptions.globalPre[0];
-    case FxChainScope::GlobalPost: return mFxDescriptions.globalPost[0];
-    case FxChainScope::BlockPre: return mFxDescriptions.blockPre[b][0];
-    case FxChainScope::BlockPost: return mFxDescriptions.blockPost[b][0];
-  }
-  return mFxDescriptions.blockPost[b][0];
+  return mFx.Description(scope, band);
 }
 
 EffectChainDescription& DropbearLoader::FxDescriptionLocked(FxChainScope scope, int band)
 {
-  const int b = std::clamp(band, 0, kNumBands - 1);
-
-  switch (scope)
-  {
-    case FxChainScope::GlobalPre: return mFxDescriptions.globalPre[0];
-    case FxChainScope::GlobalPost: return mFxDescriptions.globalPost[0];
-    case FxChainScope::BlockPre: return mFxDescriptions.blockPre[b][0];
-    case FxChainScope::BlockPost: return mFxDescriptions.blockPost[b][0];
-  }
-  return mFxDescriptions.blockPost[b][0];
+  return mFx.DescriptionLocked(scope, band);
 }
 
 EffectChain& DropbearLoader::FxRuntimeChain(FxChainScope scope, int band, int path)
 {
-  const int b = std::clamp(band, 0, kNumBands - 1);
-  const int p = std::clamp(path, 0, kNumPaths - 1);
-
-  switch (scope)
-  {
-    case FxChainScope::GlobalPre: return mGlobalPre[p];
-    case FxChainScope::GlobalPost: return mGlobalPost[p];
-    case FxChainScope::BlockPre: return mBlockPre[b][p];
-    case FxChainScope::BlockPost: return mBlockPost[b][p];
-  }
-  return mBlockPost[b][p];
+  return mFx.RuntimeChain(scope, band, path);
 }
 
 FxBoardCallbacks DropbearLoader::MakeFxBoardCallbacks(FxChainScope scope, int band)
@@ -116,30 +49,7 @@ FxBoardCallbacks DropbearLoader::MakeFxBoardCallbacks(FxChainScope scope, int ba
 void DropbearLoader::CommitFxCommand(FxChainScope scope, int band, const EffectChainDescription& description,
                                      std::unique_ptr<FxCommand> command)
 {
-  const int b = std::clamp(band, 0, kNumBands - 1);
-
-  {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-
-    switch (scope)
-    {
-      case FxChainScope::GlobalPre:
-        for (int p = 0; p < kNumPaths; p++) mFxDescriptions.globalPre[p] = description;
-        break;
-      case FxChainScope::GlobalPost:
-        for (int p = 0; p < kNumPaths; p++) mFxDescriptions.globalPost[p] = description;
-        break;
-      case FxChainScope::BlockPre:
-        for (int p = 0; p < kNumPaths; p++) mFxDescriptions.blockPre[b][p] = description;
-        break;
-      case FxChainScope::BlockPost:
-        for (int p = 0; p < kNumPaths; p++) mFxDescriptions.blockPost[b][p] = description;
-        break;
-    }
-
-    mFxCommands.Push(std::move(command));
-    mFxDescriptionGeneration++;
-  }
+  mFx.Commit(scope, band, description, std::move(command));
 }
 
 void DropbearLoader::ApplyFxChainEdit(FxChainScope scope, int band, const EffectChainDescription& edited,
@@ -159,13 +69,13 @@ void DropbearLoader::ApplyFxChainEdit(FxChainScope scope, int band, const Effect
   if (structural)
   {
     command->kind = FxCommand::Kind::StructuralEdit;
-    IRCache cache;
+    FxChainDetail::IRCache cache;
 
     for (int p = 0; p < kNumPaths; p++)
     {
       command->chains[p].SetDescription(edited);
       command->chains[p].Reset(sr);
-      InstallIRs(command->chains[p], sr, cache);
+      FxChainDetail::InstallIRs(command->chains[p], sr, cache);
     }
   }
   else
@@ -186,24 +96,7 @@ void DropbearLoader::ApplyFxChainEdit(FxChainScope scope, int band, const Effect
 
 bool DropbearLoader::ToggleFxChainEnabled(FxChainScope scope, int band)
 {
-  const int b = std::clamp(band, 0, kNumBands - 1);
-
-  auto command = std::make_unique<FxCommand>();
-  command->kind = FxCommand::Kind::EnabledEdit;
-  command->scope = scope;
-  command->band = b;
-
-  bool enabled = false;
-  {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-    EffectChainDescription& current = FxDescriptionLocked(scope, b);
-    current.enabled = !current.enabled;
-    enabled = current.enabled;
-    command->enabled = enabled;
-    mFxCommands.Push(std::move(command));
-    mFxDescriptionGeneration++;
-  }
-
+  const bool enabled = mFx.ToggleEnabled(scope, band);
   MarkPresetDirty();
   return enabled;
 }
@@ -221,96 +114,24 @@ void DropbearLoader::SetFxChainOutputGain(FxChainScope scope, int band, double d
     mFxChainGainControl->SetDb(edited.outputGainDb);
 }
 
-// Audio thread: append to its private list, then hand over what the ring has
-// room for. Anything left stays owned by the audio thread until next block.
 void DropbearLoader::PushFxTrash(FxCommand* command)
 {
-  command->next = mFxTrashPending;
-  mFxTrashPending = command;
-  FlushFxTrash();
+  mFx.PushTrash(command);
 }
 
 void DropbearLoader::FlushFxTrash()
 {
-  while (mFxTrashPending != nullptr)
-  {
-    FxCommand* node = mFxTrashPending;
-
-    if (!mFxTrashRing.TryPush(std::move(node)))
-      return;
-
-    mFxTrashPending = node->next;
-  }
+  mFx.FlushTrash();
 }
 
 void DropbearLoader::ApplyFxCommands()
 {
-  std::unique_ptr<FxCommand> command;
-
-  while (mFxCommands.Pop(command))
-  {
-    ApplyFxCommand(*command);
-    PushFxTrash(command.release());
-  }
-
-  // Retry anything the ring had no room for once it has drained a little.
-  FlushFxTrash();
-}
-
-void DropbearLoader::ApplyFxCommand(FxCommand& command)
-{
-  switch (command.kind)
-  {
-    case FxCommand::Kind::EnabledEdit:
-      for (int p = 0; p < kNumPaths; p++)
-        FxRuntimeChain(command.scope, command.band, p).enabled = command.enabled;
-      break;
-
-    case FxCommand::Kind::ParamEdit:
-      for (int p = 0; p < kNumPaths; p++)
-      {
-        EffectChain& chain = FxRuntimeChain(command.scope, command.band, p);
-        chain.enabled = command.enabled;
-        chain.outputGainDb = std::clamp(command.outputGainDb, -24.0, 24.0);
-        std::swap(chain.nodes, command.nodes[p]);
-        chain.SyncParamsToRuntime();
-      }
-      break;
-
-    case FxCommand::Kind::StructuralEdit:
-      for (int p = 0; p < kNumPaths; p++)
-        std::swap(FxRuntimeChain(command.scope, command.band, p), command.chains[p]);
-      break;
-
-    case FxCommand::Kind::ReplaceAll:
-      if (command.all)
-      {
-        FxRuntimeSet& set = *command.all;
-        for (int p = 0; p < kNumPaths; p++)
-        {
-          std::swap(mGlobalPre[p], set.globalPre[p]);
-          std::swap(mGlobalPost[p], set.globalPost[p]);
-        }
-        for (int b = 0; b < kNumBands; b++)
-          for (int p = 0; p < kNumPaths; p++)
-          {
-            std::swap(mBlockPre[b][p], set.blockPre[b][p]);
-            std::swap(mBlockPost[b][p], set.blockPost[b][p]);
-          }
-      }
-      break;
-  }
+  mFx.ApplyCommands();
 }
 
 void DropbearLoader::DrainFxTrash()
 {
-  FxCommand* trash = nullptr;
-
-  while (mFxTrashRing.TryPop(trash))
-  {
-    delete trash;
-    trash = nullptr;
-  }
+  mFx.DrainTrash();
 }
 
 void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex)
@@ -351,7 +172,7 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
 
     rp->irPath = path;
     ApplyFxChainEdit(scope, b, edited, true);
-    mNeedsFxBoardRebind.store(true, std::memory_order_release);
+    mFx.mNeedsFxBoardRebind.store(true, std::memory_order_release);
   };
 
   OpenLibraryOrBrowse(false, true, true, "SELECT IR", initialDir, applyPath);
@@ -368,63 +189,10 @@ void DropbearLoader::RefreshConvolutionIRs()
 
 void DropbearLoader::RebuildFxRuntimeFromDescriptions()
 {
-  if (mSampleRate.load(std::memory_order_acquire) <= 0.0)
-    return;
-
-  // Retry until the built set matches the published descriptions: a host
-  // restore may update them while the (slow) runtime build runs.
-  for (;;)
-  {
-    FxChainSet descriptions;
-    std::uint64_t generation = 0;
-
-    {
-      std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-      descriptions = mFxDescriptions;
-      generation = mFxDescriptionGeneration;
-    }
-
-    auto set = BuildFxRuntime(descriptions);
-
-    auto command = std::make_unique<FxCommand>();
-    command->kind = FxCommand::Kind::ReplaceAll;
-    command->all = std::move(set);
-
-    {
-      std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-      if (generation == mFxDescriptionGeneration)
-      {
-        mFxCommands.Push(std::move(command));
-        return;
-      }
-    }
-  }
+  mFx.RebuildFromDescriptions(mSampleRate.load(std::memory_order_acquire));
 }
 
 std::unique_ptr<FxRuntimeSet> DropbearLoader::BuildFxRuntime(const FxChainSet& descriptions) const
 {
-  const double sr = mSampleRate.load(std::memory_order_acquire);
-  auto set = std::make_unique<FxRuntimeSet>();
-  IRCache cache;
-
-  const auto build = [&](EffectChain& chain, const EffectChainDescription& description) {
-    chain.SetDescription(description);
-    chain.Reset(sr);
-    InstallIRs(chain, sr, cache);
-  };
-
-  for (int p = 0; p < kNumPaths; p++)
-  {
-    build(set->globalPre[p], descriptions.globalPre[p]);
-    build(set->globalPost[p], descriptions.globalPost[p]);
-  }
-
-  for (int b = 0; b < kNumBands; b++)
-    for (int p = 0; p < kNumPaths; p++)
-    {
-      build(set->blockPre[b][p], descriptions.blockPre[b][p]);
-      build(set->blockPost[b][p], descriptions.blockPost[b][p]);
-    }
-
-  return set;
+  return mFx.BuildRuntime(descriptions, mSampleRate.load(std::memory_order_acquire));
 }

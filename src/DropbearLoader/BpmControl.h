@@ -1,8 +1,9 @@
 #pragma once
 
 // Footer tempo (BPM) control.
+#include "IControl.h"
 #include "UiFont.h"
-#include "FxPedalModel.h"
+#include "FxPedalTheme.h"
 
 /**
  * Compact footer tempo control: a Fontaudio metronome glyph followed by a black

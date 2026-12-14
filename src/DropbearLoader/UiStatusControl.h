@@ -7,20 +7,20 @@
 
 // Standalone status uses Remix's CPU and timer glyphs followed by compact
 // numbers, left aligned in the footer instead of centred in a left column.
-class StatusIconsControl final : public IControl
+class StatusIconsControl final : public iplug::igraphics::IControl
 {
 public:
-  StatusIconsControl(const IRECT& bounds)
-  : IControl(bounds)
-  , mIconText(UiFont::kIcon, IColor(255, 178, 186, 198), "RemixIcon", EAlign::Near, EVAlign::Middle)
-  , mValueText(UiFont::kFlag, IColor(255, 225, 228, 234), nullptr, EAlign::Near, EVAlign::Middle)
+  StatusIconsControl(const iplug::igraphics::IRECT& bounds)
+  : iplug::igraphics::IControl(bounds)
+  , mIconText(UiFont::kIcon, iplug::igraphics::IColor(255, 178, 186, 198), "RemixIcon", iplug::igraphics::EAlign::Near, iplug::igraphics::EVAlign::Middle)
+  , mValueText(UiFont::kFlag, iplug::igraphics::IColor(255, 225, 228, 234), nullptr, iplug::igraphics::EAlign::Near, iplug::igraphics::EVAlign::Middle)
   {
     mIgnoreMouse = true;
     mCpuText.Set("--");
     mLatencyText.Set("-- ms");
   }
 
-  void Draw(IGraphics& g) override
+  void Draw(iplug::igraphics::IGraphics& g) override
   {
     constexpr float iconWidth = 18.f;
     constexpr float gap = 5.f;
@@ -28,10 +28,10 @@ public:
     constexpr float cpuValueWidth = 40.f;
     constexpr float latencyValueWidth = 66.f;
 
-    const IRECT cpuIcon(mRECT.L, mRECT.T, mRECT.L + iconWidth, mRECT.B);
-    const IRECT cpuValue(cpuIcon.R + gap, mRECT.T, cpuIcon.R + gap + cpuValueWidth, mRECT.B);
-    const IRECT timerIcon(cpuValue.R + groupGap, mRECT.T, cpuValue.R + groupGap + iconWidth, mRECT.B);
-    const IRECT timerValue(timerIcon.R + gap, mRECT.T, timerIcon.R + gap + latencyValueWidth, mRECT.B);
+    const iplug::igraphics::IRECT cpuIcon(mRECT.L, mRECT.T, mRECT.L + iconWidth, mRECT.B);
+    const iplug::igraphics::IRECT cpuValue(cpuIcon.R + gap, mRECT.T, cpuIcon.R + gap + cpuValueWidth, mRECT.B);
+    const iplug::igraphics::IRECT timerIcon(cpuValue.R + groupGap, mRECT.T, cpuValue.R + groupGap + iconWidth, mRECT.B);
+    const iplug::igraphics::IRECT timerValue(timerIcon.R + gap, mRECT.T, timerIcon.R + gap + latencyValueWidth, mRECT.B);
 
     g.DrawText(mIconText, ICON_RI_CPU_LINE, cpuIcon, &mBlend);
     g.DrawText(mValueText, mCpuText.Get(), cpuValue, &mBlend);
@@ -47,8 +47,8 @@ public:
   }
 
 private:
-  IText mIconText;
-  IText mValueText;
+  iplug::igraphics::IText mIconText;
+  iplug::igraphics::IText mValueText;
   WDL_String mCpuText;
   WDL_String mLatencyText;
 };

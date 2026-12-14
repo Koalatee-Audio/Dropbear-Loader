@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "DropbearConstants.h"
-#include "FxRuntimeState.h" // FxChainScope
+#include "FxChainController.h" // FxChainScope
 #include "IGraphicsStructs.h"
 #include "PresetList.h"
 #include "UiListingCache.h"

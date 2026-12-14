@@ -10,9 +10,9 @@
 class ModalStack;
 
 /** Standard close-button rect inside a modal panel header. */
-inline IRECT ModalCloseButtonRect(const IRECT& panelBounds)
+inline iplug::igraphics::IRECT ModalCloseButtonRect(const iplug::igraphics::IRECT& panelBounds)
 {
-  return IRECT(panelBounds.R - 36.f, panelBounds.T + 8.f, panelBounds.R - 12.f, panelBounds.T + 32.f);
+  return iplug::igraphics::IRECT(panelBounds.R - 36.f, panelBounds.T + 8.f, panelBounds.R - 12.f, panelBounds.T + 32.f);
 }
 
 /**
@@ -20,17 +20,17 @@ inline IRECT ModalCloseButtonRect(const IRECT& panelBounds)
  * one close-button position. Derived popups draw their content on top and use
  * CloseButtonRect() instead of re-deriving the geometry.
  */
-class ModalPopupControl : public IContainerBase
+class ModalPopupControl : public iplug::igraphics::IContainerBase
 {
 public:
-  ModalPopupControl(const IRECT& bounds, const IRECT& panelBounds)
-  : IContainerBase(bounds)
+  ModalPopupControl(const iplug::igraphics::IRECT& bounds, const iplug::igraphics::IRECT& panelBounds)
+  : iplug::igraphics::IContainerBase(bounds)
   , mPanelBounds(panelBounds)
   {
   }
 
   /** The standard close button rect inside the panel header. */
-  IRECT CloseButtonRect() const { return ModalCloseButtonRect(mPanelBounds); }
+  iplug::igraphics::IRECT CloseButtonRect() const { return ModalCloseButtonRect(mPanelBounds); }
 
   /** Optional Escape / Return actions, supplied by the popup's owner. */
   void SetEscapeAction(std::function<void()> action) { mEscapeAction = std::move(action); }
@@ -40,9 +40,9 @@ public:
   void SetModalStack(ModalStack* stack) { mStack = stack; }
 
   /** Returns true when this modal consumed the key. */
-  bool HandleKey(const IKeyPress& key)
+  bool HandleKey(const iplug::IKeyPress& key)
   {
-    if (key.VK == kVK_ESCAPE)
+    if (key.VK == iplug::kVK_ESCAPE)
     {
       mFocusIndex = -1;
       if (mEscapeAction)
@@ -52,13 +52,13 @@ public:
       return true;
     }
 
-    if (key.VK == kVK_TAB)
+    if (key.VK == iplug::kVK_TAB)
     {
       MoveFocus(key.S ? -1 : 1);
       return true;
     }
 
-    if (key.VK == kVK_RETURN)
+    if (key.VK == iplug::kVK_RETURN)
     {
       if (ActivateFocused())
         return true;
@@ -77,25 +77,25 @@ public:
   void Hide(bool hide) override;
 
 protected:
-  void DrawChrome(IGraphics& g)
+  void DrawChrome(iplug::igraphics::IGraphics& g)
   {
-    g.FillRect(IColor(150, 8, 10, 14), mRECT);
-    g.FillRoundRect(IColor(255, 38, 41, 48), mPanelBounds, 8.f);
-    g.DrawRoundRect(IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
+    g.FillRect(iplug::igraphics::IColor(150, 8, 10, 14), mRECT);
+    g.FillRoundRect(iplug::igraphics::IColor(255, 38, 41, 48), mPanelBounds, 8.f);
+    g.DrawRoundRect(iplug::igraphics::IColor(255, 96, 104, 122), mPanelBounds, 8.f, nullptr, 1.f);
 
     // Children draw after the container, so the ring sits just outside the
     // focused child's rect to stay visible.
-    if (IControl* pChild = FocusedChild())
+    if (iplug::igraphics::IControl* pChild = FocusedChild())
     {
-      const IColor ring(255, 236, 238, 242);
+      const iplug::igraphics::IColor ring(255, 236, 238, 242);
       g.DrawRoundRect(ring, pChild->GetRECT().GetPadded(2.f), 4.f, nullptr, 2.f);
     }
   }
 
-  IRECT mPanelBounds;
+  iplug::igraphics::IRECT mPanelBounds;
 
 private:
-  IControl* FocusedChild()
+  iplug::igraphics::IControl* FocusedChild()
   {
     if (mFocusIndex < 0 || mFocusIndex >= NChildren())
       return nullptr;
@@ -113,7 +113,7 @@ private:
     for (int step = 0; step < count; step++)
     {
       index = (index + direction + count) % count;
-      IControl* pChild = GetChild(index);
+      iplug::igraphics::IControl* pChild = GetChild(index);
 
       if (pChild != nullptr && !pChild->IsHidden() && !pChild->IsDisabled())
       {
@@ -127,12 +127,12 @@ private:
   // Keyboard activation drives the control's own press/release handling.
   bool ActivateFocused()
   {
-    IControl* pChild = FocusedChild();
+    iplug::igraphics::IControl* pChild = FocusedChild();
     if (pChild == nullptr || pChild->IsHidden() || pChild->IsDisabled())
       return false;
 
-    const IRECT rect = pChild->GetRECT();
-    const IMouseMod mod(true, false);
+    const iplug::igraphics::IRECT rect = pChild->GetRECT();
+    const iplug::igraphics::IMouseMod mod(true, false);
     pChild->OnMouseDown(rect.MW(), rect.MH(), mod);
     pChild->OnMouseUp(rect.MW(), rect.MH(), mod);
     return true;
@@ -273,7 +273,7 @@ inline void ModalPopupControl::Hide(bool hide)
   if (!hide)
     mFocusIndex = -1;
 
-  IContainerBase::Hide(hide);
+  iplug::igraphics::IContainerBase::Hide(hide);
 
   if (mStack != nullptr)
     mStack->OnVisibilityChanged(this, hide);
