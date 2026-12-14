@@ -141,11 +141,87 @@ glyphs in 20 px square icon buttons that grey out when disabled.
   folder when needed. It and the final folder-add row use a darker button-off
   background. The folder-add row uses Remix Icon's `folder-add` glyph and
   selects the new folder after creation.
-- Presets are shared by APP and VST3 in `%LOCALAPPDATA%\Dropbear Loader\Presets`
-  on Windows, with one `.dlpreset` file per preset. The arrows step only through
-  the loaded preset's folder and are disabled when it has no sibling.
+- Presets are shared by APP and VST3 under `<dataRoot>/Presets`
+  (`Documents\Dropbear Loader\Presets` by default on Windows), with one
+  `.dlpreset` file per preset. The arrows step only through the loaded preset's
+  folder and are disabled when it has no sibling.
   Confirmation dialogs guard leaving a changed preset, starting a new preset,
   resetting a changed preset, deleting a preset and deleting a folder.
+
+## User library
+
+The library is an optional managed store for imported NAM models and IR WAVs.
+Files can still be loaded from anywhere; importing copies them into the
+library so they are easy to find and can travel with presets.
+
+- **Data root**: one configurable folder shared with presets. Default on
+  Windows: `Documents\Dropbear Loader`. It is machine configuration, stored in
+  `%LOCALAPPDATA%\Dropbear Loader\settings.json` (`dataRoot`, with a legacy
+  `libraryRoot` fallback, and `lastImportDir`), not in preset state. The
+  library browser has **SET FOLDER**, and the installer offers the same choice.
+- **Layout**:
+  ```
+  <dataRoot>/Presets/<Folder>/<Preset>.dlpreset
+  <dataRoot>/Models/<readable>-<hash16>.nam
+  <dataRoot>/Cab IRs/<readable>-<hash16>.wav
+  <dataRoot>/Reverb IRs/<readable>-<hash16>.wav
+  <dataRoot>/library.json
+  ```
+- **Naming**: `<readable name>-<16 hex hash>.<ext>`. The physical filename never
+  changes after import: presets store absolute paths, so renaming on disk would
+  break them. Editable display names live in `library.json`.
+- **Identity**: the full SHA-256 of the file bytes. Importing the same bytes
+  again reports a duplicate instead of storing a second copy.
+- **Tags**: `modelType` (Head / Full Rig), `instrument` (Guitar / Bass / Other),
+  `gearType` and `toneType` (NAM metadata values), plus the IR role
+  (Cab / Reverb). Tags are edited in the Details popup; changing the IR
+  role moves the file between the two IR folders (presets resolve by hash).
+- **Metadata**: NAM files are JSON with an optional `metadata` object near the
+  end (`name`, `gear_type`, `tone_type`, ...). Import reads only the last
+  512 KB, brace-matches the object and parses it, so weights are never parsed
+  twice. `amp_cab` / `amp_pedal_cab` suggest Full Rig, `amp` / `pedal_amp` /
+  `preamp` suggest Head. There is no instrument field, so that tag is manual.
+- **Index**: `library.json` is a cache, keyed by schema version. Paths are
+  stored relative to the root so moving the root does not invalidate it. A
+  missing/corrupt index triggers a background rescan; the filesystem is the
+  source of truth.
+- **Index schema changes**: the file carries a top-level `schemaVersion`
+  (`LibraryIndex::kSchemaVersion`, currently 1) and `Load` accepts exactly that
+  version; anything else rejects the whole file and the session clears the index
+  and rescans. Per-entry parsing tolerates missing and unknown fields, so
+  additive changes need no version bump. There is no migration path yet, and
+  display names, tags, favourites, IR role and timestamps live only in
+  `library.json`, so a rescan cannot rebuild them. Any version bump must ship
+  its migration (or an explicit decision to reset that metadata) in the same
+  change: once a new build saves, the old file is overwritten and the old
+  metadata is unrecoverable. Tracked in
+  [issue #5](https://github.com/Koalatee-Audio/Dropbear-Loader/issues/5).
+- **Import**: single file, multi-select (Win32 dialog) or a folder scanned
+  recursively. The worker streams each file through SHA-256 while copying to a
+  temp file in the destination, validates the content lightly (NAM starts with
+  `{`; WAV has a RIFF/WAVE header), then renames atomically. Cancelling removes
+  the temp file. `.nam` goes to `Models/`; `.wav` goes to the IR folder selected
+  by role.
+- **Worker**: one owned thread per plugin instance, with atomic progress and a
+  mutex-protected completed-result slot. The UI thread owns the index and
+  commits finished items from `OnIdle()`; the audio thread is never involved.
+- **Browser**: opened from the header **LIBRARY** button and sized to most of
+  the editor. A search field and filter chips cover kind/favourites,
+  instrument, model type, gear type and tone type; the kind filter is a single
+  choice and the other filters are disabled when they cannot match it. Actions:
+  Import File(s), Import Folder, Rescan, Set Folder, Rename,
+  Favourite, Details, Delete (row icons) and Remove Duplicates. Deleting warns
+  that presets may reference the file; removing duplicates keeps the indexed
+  copy.
+- **Details editor**: a separate modal with one option list per field
+  (instrument, model type, gear, tone, IR role, each with a `(none)` entry).
+  It is type-aware (models get the amp fields, cab IRs get instrument + role,
+  reverb IRs get role) and is reused as the pre-import tag editor. Edits are
+  staged and applied with **Save**.
+- **Pick mode**: the NAM, IR A/B, reverb IR and IR Reverb pedal load buttons open
+  the same browser filtered to the right file type and IR role. Choosing a row
+  returns the absolute path to the existing staging function; **BROWSE FILES...**
+  keeps the native dialog available.
 
 ## Model loading and gain matching
 
@@ -432,6 +508,14 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   24-chain count). This build writes it and verifies it when present, so a
   mismatched build is rejected instead of silently reinterpreting the chain
   bytes; older v3 chunks and host payloads with trailing data still load.
+- After the layout tag, an optional `HASH` section can store (path, SHA-256)
+  pairs for referenced files (main models/IRs and chain IR Reverb paths). It is
+  versioned, length-prefixed and ignored when malformed or from an unknown
+  version, so v3 chunks without it load unchanged. Older builds ignore it as
+  trailing data. On restore an existing path wins; a missing path is resolved
+  against the library by hash, which keeps presets working after a file rename
+  or a library-root change. The section is not part of the preset dirty
+  snapshot.
   Effect type ids and enum ids are validated, never clamped into a different
   effect.
 - Preset files are capped at 8 MB on read. Names count UTF-16 units (255 max)
@@ -444,7 +528,8 @@ loaded file once, auto level re-normalises the knob tweaks on top.
   The state magic matches the plugin ID (`DBLR`), and preset files use
   `.dlpreset` instead of the old AudioPlugin `.apreset`.
 - `SHARED_RESOURCES_SUBPATH` is `DropbearLoader`; the preset root is
-  `Dropbear Loader/Presets` with no legacy fallback.
+  `<dataRoot>/Presets` (default `Documents\Dropbear Loader\Presets`) with no
+  legacy fallback.
 
 ## Threading, staging and latency
 
@@ -631,6 +716,14 @@ effects inside each chain* is free.
   resources; the centred preset group and the standalone settings cog keep
   their existing positions. The left icon group sits between the wordmark and
   the centred selector without overlapping either.
+- Modal popups are siblings on one graphics layer, so `ModalStack` in
+  `UiModal.h` owns their ordering: only the top popup is visible, opening one
+  hides the previous, and hiding the top restores it (close buttons, Escape and
+  direct `Hide()` calls all unwind through `ModalPopupControl::Hide`). Keyboard
+  handling asks the stack for its top popup instead of maintaining a separate
+  z-order list. Callers open nested layers (library details over the library,
+  the IR picker over the pedal board, preset dialogs over the preset browser)
+  without closing their parent first.
 - The full-width main-screen footer sits on a slightly darker 32 px strip. From
   left to right: standalone CPU and latency readouts (Remix processor/timer
   icons), the **OUTPUT MATCH** label and its independent **NAM** / **CAB** /
@@ -721,7 +814,7 @@ src/DropbearLoader/
   UiControls.h                 Umbrella for the UI headers below
   UiStyle.h                    Shared UI palette, text styles and tokens
   UiFont.h                     Shared typography scale (used by editor and pedals)
-  UiModal.h                    Modal popup chrome base and close geometry
+  UiModal.h                    Modal popup chrome base, close geometry and modal stack
   UiEditorControls.h           Editor control widgets and control tag tables
   UiMeterControl.h             Gain meter control and meter colours
   UiStatusControl.h            CPU/latency status readout
@@ -761,6 +854,7 @@ tests/
   test_state.cpp               State format checks
 scripts/setup.ps1              Dependency bootstrap script
 scripts/package-installer.ps1  Inno Setup packaging script
+scripts/package-binaries.ps1   Portable standalone/VST3 zip packaging script
 installer/DropbearLoader.iss   Inno Setup script for the Windows x64 installer
 ```
 CMake target names are `DropbearLoader-app`, `DropbearLoader-vst3` and
@@ -776,8 +870,20 @@ taskbars. `WizardStyle=modern dynamic` makes the installer follow the Windows
 light/dark setting, which requires Inno Setup 6.6 or later. After a Release
 build, `scripts/package-installer.ps1` invokes Inno Setup (6.6+ or 7) and writes
 `build/installer/DropbearLoader-<version>-win-x64-setup.exe`. The installer lets
-the user choose the app folder and the VST3 folder, and its uninstaller can
-optionally delete `%LOCALAPPDATA%\Dropbear Loader` (presets and settings).
+the user choose the app folder and the VST3 folder, and asks for the shared data
+folder (default `Documents\Dropbear Loader`) only when no `settings.json`
+exists yet. The uninstaller can remove settings (preselected) or the whole data
+folder with its presets, models and IRs; it also offers Keep data and Cancel,
+and silent uninstalls remove no user data.
+
+`scripts/package-binaries.ps1` packages the same Release outputs without the
+installer: `DropbearLoader-<version>-win-x64-standalone.zip` (the exe plus
+`LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/`) and
+`DropbearLoader-<version>-win-x64-vst3.zip` (the `DropbearLoader.vst3` bundle at
+the zip root, ready to extract into a VST3 folder), both written to
+`build/packages/`. Pushing a `v*` tag runs `.github/workflows/release.yml`, which
+builds everything and attaches the setup exe and both zips to the GitHub
+release; other runs upload them as workflow artifacts.
 
 The repository URL is
 <https://github.com/Koalatee-Audio/Dropbear-Loader>. The project is released

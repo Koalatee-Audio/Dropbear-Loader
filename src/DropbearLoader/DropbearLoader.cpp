@@ -1,5 +1,6 @@
 #include "DropbearLoader.h"
 #include "DropbearLoaderInternal.h"
+#include "LibrarySession.h"
 #include "AutoLevel.h"
 #include "DspUtils.h"
 #include "EffectChain.h"
@@ -380,7 +381,10 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   mLayoutFunc = [this](IGraphics* pGraphics) {
     // A window/host resize re-runs this layout for the new bounds. Drop the
     // previous control tree first (the deferred resize waits until nothing is
-    // captured) so controls are rebuilt instead of duplicated.
+    // captured) so controls are rebuilt instead of duplicated. The modal stack
+    // holds raw popup pointers, so forget them before the controls are freed.
+    mModalStack.Clear();
+
     if (pGraphics->NControls() > 0)
       pGraphics->RemoveControls(0);
 
@@ -406,6 +410,10 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     UpdateBandUi();
     UpdateGateUi();
     UpdateRoutingUi();
+    // Freshly created controls start at zero. A host resize can rebuild this
+    // tree after the editor opened, so push the current parameter values into
+    // the new controls instead of waiting for the next host change.
+    SendCurrentParamValuesFromDelegate();
     // The rebuild replaced the preset controls; restore their dynamic labels
     // and disabled states on the next idle pass.
     mNeedsPresetUiUpdate.store(true, std::memory_order_release);
@@ -1869,24 +1877,8 @@ bool DropbearLoader::HandleEditorKey(int virtualKey, bool isUp)
   if (isUp)
     return false;
 
-  // Topmost modal first, matching the order the popups are stacked in.
-  const auto tryPopup = [virtualKey](ModalPopupControl* popup) {
-    return popup != nullptr && !popup->IsHidden() && popup->HandleKey(IKeyPress("", virtualKey));
-  };
-
-  if (tryPopup(mFxAddPopup)) return true;
-  if (tryPopup(mFxChainPopup)) return true;
-
-  for (int b = 0; b < kNumBands; b++)
-    if (tryPopup(mNamPopups[b])) return true;
-
-  if (tryPopup(mGatePopup)) return true;
-  if (tryPopup(mRenamePopup)) return true;
-  if (tryPopup(mCreateFolderPopup)) return true;
-  if (tryPopup(mSaveCopyPopup)) return true;
-  if (tryPopup(mPresetPopup)) return true;
-
-  return false;
+  ModalPopupControl* top = mModalStack.Top();
+  return top != nullptr && top->HandleKey(IKeyPress("", virtualKey));
 }
 
 void DropbearLoader::UpdatePopupAvailability()
@@ -1936,6 +1928,10 @@ void DropbearLoader::OnIdle()
 
   // Missing files are reported on the UI thread, one prompt per idle pass.
   FlushFileRecovery();
+
+  // Library imports/rescans finish off-thread; commit and refresh here.
+  PumpLibraryWorker();
+  PollLibrarySearchEntry();
 
   // Slimming and label updates touch the DSP/UI only from the UI thread.
   if (mNeedsSlimUpdate.exchange(false))
@@ -2145,7 +2141,6 @@ void DropbearLoader::LoadFile(int band)
   if (pGraphics == nullptr || band < 0 || band >= kNumBands)
     return;
 
-  WDL_String fileName;
   WDL_String initialDir;
 
   {
@@ -2156,11 +2151,10 @@ void DropbearLoader::LoadFile(int band)
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "nam",
-                           [this, band](const WDL_String& chosenFile, const WDL_String&) {
-                             if (!mShuttingDown.load(std::memory_order_acquire) && chosenFile.GetLength() > 0)
-                               StageFile(band, chosenFile.Get());
-                           });
+  OpenLibraryOrBrowse(true, false, false, "SELECT NAM MODEL", initialDir, [this, band](const char* path) {
+    if (!mShuttingDown.load(std::memory_order_acquire))
+      StageFile(band, path);
+  });
 }
 
 void DropbearLoader::LoadSharedIR(int slot)
@@ -2170,7 +2164,6 @@ void DropbearLoader::LoadSharedIR(int slot)
   if (pGraphics == nullptr || slot < 0 || slot >= kNumIRSlots)
     return;
 
-  WDL_String fileName;
   WDL_String initialDir;
 
   {
@@ -2181,11 +2174,10 @@ void DropbearLoader::LoadSharedIR(int slot)
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "wav",
-                           [this, slot](const WDL_String& chosenFile, const WDL_String&) {
-                             if (!mShuttingDown.load(std::memory_order_acquire) && chosenFile.GetLength() > 0)
-                               StageSharedIR(slot, chosenFile.Get());
-                           });
+  OpenLibraryOrBrowse(false, true, false, "SELECT IR", initialDir, [this, slot](const char* path) {
+    if (!mShuttingDown.load(std::memory_order_acquire))
+      StageSharedIR(slot, path);
+  });
 }
 
 void DropbearLoader::StageFile(int band, const char* path, bool preservePrevious)
@@ -2466,7 +2458,6 @@ void DropbearLoader::LoadReverbIR()
   if (pGraphics == nullptr)
     return;
 
-  WDL_String fileName;
   WDL_String initialDir;
 
   {
@@ -2477,11 +2468,10 @@ void DropbearLoader::LoadReverbIR()
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  pGraphics->PromptForFile(fileName, initialDir, EFileAction::Open, "wav",
-                           [this](const WDL_String& chosenFile, const WDL_String&) {
-                             if (!mShuttingDown.load(std::memory_order_acquire) && chosenFile.GetLength() > 0)
-                               StageReverbIR(chosenFile.Get());
-                           });
+  OpenLibraryOrBrowse(false, true, true, "SELECT REVERB IR", initialDir, [this](const char* path) {
+    if (!mShuttingDown.load(std::memory_order_acquire))
+      StageReverbIR(path);
+  });
 }
 
 int DropbearLoader::ReverbIRFileCount() const
@@ -2641,7 +2631,6 @@ double DropbearLoader::CurrentBpm() const
 
 void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
 {
-  CloseSettingsPopups();
   if (mFxChainPopup == nullptr || mFxBoard == nullptr)
     return;
 
@@ -2674,7 +2663,7 @@ void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
     MakeFxBoardCallbacks(scope, band));
   if (mFxChainGainControl)
     mFxChainGainControl->SetDb(chain.outputGainDb);
-  mFxChainPopup->Hide(false);
+  mModalStack.Open(mFxChainPopup);
   mFxBoard->SetDirty(false);
   UpdateAutoLevelButtonStates();
 }
@@ -2710,26 +2699,7 @@ void DropbearLoader::OpenNamPopup(int band)
   if (!BandHasModel(band))
     return;
 
-  for (int i = 0; i < kNumBands; i++)
-  {
-    if (mNamPopups[i] && i != band)
-      mNamPopups[i]->Hide(true);
-  }
-
-  if (mFxChainPopup)
-    mFxChainPopup->Hide(true);
-
-  if (mFxAddPopup)
-    mFxAddPopup->Hide(true);
-
-  if (mGatePopup)
-    mGatePopup->Hide(true);
-
-  if (mPresetPopup)
-    mPresetPopup->Hide(true);
-
-  if (mNamPopups[band])
-    mNamPopups[band]->Hide(!mNamPopups[band]->IsHidden());
+  mModalStack.Toggle(mNamPopups[band]);
 }
 
 void DropbearLoader::OpenGatePopup()
@@ -2739,37 +2709,7 @@ void DropbearLoader::OpenGatePopup()
   if (GetParam(kGateEnable)->Value() <= 0.5)
     return;
 
-  for (int i = 0; i < kNumBands; i++)
-  {
-    if (mNamPopups[i]) mNamPopups[i]->Hide(true);
-  }
-
-  if (mFxChainPopup)
-    mFxChainPopup->Hide(true);
-
-  if (mFxAddPopup)
-    mFxAddPopup->Hide(true);
-
-  if (mPresetPopup)
-    mPresetPopup->Hide(true);
-
-  if (mGatePopup)
-    mGatePopup->Hide(!mGatePopup->IsHidden());
-}
-
-void DropbearLoader::CloseSettingsPopups()
-{
-  for (int i = 0; i < kNumBands; i++)
-  {
-    if (mNamPopups[i]) mNamPopups[i]->Hide(true);
-  }
-  if (mFxChainPopup) mFxChainPopup->Hide(true);
-  if (mFxAddPopup) mFxAddPopup->Hide(true);
-  if (mGatePopup) mGatePopup->Hide(true);
-  if (mPresetPopup) mPresetPopup->Hide(true);
-  if (mSaveCopyPopup) mSaveCopyPopup->Hide(true);
-  if (mRenamePopup) mRenamePopup->Hide(true);
-  if (mCreateFolderPopup) mCreateFolderPopup->Hide(true);
+  mModalStack.Toggle(mGatePopup);
 }
 
 // Shared by the topology refresh and the file-label refresh: both need the
@@ -2833,7 +2773,7 @@ void DropbearLoader::UpdateBandUi()
     return;
 
   // A topology change can disable a block whose settings layer is open.
-  CloseSettingsPopups();
+  mModalStack.CloseAll();
 
   // Active blocks read LOW/MID/HIGH in SPLIT mode, or CENTER/LEFT/RIGHT in AMP
   // mode. Inactive blocks read DISABLED with a neutral grey header fill.
@@ -3051,7 +2991,8 @@ void DropbearLoader::UpdateFileLabels()
       // The loaded model's filename replaces the prompt inside the button.
       if (auto* pButton = dynamic_cast<ActionButtonControl*>(pGraphics->GetControlWithTag(kLoadTags[b])))
       {
-        pButton->SetLabel(hasModel ? modelPaths[b].get_filepart() : "LOAD NAM MODEL");
+        const std::string display = hasModel ? FileDisplayName(modelPaths[b].Get()) : std::string("LOAD NAM MODEL");
+        pButton->SetLabel(display.c_str());
         pButton->SetColor(hasModel ? kPrimaryAccentColor : kButtonOffColor);
       }
 
@@ -3108,7 +3049,8 @@ void DropbearLoader::UpdateFileLabels()
       {
         if (hasIR)
         {
-          pButton->SetLabel(irPaths[slot].get_filepart());
+          const std::string display = FileDisplayName(irPaths[slot].Get());
+          pButton->SetLabel(display.c_str());
         }
         else
         {
@@ -3173,7 +3115,8 @@ void DropbearLoader::UpdateFileLabels()
 
     if (auto* pButton = dynamic_cast<ActionButtonControl*>(pGraphics->GetControlWithTag(kCtrlReverbLoad)))
     {
-      pButton->SetLabel(hasReverb ? irPaths[kReverbIRSlot].get_filepart() : "ROOM REVERB IR");
+      const std::string display = hasReverb ? FileDisplayName(irPaths[kReverbIRSlot].Get()) : std::string("ROOM REVERB IR");
+      pButton->SetLabel(display.c_str());
       pButton->SetColor(hasReverb ? kPrimaryAccentColor : kButtonOffColor);
     }
 

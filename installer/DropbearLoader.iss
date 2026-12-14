@@ -1,5 +1,5 @@
 ﻿; Dropbear Loader Inno Setup installer (Windows x64)
-; Build with: iscc /DMyAppVersion=0.5.9 installer\DropbearLoader.iss
+; Build with: iscc /DMyAppVersion=0.6.0 installer\DropbearLoader.iss
 
 #ifndef MyAppVersion
 #define MyAppVersion "0.0.0"
@@ -61,7 +61,17 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [Code]
 var
   Vst3DirPage: TInputDirWizardPage;
-  RemoveUserData: Boolean;
+  DataDirPage: TInputDirWizardPage;
+
+  { Uninstall choices, filled in by the custom prompt. }
+  RemoveSettings: Boolean;
+  RemoveDataFolder: Boolean;
+  DataRootPath: String;
+  SettingsFilePath: String;
+  UninstallForm: TSetupForm;
+  SettingsCheckBox: TNewCheckBox;
+  DataFolderCheckBox: TNewCheckBox;
+  WarningLabel: TNewStaticText;
 
 procedure InitializeWizard;
 begin
@@ -75,12 +85,31 @@ begin
     False, '');
   Vst3DirPage.Add('VST3 folder:');
   Vst3DirPage.Values[0] := ExpandConstant('{commoncf64}\VST3');
+
+  { Presets and imported NAM/IR files live together in one user data folder.
+    The app reads it from %LOCALAPPDATA%\Dropbear Loader\settings.json; the
+    library browser can change it later. }
+  DataDirPage := CreateInputDirPage(Vst3DirPage.ID,
+    'Data Location',
+    'Where should Dropbear Loader keep presets and imported files?',
+    'Presets, NAM models and IRs are stored together in this folder.' + #13#10 +
+    'You can change this later from the library browser.',
+    False, '');
+  DataDirPage.Add('Data folder:');
+  DataDirPage.Values[0] := ExpandConstant('{userdocs}\Dropbear Loader');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  { Skip the VST3 folder page when the user is not installing the plugin. }
-  Result := (PageID = Vst3DirPage.ID) and (not WizardIsTaskSelected('installvst3'));
+  if PageID = Vst3DirPage.ID then
+    { Skip the VST3 folder page when the user is not installing the plugin. }
+    Result := not WizardIsTaskSelected('installvst3')
+  else if Assigned(DataDirPage) and (PageID = DataDirPage.ID) then
+    { An existing settings file already decides the data root; the page would
+      be ignored, so do not show it. }
+    Result := FileExists(ExpandConstant('{localappdata}\Dropbear Loader\settings.json'))
+  else
+    Result := False;
 end;
 
 function GetVst3Dir(Param: String): String;
@@ -88,22 +117,253 @@ begin
   Result := Vst3DirPage.Values[0];
 end;
 
+function JsonEscape(const Value: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(Value) do
+  begin
+    if Value[I] = '\' then
+      Result := Result + '\\'
+    else if Value[I] = '"' then
+      Result := Result + '\"'
+    else
+      Result := Result + Value[I];
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  SettingsDir: String;
+  SettingsFile: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    SettingsDir := ExpandConstant('{localappdata}\Dropbear Loader');
+    SettingsFile := SettingsDir + '\settings.json';
+
+    { Keep an existing configuration: it may already point at a moved library. }
+    if not FileExists(SettingsFile) then
+    begin
+      ForceDirectories(SettingsDir);
+      SaveStringToFile(SettingsFile,
+        '{"schemaVersion": 1, "dataRoot": "' + JsonEscape(DataDirPage.Values[0]) +
+        '", "lastImportDir": ""}',
+        False);
+    end;
+  end;
+end;
+
+function JsonUnescape(const Value: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+
+  while I <= Length(Value) do
+  begin
+    if (Value[I] = '\') and (I < Length(Value)) then
+      I := I + 1;
+
+    Result := Result + Value[I];
+    I := I + 1;
+  end;
+end;
+
+{ The app stores the data root in settings.json. Read it with a tiny string
+  parser: Pascal Script has no JSON library, and only dataRoot is needed. }
+function ReadDataRoot(): String;
+var
+  Lines: TArrayOfString;
+  I, P, Quote: Integer;
+  Line, Raw: String;
+begin
+  Result := ExpandConstant('{userdocs}\Dropbear Loader');
+
+  if not FileExists(SettingsFilePath) then
+    Exit;
+
+  if not LoadStringsFromFile(SettingsFilePath, Lines) then
+    Exit;
+
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Lines[I];
+    P := Pos('"dataRoot"', Line);
+
+    if P = 0 then
+      Continue;
+
+    Quote := P + Length('"dataRoot"');
+
+    while (Quote <= Length(Line)) and (Line[Quote] <> '"') do
+      Quote := Quote + 1;
+
+    if Quote > Length(Line) then
+      Exit;
+
+    Quote := Quote + 1;
+    Raw := '';
+
+    while Quote <= Length(Line) do
+    begin
+      if Line[Quote] = '"' then
+        Break;
+
+      if (Line[Quote] = '\') and (Quote < Length(Line)) then
+      begin
+        Quote := Quote + 1;
+        Raw := Raw + '\' + Line[Quote];
+      end
+      else
+        Raw := Raw + Line[Quote];
+
+      Quote := Quote + 1;
+    end;
+
+    Result := JsonUnescape(Raw);
+    Exit;
+  end;
+end;
+
+function MakeUninstallCheckBox(const Caption: String; Top: Integer): TNewCheckBox;
+begin
+  Result := TNewCheckBox.Create(UninstallForm);
+  Result.Parent := UninstallForm;
+  Result.Left := ScaleX(16);
+  Result.Top := ScaleY(Top);
+  Result.Width := ScaleX(608);
+  Result.Height := ScaleY(18);
+  Result.Caption := Caption;
+  Result.Checked := False;
+end;
+
+procedure UpdateUninstallChoices(Sender: TObject);
+begin
+  if not Assigned(WarningLabel) then
+    Exit;
+
+  WarningLabel.Caption := '';
+
+  if DataFolderCheckBox.Checked then
+    WarningLabel.Caption :=
+      'The data folder and everything inside it will be deleted: presets, models and IRs. This cannot be undone.'
+  else if SettingsCheckBox.Checked then
+    WarningLabel.Caption :=
+      'Settings are removed, but the data folder stays: after a reinstall the app will not know where it is.';
+end;
+
 function InitializeUninstall(): Boolean;
+var
+  InfoLabel: TNewStaticText;
+  UninstallButton, KeepButton, CancelButton: TNewButton;
 begin
   Result := True;
-  RemoveUserData := False;
+  RemoveSettings := False;
+  RemoveDataFolder := False;
 
-  { Presets and settings live in %LOCALAPPDATA%\Dropbear Loader and are created
-    by the app at runtime, so Inno Setup does not track them. Offer to remove
-    them explicitly; default to keeping them. }
-  if MsgBox('Also remove Dropbear Loader presets and settings for the current user?' + #13#10 + #13#10 +
-            'This deletes %LOCALAPPDATA%\Dropbear Loader and cannot be undone.',
-            mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-    RemoveUserData := True;
+  { Silent uninstalls keep user data, matching the previous default. }
+  if UninstallSilent then
+    Exit;
+
+  SettingsFilePath := ExpandConstant('{localappdata}\Dropbear Loader\settings.json');
+  DataRootPath := ReadDataRoot();
+
+  UninstallForm := CreateCustomForm(640, 300, True, True);
+  UninstallForm.Caption := 'Uninstall Dropbear Loader';
+
+  InfoLabel := TNewStaticText.Create(UninstallForm);
+  InfoLabel.Parent := UninstallForm;
+  InfoLabel.Left := ScaleX(16);
+  InfoLabel.Top := ScaleY(12);
+  InfoLabel.Width := ScaleX(608);
+  InfoLabel.AutoSize := False;
+  InfoLabel.Caption :=
+    'Dropbear Loader will be uninstalled.' + #13#10 +
+    'Choose whether to also delete user data. Unchecked items are kept.';
+
+  SettingsCheckBox := MakeUninstallCheckBox('Remove settings - ' + SettingsFilePath, 52);
+  SettingsCheckBox.Checked := True;
+  SettingsCheckBox.OnClick := @UpdateUninstallChoices;
+
+  DataFolderCheckBox := MakeUninstallCheckBox(
+    'Remove data folder (presets, models and IRs) - ' + DataRootPath, 80);
+  DataFolderCheckBox.OnClick := @UpdateUninstallChoices;
+
+  WarningLabel := TNewStaticText.Create(UninstallForm);
+  WarningLabel.Parent := UninstallForm;
+  WarningLabel.Left := ScaleX(16);
+  WarningLabel.Top := ScaleY(116);
+  WarningLabel.Width := ScaleX(608);
+  WarningLabel.Height := ScaleY(56);
+  WarningLabel.AutoSize := False;
+  WarningLabel.Caption := '';
+
+  UninstallButton := TNewButton.Create(UninstallForm);
+  UninstallButton.Parent := UninstallForm;
+  UninstallButton.Caption := 'Uninstall';
+  UninstallButton.ModalResult := mrYes;
+  UninstallButton.Default := True;
+  UninstallButton.Left := ScaleX(332);
+  UninstallButton.Top := ScaleY(266);
+  UninstallButton.Width := ScaleX(100);
+  UninstallButton.Height := ScaleY(25);
+
+  KeepButton := TNewButton.Create(UninstallForm);
+  KeepButton.Parent := UninstallForm;
+  KeepButton.Caption := 'Keep data';
+  KeepButton.ModalResult := mrNo;
+  KeepButton.Left := ScaleX(440);
+  KeepButton.Top := ScaleY(266);
+  KeepButton.Width := ScaleX(100);
+  KeepButton.Height := ScaleY(25);
+
+  CancelButton := TNewButton.Create(UninstallForm);
+  CancelButton.Parent := UninstallForm;
+  CancelButton.Caption := 'Cancel';
+  CancelButton.ModalResult := mrCancel;
+  CancelButton.Cancel := True;
+  CancelButton.Left := ScaleX(548);
+  CancelButton.Top := ScaleY(266);
+  CancelButton.Width := ScaleX(76);
+  CancelButton.Height := ScaleY(25);
+
+  case UninstallForm.ShowModal() of
+    mrYes:
+      begin
+        RemoveSettings := SettingsCheckBox.Checked;
+        RemoveDataFolder := DataFolderCheckBox.Checked;
+      end;
+    mrNo:
+      begin
+        { Keep data, but continue the uninstall. }
+      end;
+  else
+    { Cancel or the window close button aborts the uninstall. }
+    Result := False;
+  end;
+
+  SettingsCheckBox := nil;
+  DataFolderCheckBox := nil;
+  WarningLabel := nil;
+  UninstallForm.Free();
+  UninstallForm := nil;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if (CurUninstallStep = usPostUninstall) and RemoveUserData then
-    DelTree(ExpandConstant('{localappdata}\Dropbear Loader'), True, True, True);
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+
+  { The user explicitly confirmed deleting the whole data folder. }
+  if RemoveDataFolder then
+    DelTree(DataRootPath, True, True, True);
+
+  if RemoveSettings then
+  begin
+    DeleteFile(SettingsFilePath);
+    RemoveDir(ExpandConstant('{localappdata}\Dropbear Loader'));
+  end;
 end;

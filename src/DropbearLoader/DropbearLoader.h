@@ -26,7 +26,9 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -38,6 +40,10 @@
 using namespace iplug;
 using namespace igraphics;
 
+// The modal layer relies on the namespaces above to keep its control types
+// unqualified like the rest of the UI headers.
+#include "UiModal.h"
+
 class ActionButtonControl;
 class BpmControl;
 class FooterMatchControl;
@@ -46,6 +52,9 @@ class FxEffectPickerPopupControl;
 class FxPedalBoardControl;
 struct FxBoardCallbacks;
 class FooterSplitMethodControl;
+class LibraryBrowserPopupControl;
+class LibraryIndex;
+class LibrarySession;
 class OutputWidenSplitControl;
 class PresetCreateFolderPopupControl;
 class PresetManagerPopupControl;
@@ -243,7 +252,11 @@ enum ECtrlTags
   // kCtrlPresetRename is the rename dialog's tag, not this button's.
   kCtrlPresetNew,
   kCtrlPresetReset,
-  kCtrlPresetRenameButton
+  kCtrlPresetRenameButton,
+  // Library browser entry point and the popup layers themselves.
+  kCtrlLibraryButton,
+  kCtrlLibraryManager,
+  kCtrlLibraryDetails
 };
 
 class DropbearLoader final : public iplug::Plugin, private AudioBuffers, private EditorControls,
@@ -270,6 +283,10 @@ public:
   int UnserializeState(const IByteChunk& chunk, int startPos) override;
 
 private:
+  // Owns show/hide ordering for every popup: one visible modal at a time,
+  // with the previous one restored when the top closes.
+  ModalStack mModalStack;
+
   static constexpr int kNumBands = Dropbear::kNumBands;
   static constexpr int kNumIRSlots = Dropbear::kNumIRSlots;
   // The third IR path is the final reverb slot, kept in the same state array.
@@ -416,6 +433,69 @@ private:
   void CreatePresetFolder(const std::string& folder);
   void OpenPresetManager();
   void UpdatePresetManagerLists();
+  // User library of imported NAM/IR files. The session owns the index and its
+  // background worker; the popup is the manage-mode browser.
+  void OpenLibrary();
+  /** Opens the browser in pick mode; onSelected receives an absolute path. */
+  void OpenLibraryPicker(bool allowModels,
+                         bool allowIRs,
+                         bool reverbIRsOnly,
+                         const char* title,
+                         std::function<void(const std::string&)> onSelected,
+                         std::function<void()> onBrowse);
+  /**
+   * Opens the library picker and falls back to the native file dialog from
+   * BROWSE FILES. onPath runs with an absolute path that is valid only for the
+   * duration of the call.
+   */
+  void OpenLibraryOrBrowse(bool allowModels,
+                           bool allowIRs,
+                           bool reverbIRsOnly,
+                           const char* title,
+                           const WDL_String& initialDir,
+                           std::function<void(const char*)> onPath);
+  void PumpLibraryWorker();
+  void PollLibrarySearchEntry();
+  void RefreshLibraryUi();
+  void RefreshLibraryItems();
+  void RefreshLibraryProgress();
+  void ImportLibraryFiles(bool reverbIr);
+  void ImportLibraryFolder(bool reverbIr);
+  void ImportLibraryFolderSources(const std::filesystem::path& folder, bool reverbIr);
+  /** Holds chosen sources and opens the tag editor before importing. */
+  void BeginLibraryImport(std::vector<std::filesystem::path> sources, bool reverbIr);
+  void ApplyLibraryImport(const std::string& instrument,
+                          const std::string& modelType,
+                          const std::string& gearType,
+                          const std::string& toneType,
+                          bool reverbIr);
+  void RescanLibrary();
+  void CancelLibraryImport();
+  void ChooseLibraryFolder();
+  void ChooseLibraryFolderAt(const std::filesystem::path& root);
+  void RenameLibraryItem(const std::string& hash, const std::string& displayName);
+  void ToggleLibraryFavourite(const std::string& hash);
+  void OpenLibraryDetails(const std::string& hash);
+  void SaveLibraryDetails(const std::string& hash,
+                          const std::string& instrument,
+                          const std::string& modelType,
+                          const std::string& gear,
+                          const std::string& tone,
+                          const std::string& role);
+  void DeleteLibraryItem(const std::string& hash);
+  /** Confirms and deletes library files whose content exists twice. */
+  void RemoveLibraryDuplicates();
+  /**
+   * Content-hash resolution for preset save/restore. The snapshot is a copy of
+   * the library index so restore can run off the UI thread without touching
+   * the live session.
+   */
+  std::shared_ptr<const LibraryIndex> LibrarySnapshot() const;
+  /** Records the snapshot's root and library.json stamp (caller holds the mutex). */
+  void StampLibrarySnapshot(const std::filesystem::path& root) const;
+  std::string ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const;
+  /** Library display name for a loaded path, or its filename when not in the library. */
+  std::string FileDisplayName(const char* path) const;
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
   bool WriteState(IByteChunk& chunk) const;
   bool SerializePresetState(IByteChunk& chunk, const std::string& folder, const std::string& name) const;
@@ -517,7 +597,6 @@ private:
   double CurrentBpm() const;
   void OpenNamPopup(int band);
   void OpenGatePopup();
-  void CloseSettingsPopups();
   void ApplySlimming();
   bool BandHasModel(int band) const;
   int ModelFileCount(int band) const;
@@ -655,6 +734,19 @@ private:
   std::deque<FileLoadFailure> mFileRecoveryQueue;
   std::optional<FileLoadFailure> mActiveFileRecovery;
 
+  // Lazily created on the first library open. Defined in
+  // DropbearLoaderLibrary.cpp; the out-of-line destructor sees its full type.
+  std::unique_ptr<LibrarySession> mLibrarySession;
 
+  // Path resolution snapshot shared with preset serialization. Mutex-protected
+  // because host state callbacks may not run on the editor thread.
+  mutable std::mutex mLibrarySnapshotMutex;
+  mutable std::shared_ptr<const LibraryIndex> mLibrarySnapshot;
+  // Stamp of the library.json the snapshot was taken from, so external
+  // changes invalidate it without polling the whole file.
+  mutable std::filesystem::path mLibrarySnapshotRoot;
+  mutable std::filesystem::file_time_type mLibrarySnapshotWriteTime{};
+  mutable std::uintmax_t mLibrarySnapshotSize = 0;
+  mutable bool mLibrarySnapshotStampValid = false;
 
 };

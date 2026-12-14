@@ -4,7 +4,10 @@
 #include <array>
 #include <climits>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "IPlugStructs.h"
@@ -40,6 +43,18 @@ constexpr int kNumIRPaths = 3;
 // with trailing data) keep loading while a mismatched build is rejected.
 constexpr int kLayoutTagMagic = 0x4C41594F; // 'LAYO'
 constexpr int kEffectChainCount = 24;
+
+// Optional content-identity section appended after the layout tag: magic,
+// version, payload byte length, then (string path, 32-byte SHA-256) entries.
+// Old builds stop at the layout tag and ignore it, so v3 stays readable in both
+// directions. A malformed section is ignored: the stored paths still work.
+constexpr int kHashSectionMagic = 0x48534148; // 'HASH' by the same convention
+constexpr int kHashSectionVersion = 1;
+constexpr int kContentHashSize = 32;
+
+using ContentHash = std::array<std::uint8_t, kContentHashSize>;
+using PathHash = std::pair<std::string, ContentHash>;
+using PathHashMap = std::vector<PathHash>;
 
 inline bool WriteHeader(iplug::IByteChunk& chunk)
 {
@@ -602,7 +617,8 @@ inline bool WriteState(iplug::IByteChunk& chunk,
                        const double* params,
                        const std::array<std::string, kNumModelPaths>& modelPaths,
                        const std::array<std::string, kNumIRPaths>& irPaths,
-                       const ChainSet& chains)
+                       const ChainSet& chains,
+                       const PathHashMap& pathHashes = {})
 {
   if (!WriteHeader(chunk))
     return false;
@@ -625,6 +641,23 @@ inline bool WriteState(iplug::IByteChunk& chunk,
   if (!WriteInt(chunk, kLayoutTagMagic)) return false;
   if (!WriteInt(chunk, kNumParams)) return false;
   if (!WriteInt(chunk, kEffectChainCount)) return false;
+
+  if (!pathHashes.empty())
+  {
+    iplug::IByteChunk payload;
+
+    for (const auto& entry : pathHashes)
+    {
+      if (!WriteString(payload, entry.first)) return false;
+      if (payload.PutBytes(entry.second.data(), static_cast<int>(entry.second.size())) <= 0) return false;
+    }
+
+    if (!WriteInt(chunk, kHashSectionMagic)) return false;
+    if (!WriteInt(chunk, kHashSectionVersion)) return false;
+    if (!WriteInt(chunk, payload.Size())) return false;
+    if (payload.Size() > 0 && chunk.PutBytes(payload.GetData(), payload.Size()) <= 0) return false;
+  }
+
   return true;
 }
 
@@ -634,7 +667,8 @@ inline int ReadState(iplug::IByteChunk& chunk,
                      double* params,
                      std::array<std::string, kNumModelPaths>& modelPaths,
                      std::array<std::string, kNumIRPaths>& irPaths,
-                     ChainSet& chains)
+                     ChainSet& chains,
+                     PathHashMap* pathHashes = nullptr)
 {
   int pos = startPos;
   int version = 0;
@@ -674,6 +708,58 @@ inline int ReadState(iplug::IByteChunk& chunk,
         if (!ReadInt(chunk, tagPos, taggedParams) || taggedParams != kNumParams) return -1;
         if (!ReadInt(chunk, tagPos, taggedChains) || taggedChains != kEffectChainCount) return -1;
         pos = tagPos;
+      }
+    }
+
+    if (pathHashes != nullptr)
+      pathHashes->clear();
+
+    // Optional content-identity section (see kHashSectionMagic). Ignored when
+    // absent, malformed or from an unknown version: the stored paths still work.
+    const int hashRemaining = chunk.Size() - pos;
+
+    if (hashRemaining >= static_cast<int>(sizeof(int) * 3))
+    {
+      int hashPos = pos;
+      int magic = 0;
+      int sectionVersion = 0;
+      int byteLength = 0;
+
+      if (ReadInt(chunk, hashPos, magic) && magic == kHashSectionMagic &&
+          ReadInt(chunk, hashPos, sectionVersion) && sectionVersion == kHashSectionVersion &&
+          ReadInt(chunk, hashPos, byteLength) && byteLength >= 0 &&
+          byteLength <= chunk.Size() - hashPos)
+      {
+        const int end = hashPos + byteLength;
+        PathHashMap parsed;
+        bool valid = true;
+
+        while (valid && hashPos < end)
+        {
+          std::string path;
+
+          if (!ReadString(chunk, hashPos, path) ||
+              end - hashPos < static_cast<int>(sizeof(ContentHash)))
+          {
+            valid = false;
+            break;
+          }
+
+          ContentHash hash{};
+          std::memcpy(hash.data(), chunk.GetData() + hashPos, hash.size());
+          hashPos += static_cast<int>(hash.size());
+
+          if (!path.empty())
+            parsed.emplace_back(std::move(path), hash);
+        }
+
+        if (valid && hashPos == end)
+        {
+          pos = end;
+
+          if (pathHashes != nullptr)
+            *pathHashes = std::move(parsed);
+        }
       }
     }
 

@@ -362,6 +362,83 @@ void TestStateRejectsUnknownEnumId()
   CHECK(StateFormat::ReadState(chunk, 0, read.data(), readModels, readIRs, readChains) < 0);
 }
 
+void TestStateHashSection()
+{
+  std::array<double, StateFormat::kNumParams> params{};
+  const std::array<std::string, StateFormat::kNumModelPaths> models = {"C:/models/a.nam", "", ""};
+  const std::array<std::string, StateFormat::kNumIRPaths> irs = {"C:/irs/a.wav", "", ""};
+  StateFormat::ChainSet chains;
+
+  StateFormat::ContentHash hash{};
+  for (size_t i = 0; i < hash.size(); i++)
+    hash[i] = static_cast<std::uint8_t>(i);
+
+  StateFormat::PathHashMap hashes;
+  hashes.emplace_back("C:/models/a.nam", hash);
+  hashes.emplace_back("C:/irs/a.wav", hash);
+
+  iplug::IByteChunk chunk;
+  CHECK(StateFormat::WriteState(chunk, params.data(), models, irs, chains, hashes));
+
+  std::array<double, StateFormat::kNumParams> readParams{};
+  std::array<std::string, StateFormat::kNumModelPaths> readModels;
+  std::array<std::string, StateFormat::kNumIRPaths> readIRs;
+  StateFormat::ChainSet readChains;
+  StateFormat::PathHashMap readHashes;
+  CHECK(StateFormat::ReadState(chunk, 0, readParams.data(), readModels, readIRs, readChains, &readHashes) ==
+        chunk.Size());
+  CHECK(readHashes.size() == 2);
+  CHECK(readHashes[0].first == "C:/models/a.nam");
+  CHECK(readHashes[0].second == hash);
+
+  // A chunk without the section still loads and reports no hashes.
+  iplug::IByteChunk plain;
+  CHECK(StateFormat::WriteState(plain, params.data(), models, irs, chains));
+  readHashes.emplace_back("stale", hash);
+  CHECK(StateFormat::ReadState(plain, 0, readParams.data(), readModels, readIRs, readChains, &readHashes) ==
+        plain.Size());
+  CHECK(readHashes.empty());
+
+  // A malformed section is ignored: the stored paths still load.
+  iplug::IByteChunk malformed;
+  CHECK(StateFormat::WriteState(malformed, params.data(), models, irs, chains));
+  CHECK(StateFormat::WriteInt(malformed, StateFormat::kHashSectionMagic));
+  CHECK(StateFormat::WriteInt(malformed, StateFormat::kHashSectionVersion));
+  CHECK(StateFormat::WriteInt(malformed, 999999)); // length past the end
+  CHECK(StateFormat::ReadState(malformed, 0, readParams.data(), readModels, readIRs, readChains, &readHashes) > 0);
+  CHECK(readHashes.empty());
+
+  // An unknown section version is ignored.
+  iplug::IByteChunk future;
+  CHECK(StateFormat::WriteState(future, params.data(), models, irs, chains));
+  CHECK(StateFormat::WriteInt(future, StateFormat::kHashSectionMagic));
+  CHECK(StateFormat::WriteInt(future, StateFormat::kHashSectionVersion + 1));
+  CHECK(StateFormat::WriteInt(future, 0));
+  CHECK(StateFormat::ReadState(future, 0, readParams.data(), readModels, readIRs, readChains, &readHashes) > 0);
+  CHECK(readHashes.empty());
+
+  // A declared length that cuts an entry short is ignored as well.
+  iplug::IByteChunk truncated;
+  CHECK(StateFormat::WriteState(truncated, params.data(), models, irs, chains));
+  iplug::IByteChunk partialPayload;
+  CHECK(StateFormat::WriteString(partialPayload, "C:/models/a.nam"));
+  CHECK(StateFormat::WriteInt(truncated, StateFormat::kHashSectionMagic));
+  CHECK(StateFormat::WriteInt(truncated, StateFormat::kHashSectionVersion));
+  CHECK(StateFormat::WriteInt(truncated, partialPayload.Size()));
+  CHECK(truncated.PutBytes(partialPayload.GetData(), partialPayload.Size()) > 0);
+  CHECK(StateFormat::ReadState(truncated, 0, readParams.data(), readModels, readIRs, readChains,
+                               &readHashes) > 0);
+  CHECK(readHashes.empty());
+
+  // Host trailing data after the section is tolerated.
+  iplug::IByteChunk trailing;
+  CHECK(StateFormat::WriteState(trailing, params.data(), models, irs, chains, hashes));
+  const int hostData = 0x12345678;
+  CHECK(trailing.Put(&hostData) > 0);
+  CHECK(StateFormat::ReadState(trailing, 0, readParams.data(), readModels, readIRs, readChains, &readHashes) > 0);
+  CHECK(readHashes.size() == 2);
+}
+
 } // namespace
 
 void RunStateTests()
@@ -375,5 +452,6 @@ void RunStateTests()
   TestStateRejectsHostilePayloads();
   TestStateLayoutTag();
   TestStateRejectsUnknownEnumId();
+  TestStateHashSection();
 }
 

@@ -26,6 +26,7 @@
 #include "MeterMath.h"
 #include "config.h"
 #include "ModelSweep.h"
+#include "NameUtils.h"
 #include "NoiseGate.h"
 #include "PresetManager.h"
 #include "PresetList.h"
@@ -44,7 +45,7 @@ std::string RepeatedCodePoints(char32_t codePoint, int count)
 {
   std::string result;
   for (int i = 0; i < count; i++)
-    PresetManager::AppendUtf8(result, codePoint);
+    NameUtils::AppendUtf8(result, codePoint);
 
   return result;
 }
@@ -106,7 +107,7 @@ void TestPresetNameSanitizing()
   const std::string tooLong = RepeatedCodePoints(U'\u00E9', static_cast<int>(PresetManager::kMaxNameLength) + 1);
 
   CHECK(maxName.size() == 2 * PresetManager::kMaxNameLength);
-  CHECK(PresetManager::IsValidUtf8(maxName));
+  CHECK(NameUtils::IsValidUtf8(maxName));
   CHECK(PresetManager::IsValidName(maxName));
   CHECK(!PresetManager::IsValidName(tooLong));
 
@@ -143,14 +144,14 @@ void TestPresetNameSanitizing()
   // exactly 255 complete code points, never a split UTF-8 sequence.
   const std::string truncatedName = PresetManager::SanitizeName(tooLong);
   CHECK(truncatedName == maxName);
-  CHECK(PresetManager::IsValidUtf8(truncatedName));
+  CHECK(NameUtils::IsValidUtf8(truncatedName));
   CHECK(PresetManager::IsValidName(truncatedName));
 
   std::string withEmoji = maxName;
-  PresetManager::AppendUtf8(withEmoji, U'\U0001F600');
+  NameUtils::AppendUtf8(withEmoji, U'\U0001F600');
   const std::string truncatedEmoji = PresetManager::SanitizeName(withEmoji);
   CHECK(truncatedEmoji == maxName);
-  CHECK(PresetManager::IsValidUtf8(truncatedEmoji));
+  CHECK(NameUtils::IsValidUtf8(truncatedEmoji));
   CHECK(PresetManager::IsValidName(truncatedEmoji));
 
   CHECK(PresetManager::SanitizeName(truncatedUtf8) == "Amp");

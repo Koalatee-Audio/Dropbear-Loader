@@ -90,6 +90,7 @@ const IColor kPresetSelectedFillColor(255, 52, 72, 96);
 const IColor kPresetDangerFillColor(255, 104, 56, 60);
 const IColor kPresetPrimaryTextColor(255, 242, 244, 248);
 const IColor kPresetSecondaryTextColor(255, 178, 186, 198);
+const IColor kPresetDisabledTextColor(255, 120, 126, 136);
 const IText kPresetCloseIconText(UiFont::kIcon, kPresetPrimaryTextColor, "RemixIcon", EAlign::Center, EVAlign::Middle);
 
 // Footer label/segment spacing. Segment strips stay content-sized so their

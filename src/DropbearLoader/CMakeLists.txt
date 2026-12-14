@@ -57,6 +57,7 @@ iplug_add_plugin(DropbearLoader
     DropbearLoader.cpp
     DropbearLoaderApp.cpp
     DropbearLoaderFx.cpp
+    DropbearLoaderLibrary.cpp
     DropbearLoaderMatch.cpp
     DropbearLoaderAutoLevel.cpp
     DropbearLoaderPresets.cpp
@@ -79,7 +80,14 @@ iplug_add_plugin(DropbearLoader
     FxEffectCatalog.h
     FxNodeParams.h
     FxNodeParams.cpp
+    DataRoot.h
+    LibraryIndex.h
+    LibraryLocation.h
+    LibraryManager.h
+    LibrarySession.h
+    LibraryWorker.h
     MatchConstants.h
+    NameUtils.h
     IconsFontaudio.h
     IconsFontRemix.h
     ModelSweep.h
@@ -90,12 +98,16 @@ iplug_add_plugin(DropbearLoader
     ReverbMix.h
     ReverbNormalizer.h
     ReverbStage.h
+    Sha256.h
+    Sha256.cpp
     StateFormat.h
     ToneEq.h
     UiButtons.h
     UiControls.h
     UiEffectPickerPopup.h
     UiFont.h
+    UiLibraryBrowserPopup.h
+    UiLibraryDetailsPopup.h
     UiListingCache.h
     UiMeterControl.h
     UiModal.h
