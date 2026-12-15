@@ -781,7 +781,7 @@ policy it implements, not to the file that happens to call it.
 | Subsystem | Main files | Responsibility |
 |---|---|---|
 | Plugin shell | `DropbearLoader.h`, `DropbearLoader.cpp`, `DropbearLoaderState.cpp`, `DropbearLoaderApp.cpp` | iPlug2 plugin lifecycle, parameter and control-tag enums, editor entry point, top-level audio path, host/preset state (de)serialization, standalone window chrome and timing hooks |
-| State mixins | `AudioBuffers.h`, `EditorControls.h`, `FxChainController.h`, `MatchController.h`, `PresetController.h`, `LibraryController.h` | State grouped per subsystem: `AudioBuffers` is `mAudio`, the FX/match/preset/library controllers are composed members, and `EditorControls` remains the one inherited mixin |
+| Subsystem state | `AudioBuffers.h`, `EditorControls.h`, `FxChainController.h`, `MatchController.h`, `PresetController.h`, `LibraryController.h` | State grouped per subsystem: `AudioBuffers` is `mAudio`, the FX/match/preset/library controllers are composed members, and `EditorControls` remains the one inherited mixin |
 | DSP | `BandSplitter.h`, `BandCompressor.h`, `NoiseGate.h`, `ToneEq.h`, `ReverbStage.h`, `ReverbMix.h`, `ReverbNormalizer.h`, `DspUtils.h`, `NamProcessor.h`, `ModelSweep.h`, `AutoLevel.h` | Real-time and offline signal processing plus the shared NAM/IR wrapper; no UI, preset or file-storage policy |
 | Effects | `effects/IEffect.h`, `effects/DriveDsp.h`, `effects/*Effect.h` | One header per effect implementing the `IEffect` contract, plus shared drive cores |
 | FX model and pedal board | `EffectChain.h`, `FxEffectCatalog.h`, `FxNodeParams.h/.cpp`, `FxPedalModel.h`, `FxPedalTheme.h`, `FxPedalBoardControl.h`, `FxChainGainControl.h`, `FxHandoff.h` | Chain descriptions and runtime chain containers, knob specs, pedal-board UI, and the lock-free UI-to-audio handoff |
@@ -847,10 +847,10 @@ its direct dependencies instead.
 | `FxPedalModel.h` | Pedal theme, effect catalog, node params and board callbacks | Pedal-board and FX call-site code |
 | `UiPresetPopups.h` | The three preset popup headers | `UiControls.h` and preset call sites |
 
-Enforcement is uneven today: a few component headers (`BpmControl.h`,
-`FxPedalBoardControl.h`, `FxChainGainControl.h`) still include
-`FxPedalModel.h`, and the goal is for component headers to include only their
-direct dependencies.
+Component headers include only their direct dependencies: the former
+`FxPedalModel.h` includers (`BpmControl.h`, `FxPedalBoardControl.h`,
+`FxChainGainControl.h`) now include the specific headers they use, and
+`FxBoardCallbacks.h` holds the board/chain callback interface.
 
 Known compile hubs from the structure review: `effects/IEffect.h`,
 `DspUtils.h`, `UiStyle.h`, `IconsFontRemix.h`, `DropbearLoader.h`,
@@ -882,7 +882,8 @@ src/DropbearLoader/
   DropbearLoaderFx.cpp         FX-chain ownership glue and staged edits
   DropbearLoaderMatch.cpp      Offline model/IR gain matching
   DropbearLoaderAutoLevel.cpp  Per-section auto-level renders
-  DropbearLoaderPresets.cpp    Preset identity, dirty tracking and file management
+  DropbearLoaderPresets.cpp    PresetHost services for PresetController (UI, params, host state)
+  DropbearLoaderLibrary.cpp    LibraryHost services for LibraryController (labels, preset UI, guard)
   DropbearLoaderApp.cpp        Standalone hooks: window chrome, CPU/latency, tempo, UI attach
   DropbearLoaderInternal.h     Param-index tables + small helpers shared by the split TUs
   MatchConstants.h             Offline match block size / gain limits shared across TUs
