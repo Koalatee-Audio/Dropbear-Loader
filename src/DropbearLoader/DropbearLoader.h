@@ -80,7 +80,12 @@ static_assert(kNumParams == StateFormat::kNumParams,
  *   mLibrary  LibraryController   library session and index snapshot
  * Editor controls are still inherited from EditorControls.
  */
-class DropbearLoader final : public iplug::Plugin, private EditorControls, private PresetHost, private LibraryHost
+class DropbearLoader final
+: public iplug::Plugin
+, private EditorControls
+, private PresetHost
+, private LibraryHost
+, private MatchHost
 {
 public:
   DropbearLoader(const InstanceInfo& info);
@@ -151,6 +156,14 @@ private:
   void MarkLabelsDirty() override;
   void MarkPresetUiDirty() override;
   std::shared_ptr<PresetCallbackGuard> PresetGuard() override;
+
+  // MatchHost: the services the match scheduling layer calls back into.
+  // Bodies live in DropbearLoaderMatch.cpp; ParamValue()/MarkLabelsDirty() are
+  // shared with the other hosts.
+  bool ShuttingDown() const override;
+  double SampleRate() const override;
+  void ReportLoadFailure(bool isModel, int index, const std::string& path, const std::string& reason) override;
+  void RunMatchJob(const MatchJob& job) override;
 
 #if defined(APP_API)
   // DSP load measurement. The audio thread accumulates block timings and
@@ -411,9 +424,8 @@ private:
   void CancelModelMatch(int band);
   void RequestIRMatch(int slot, const char* path, bool stereoIR = false, bool applyOnComplete = false);
   void CancelIRMatch(int slot);
-  bool StageMatchedModel(int band, const char* path, double sampleRate, double gain);
-  bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain);
-  void MatchThreadFn();
+  bool StageMatchedModel(int band, const char* path, double sampleRate, double gain) override;
+  bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain) override;
   void RunModelMatch(const MatchJob& job);
   // Restore job: rebuild the FX runtime and reload the restored files on the
   // worker, skipping any target superseded by a newer user load.

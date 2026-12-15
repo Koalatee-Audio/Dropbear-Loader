@@ -103,6 +103,7 @@ iplug_add_plugin(DropbearLoader
     LibraryWorker.h
     MatchConstants.h
     MatchController.h
+    MatchController.cpp
     NameUtils.h
     IconsFontaudio.h
     IconsFontRemix.h

@@ -218,6 +218,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   // state and parameter writes.
   mPreset.Init(*this, mMatch, mFx);
   mLibrary.Init(*this);
+  mMatch.Init(*this);
 
   // Parameter initialization and the first layout are not user edits. The
   // editor opens as "New Preset" with a clean flag.
@@ -427,7 +428,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 
   // Offline matching runs on its own thread so loading a model and sweeping it
   // never blocks the audio callback.
-  mMatch.mMatchThread = std::thread(&DropbearLoader::MatchThreadFn, this);
+  mMatch.mMatchThread = std::thread(&MatchController::MatchThreadFn, &mMatch);
 
   SetPresetBaseline();
   mPreset.mPresetDirtySuppression.store(0);

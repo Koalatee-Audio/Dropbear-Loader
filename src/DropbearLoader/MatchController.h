@@ -125,8 +125,37 @@
     std::array<int, Dropbear::kNumIRFiles> restoreIRCounters{};
   };
 
+/**
+ * Shell services the match scheduling layer needs: sample rate, parameters,
+ * label refresh and the DSP handoff it cannot own (staging, failure recovery,
+ * job execution). Implemented by DropbearLoader so the controller never
+ * includes the plugin header.
+ */
+struct MatchHost
+{
+  virtual ~MatchHost() = default;
+
+  virtual bool ShuttingDown() const = 0;
+  virtual double SampleRate() const = 0;
+  virtual double ParamValue(int index) const = 0;
+  virtual void MarkLabelsDirty() = 0;
+  // Hands a measured model/IR to the audio thread. False means the file could
+  // not be staged.
+  virtual bool StageMatchedModel(int band, const char* path, double sampleRate, double gain) = 0;
+  virtual bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain) = 0;
+  virtual void ReportLoadFailure(bool isModel, int index, const std::string& path,
+                                 const std::string& reason) = 0;
+  // Executes one queued job; the DSP graph it renders through lives in the shell.
+  virtual void RunMatchJob(const MatchJob& job) = 0;
+};
+
 struct MatchController
 {
+  // Wiring, done once by the shell constructor.
+  void Init(MatchHost& host) { mHost = &host; }
+
+  MatchHost* mHost = nullptr;
+
   std::atomic<double> mNamMatchedGain[Dropbear::kNumBands];
   // A load that is waiting for its measurement keeps the old DSP active. The
   // flag stays set through superseding match jobs until the new file is staged.
@@ -191,4 +220,19 @@ struct MatchController
   // Guards the path strings: they are written by loads (which can happen on
   // a state-restore thread) and read by the UI and state serialization.
   mutable std::mutex mPathMutex;
+
+  // --- scheduling layer ---------------------------------------------------
+  // Everything here runs on the UI thread except MatchThreadFn, the worker
+  // loop. Rendering and applying the measured DSP stays with the shell, which
+  // owns the audio graph.
+
+  /** Detects model/IR, lite and gain-match changes and queues the right jobs. */
+  void UpdateMatching();
+  /** Queues a match, keeping the current gain until the measurement completes. */
+  void RequestModelMatch(int band, const char* path, bool lite, bool applyOnComplete);
+  void CancelModelMatch(int band);
+  /** Queues an IR gain-match measurement without resetting the active IR's gain. */
+  void RequestIRMatch(int slot, const char* path, bool stereoIR, bool applyOnComplete);
+  void CancelIRMatch(int slot);
+  void MatchThreadFn();
 };
