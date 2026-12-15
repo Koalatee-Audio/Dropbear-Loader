@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -209,6 +210,90 @@ struct FxChainController
     }
 
     return enabled;
+  }
+
+  // --- edit preparation (UI thread) ---------------------------------------
+
+  /**
+   * Builds the command an edited description needs - prepared runtime chains
+   * for a structural edit, per-path node copies otherwise - and commits it with
+   * the description under one lock. WAV decoding and effect construction stay
+   * on this thread, never in the audio callback.
+   */
+  void ApplyEdit(FxChainScope scope, int band, const EffectChainDescription& edited, bool structural,
+                 double sampleRate)
+  {
+    const int b = std::clamp(band, 0, Dropbear::kNumBands - 1);
+
+    auto command = std::make_unique<FxCommand>();
+    command->scope = scope;
+    command->band = b;
+    command->enabled = edited.enabled;
+    command->outputGainDb = std::clamp(edited.outputGainDb, -24.0, 24.0);
+
+    if (structural)
+    {
+      command->kind = FxCommand::Kind::StructuralEdit;
+      FxChainDetail::IRCache cache;
+
+      for (int p = 0; p < Dropbear::kNumPaths; p++)
+      {
+        command->chains[p].SetDescription(edited);
+        command->chains[p].Reset(sampleRate);
+        FxChainDetail::InstallIRs(command->chains[p], sampleRate, cache);
+      }
+    }
+    else
+    {
+      command->kind = FxCommand::Kind::ParamEdit;
+
+      // One description per path: applying swaps each path's nodes into the
+      // command, so a single shared vector would only reach the first path.
+      for (int p = 0; p < Dropbear::kNumPaths; p++)
+        command->nodes[p] = edited.nodes;
+    }
+
+    Commit(scope, b, edited, std::move(command));
+  }
+
+  /** Folder of the IR loaded in a convolution node, for the file dialog. */
+  std::string ConvolutionIRDirectory(FxChainScope scope, int band, int nodeIndex) const
+  {
+    const EffectChainDescription chain = Description(scope, band);
+
+    if (nodeIndex < 0 || nodeIndex >= static_cast<int>(chain.nodes.size()))
+      return {};
+
+    const auto* rp = std::get_if<ConvolutionReverbParams>(&chain.nodes[static_cast<size_t>(nodeIndex)].params);
+
+    if (rp == nullptr || rp->irPath.empty())
+      return {};
+
+    return std::filesystem::path(rp->irPath).parent_path().string();
+  }
+
+  /**
+   * Builds the edited description for a convolution node pointed at a new IR.
+   * Returns false when the node no longer exists or is not a convolution.
+   */
+  bool BuildConvolutionIREdit(FxChainScope scope, int band, int nodeIndex, const char* path,
+                              EffectChainDescription& edited) const
+  {
+    if (path == nullptr)
+      return false;
+
+    edited = Description(scope, band);
+
+    if (nodeIndex < 0 || nodeIndex >= static_cast<int>(edited.nodes.size()))
+      return false;
+
+    auto* rp = std::get_if<ConvolutionReverbParams>(&edited.nodes[static_cast<size_t>(nodeIndex)].params);
+
+    if (rp == nullptr)
+      return false;
+
+    rp->irPath = path;
+    return true;
   }
 
   // --- runtime graph (audio thread) ---------------------------------------

@@ -36,49 +36,12 @@ FxBoardCallbacks DropbearLoader::MakeFxBoardCallbacks(FxChainScope scope, int ba
   return cb;
 }
 
-void DropbearLoader::CommitFxCommand(FxChainScope scope, int band, const EffectChainDescription& description,
-                                     std::unique_ptr<FxCommand> command)
-{
-  mFx.Commit(scope, band, description, std::move(command));
-}
-
 void DropbearLoader::ApplyFxChainEdit(FxChainScope scope, int band, const EffectChainDescription& edited,
                                       bool structural)
 {
-  // Build everything the audio thread needs on this thread: WAV decoding and
-  // effect construction never happen in the callback.
-  const int b = std::clamp(band, 0, kNumBands - 1);
-  const double sr = mSampleRate.load(std::memory_order_acquire);
-
-  auto command = std::make_unique<FxCommand>();
-  command->scope = scope;
-  command->band = b;
-  command->enabled = edited.enabled;
-  command->outputGainDb = std::clamp(edited.outputGainDb, -24.0, 24.0);
-
-  if (structural)
-  {
-    command->kind = FxCommand::Kind::StructuralEdit;
-    FxChainDetail::IRCache cache;
-
-    for (int p = 0; p < kNumPaths; p++)
-    {
-      command->chains[p].SetDescription(edited);
-      command->chains[p].Reset(sr);
-      FxChainDetail::InstallIRs(command->chains[p], sr, cache);
-    }
-  }
-  else
-  {
-    command->kind = FxCommand::Kind::ParamEdit;
-
-    // One description per path: applying swaps each path's nodes into the
-    // command, so a single shared vector would only reach the first path.
-    for (int p = 0; p < kNumPaths; p++)
-      command->nodes[p] = edited.nodes;
-  }
-
-  CommitFxCommand(scope, b, edited, std::move(command));
+  // The controller builds the command (WAV decoding and effect construction
+  // included); this thread never hands raw work to the audio callback.
+  mFx.ApplyEdit(scope, band, edited, structural, mSampleRate.load(std::memory_order_acquire));
 
   MarkPresetDirty();
   if (mFxBoard) mFxBoard->SetDirty(false);
@@ -122,18 +85,8 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
 
   const int b = std::clamp(band, 0, kNumBands - 1);
   WDL_String initialDir;
-  const EffectChainDescription chain = FxChainFor(scope, b);
-  if (nodeIndex >= 0 && nodeIndex < static_cast<int>(chain.nodes.size()))
-  {
-    if (const auto* rp = std::get_if<ConvolutionReverbParams>(&chain.nodes[static_cast<size_t>(nodeIndex)].params))
-    {
-      if (!rp->irPath.empty())
-      {
-        initialDir.Set(rp->irPath.c_str());
-        initialDir.remove_filepart();
-      }
-    }
-  }
+  const std::string directory = mFx.ConvolutionIRDirectory(scope, b, nodeIndex);
+  initialDir.Set(directory.c_str());
 
   // The plugin owns the result. The board that asked for the dialog may be
   // destroyed by an editor rebuild while the modal dialog is open, so nothing
@@ -142,15 +95,11 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
     if (path == nullptr || mShuttingDown.load(std::memory_order_acquire))
       return;
 
-    EffectChainDescription edited = FxChainFor(scope, b);
-    if (nodeIndex < 0 || nodeIndex >= static_cast<int>(edited.nodes.size()))
+    EffectChainDescription edited;
+
+    if (!mFx.BuildConvolutionIREdit(scope, b, nodeIndex, path, edited))
       return;
 
-    auto* rp = std::get_if<ConvolutionReverbParams>(&edited.nodes[static_cast<size_t>(nodeIndex)].params);
-    if (rp == nullptr)
-      return;
-
-    rp->irPath = path;
     ApplyFxChainEdit(scope, b, edited, true);
     mFx.mNeedsFxBoardRebind.store(true, std::memory_order_release);
   };

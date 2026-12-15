@@ -386,11 +386,6 @@ private:
   void ApplyFxCommands();
   void DrainFxTrash();
   bool ToggleFxChainEnabled(FxChainScope scope, int band);
-  // Producer side: stores the new UI description and hands the matching
-  // command to the audio thread under one lock, so description and command
-  // order always agree.
-  void CommitFxCommand(FxChainScope scope, int band, const EffectChainDescription& description,
-                       std::unique_ptr<FxCommand> command);
   // Rebuilds a full runtime set from mFx.mFxDescriptions (with IRs) and stages it.
   void RebuildFxRuntimeFromDescriptions();
   void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex);
