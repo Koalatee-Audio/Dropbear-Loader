@@ -217,6 +217,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   // state for its dirty snapshot and calls back into this shell for UI, host
   // state and parameter writes.
   mPreset.Init(*this, mMatch, mFx);
+  mLibrary.Init(*this);
 
   // Parameter initialization and the first layout are not user edits. The
   // editor opens as "New Preset" with a clean flag.

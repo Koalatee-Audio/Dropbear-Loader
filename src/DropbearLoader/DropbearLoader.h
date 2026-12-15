@@ -80,7 +80,7 @@ static_assert(kNumParams == StateFormat::kNumParams,
  *   mLibrary  LibraryController   library session and index snapshot
  * Editor controls are still inherited from EditorControls.
  */
-class DropbearLoader final : public iplug::Plugin, private EditorControls, private PresetHost
+class DropbearLoader final : public iplug::Plugin, private EditorControls, private PresetHost, private LibraryHost
 {
 public:
   DropbearLoader(const InstanceInfo& info);
@@ -145,6 +145,12 @@ private:
   void AfterStateRestore() override;
   void SyncParamsFromUI() override;
   void RefreshFxButtons() override;
+
+  // LibraryHost: the services LibraryController calls back into. Bodies live
+  // in DropbearLoaderLibrary.cpp; Ui()/ReportError() are shared with PresetHost.
+  void MarkLabelsDirty() override;
+  void MarkPresetUiDirty() override;
+  std::shared_ptr<PresetCallbackGuard> PresetGuard() override;
 
 #if defined(APP_API)
   // DSP load measurement. The audio thread accumulates block timings and
@@ -263,16 +269,9 @@ private:
   void CreatePresetFolder(const std::string& folder);
   void OpenPresetManager();
   void UpdatePresetManagerLists();
-  // User library of imported NAM/IR files. The session owns the index and its
-  // background worker; the popup is the manage-mode browser.
+  // User library forwarders: LibraryController owns the session, the index
+  // snapshot, the flows and the library UI.
   void OpenLibrary();
-  /** Opens the browser in pick mode; onSelected receives an absolute path. */
-  void OpenLibraryPicker(bool allowModels,
-                         bool allowIRs,
-                         bool reverbIRsOnly,
-                         const char* title,
-                         std::function<void(const std::string&)> onSelected,
-                         std::function<void()> onBrowse);
   /**
    * Opens the library picker and falls back to the native file dialog from
    * BROWSE FILES. onPath runs with an absolute path that is valid only for the
@@ -286,14 +285,8 @@ private:
                            std::function<void(const char*)> onPath);
   void PumpLibraryWorker();
   void PollLibrarySearchEntry();
-  void RefreshLibraryUi();
-  void RefreshLibraryItems();
-  void RefreshLibraryProgress();
   void ImportLibraryFiles(bool reverbIr);
   void ImportLibraryFolder(bool reverbIr);
-  void ImportLibraryFolderSources(const std::filesystem::path& folder, bool reverbIr);
-  /** Holds chosen sources and opens the tag editor before importing. */
-  void BeginLibraryImport(std::vector<std::filesystem::path> sources, bool reverbIr);
   void ApplyLibraryImport(const std::string& instrument,
                           const std::string& modelType,
                           const std::string& gearType,
@@ -302,7 +295,6 @@ private:
   void RescanLibrary();
   void CancelLibraryImport();
   void ChooseLibraryFolder();
-  void ChooseLibraryFolderAt(const std::filesystem::path& root);
   void RenameLibraryItem(const std::string& hash, const std::string& displayName);
   void ToggleLibraryFavourite(const std::string& hash);
   void OpenLibraryDetails(const std::string& hash);

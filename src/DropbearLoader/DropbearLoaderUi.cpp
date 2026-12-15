@@ -1209,8 +1209,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       actions.onDelete = [this](const std::string& hash) { DeleteLibraryItem(hash); };
       actions.onRemoveDuplicates = [this]() { RemoveLibraryDuplicates(); };
 
-      mLibraryPopup = new LibraryBrowserPopupControl(rects.bounds, panel, std::move(actions));
-      attachModal(mLibraryPopup, kCtrlLibraryManager);
+      mLibrary.mLibraryPopup = new LibraryBrowserPopupControl(rects.bounds, panel, std::move(actions));
+      attachModal(mLibrary.mLibraryPopup, kCtrlLibraryManager);
     }
 
     // Item details editor: attached after the browser so it draws above it.
@@ -1227,8 +1227,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         ApplyLibraryImport(values.instrument, values.modelType, values.gear, values.tone, reverbIr);
       };
 
-      mLibraryDetailsPopup = new LibraryDetailsPopupControl(rects.bounds, panel, std::move(actions));
-      attachModal(mLibraryDetailsPopup, kCtrlLibraryDetails);
+      mLibrary.mLibraryDetailsPopup = new LibraryDetailsPopupControl(rects.bounds, panel, std::move(actions));
+      attachModal(mLibrary.mLibraryDetailsPopup, kCtrlLibraryDetails);
     }
 
     {

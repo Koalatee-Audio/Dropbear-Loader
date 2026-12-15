@@ -28,8 +28,6 @@ class BpmControl;
 class FxChainGainControl;
 class FxEffectPickerPopupControl;
 class FxPedalBoardControl;
-class LibraryBrowserPopupControl;
-class LibraryDetailsPopupControl;
 class OutputWidenSplitControl;
 class SettingsPopupControl;
 class SplitButtonControl;
@@ -97,13 +95,5 @@ struct EditorControls
   iplug::igraphics::IControl* mReverbLowPassControl = nullptr;
   iplug::igraphics::IControl* mReverbHighPassControl = nullptr;
   OutputWidenSplitControl* mOutputWidenControl = nullptr;
-  LibraryBrowserPopupControl* mLibraryPopup = nullptr;
-  LibraryDetailsPopupControl* mLibraryDetailsPopup = nullptr;
-  // Sources chosen in the file dialog while the import-tags popup is open.
-  std::vector<std::filesystem::path> mPendingLibraryImport;
-  // UI-only: the library popup shows live progress only across a busy edge.
-  bool mLibraryWasBusy = false;
-  // Throttles progress-only refreshes while an import/rescan runs.
-  std::chrono::steady_clock::time_point mLibraryProgressStamp{};
 };
 
