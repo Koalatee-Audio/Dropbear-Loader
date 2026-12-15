@@ -272,32 +272,32 @@ void DropbearLoader::BuildHeader(IGraphics* pGraphics, const EditorRects& rects)
     const IRECT presetRename(presetReset.R + 3.f, iconTop, presetReset.R + 3.f + iconSize, iconBottom);
     const IRECT presetDelete(presetRename.R + 3.f, iconTop, presetRename.R + 3.f + iconSize, iconBottom);
 
-    auto* pPresetNew = new PresetIconButtonControl(presetNew, [this](IControl*) { StartNewPreset(); },
+    auto* pPresetNew = new PresetIconButtonControl(presetNew, [this](IControl*) { mPreset.StartNewPreset(); },
                                                     PresetIcon::NewPreset);
     pPresetNew->SetTooltip("New: reset to defaults and start an unnamed preset");
     pGraphics->AttachControl(pPresetNew, kCtrlPresetNew);
 
-    auto* pPresetSave = new PresetIconButtonControl(presetSave, [this](IControl*) { SaveCurrentPreset(); },
+    auto* pPresetSave = new PresetIconButtonControl(presetSave, [this](IControl*) { mPreset.SaveCurrentPreset(); },
                                                      PresetIcon::Save);
     pPresetSave->SetTooltip("Save: overwrite the loaded preset, or name a new one");
     pGraphics->AttachControl(pPresetSave, kCtrlPresetSave);
 
-    auto* pPresetCopy = new PresetIconButtonControl(presetCopy, [this](IControl*) { OpenSaveCopyPopup(false); },
+    auto* pPresetCopy = new PresetIconButtonControl(presetCopy, [this](IControl*) { mPreset.OpenSaveCopyPopup(false); },
                                                      PresetIcon::Copy);
     pPresetCopy->SetTooltip("Save as: store the current settings under a new name or folder, then switch to it");
     pGraphics->AttachControl(pPresetCopy, kCtrlPresetCopy);
 
-    auto* pPresetReset = new PresetIconButtonControl(presetReset, [this](IControl*) { ResetCurrentPreset(); },
+    auto* pPresetReset = new PresetIconButtonControl(presetReset, [this](IControl*) { mPreset.ResetCurrentPreset(); },
                                                       PresetIcon::Reset);
     pPresetReset->SetTooltip("Reset: discard unsaved changes and reload the saved preset");
     pGraphics->AttachControl(pPresetReset, kCtrlPresetReset);
 
-    auto* pPresetRename = new PresetIconButtonControl(presetRename, [this](IControl*) { RenameCurrentPreset(); },
+    auto* pPresetRename = new PresetIconButtonControl(presetRename, [this](IControl*) { mPreset.RenameCurrentPreset(); },
                                                        PresetIcon::Rename);
     pPresetRename->SetTooltip("Rename the loaded preset");
     pGraphics->AttachControl(pPresetRename, kCtrlPresetRenameButton);
 
-    auto* pPresetDelete = new PresetIconButtonControl(presetDelete, [this](IControl*) { DeleteCurrentPreset(); },
+    auto* pPresetDelete = new PresetIconButtonControl(presetDelete, [this](IControl*) { mPreset.DeleteCurrentPreset(); },
                                                        PresetIcon::Trash);
     pPresetDelete->SetTooltip("Delete the loaded preset");
     pGraphics->AttachControl(pPresetDelete, kCtrlPresetDelete);
@@ -306,7 +306,7 @@ void DropbearLoader::BuildHeader(IGraphics* pGraphics, const EditorRects& rects)
     // view, not a preset operation, so it gets its own gutter.
     const IRECT libraryButton(presetDelete.R + 10.f, iconTop, presetDelete.R + 10.f + 78.f, iconBottom);
     auto* pLibrary = new ActionButtonControl(
-      libraryButton, [this](IControl*) { OpenLibrary(); }, "LIBRARY", kPresetButtonOffColor,
+      libraryButton, [this](IControl*) { mLibrary.OpenLibrary(); }, "LIBRARY", kPresetButtonOffColor,
       IText(UiFont::kFlag, kPresetPrimaryTextColor, nullptr, EAlign::Center));
     pLibrary->SetTooltip("Browse and manage imported NAM models and IRs");
     pGraphics->AttachControl(pLibrary, kCtrlLibraryButton);
@@ -317,8 +317,8 @@ void DropbearLoader::BuildHeader(IGraphics* pGraphics, const EditorRects& rects)
     AttachStandaloneSettingsButton(pGraphics, appSettings);
 
     mPreset.mPresetNavControl =
-      new PresetNavControl(presetNav, [this](IControl*) { StepPreset(-1); }, [this](IControl*) { OpenPresetManager(); },
-                           [this](IControl*) { StepPreset(1); },
+      new PresetNavControl(presetNav, [this](IControl*) { mPreset.StepPreset(-1); }, [this](IControl*) { mPreset.OpenPresetManager(); },
+                           [this](IControl*) { mPreset.StepPreset(1); },
                            IText(UiFont::kLabel, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle),
                            kArrowText.WithSize(UiFont::kArrowCompact));
     mPreset.mPresetNavControl->SetTooltip("Previous / preset name / next. Click the name to browse and load a preset.");
@@ -516,7 +516,7 @@ void DropbearLoader::BuildBandPanels(IGraphics* pGraphics, const EditorRects& re
     auto* pGPre = new SplitButtonControl(
       preFxRect, -1, "PRE FX", kPostFilterColor, kButtonOffColor, kFlagText, kRemixIconText,
       [this](IControl*) {
-        if (!FxChainFor(FxChainScope::GlobalPre, 0).enabled) return;
+        if (!mFx.Description(FxChainScope::GlobalPre, 0).enabled) return;
         OpenGlobalPreFxPopup();
       },
       [this](IControl* ctrl) {
@@ -531,7 +531,7 @@ void DropbearLoader::BuildBandPanels(IGraphics* pGraphics, const EditorRects& re
     auto* pGPost = new SplitButtonControl(
       postFxRect, -1, "POST FX", kCompColor, kButtonOffColor, kFlagText, kRemixIconText,
       [this](IControl*) {
-        if (!FxChainFor(FxChainScope::GlobalPost, 0).enabled) return;
+        if (!mFx.Description(FxChainScope::GlobalPost, 0).enabled) return;
         OpenGlobalPostFxPopup();
       },
       [this](IControl* ctrl) {
@@ -657,7 +657,7 @@ void DropbearLoader::BuildBandPanels(IGraphics* pGraphics, const EditorRects& re
         IRECT(flagColumn.L, preTop, flagColumn.R, preTop + flagHeight), -1,
         "PRE FX", kPostFilterColor, kButtonOffColor, fxLabelText, fxIconText,
         [this, b](IControl*) {
-          if (!FxChainFor(FxChainScope::BlockPre, b).enabled) return;
+          if (!mFx.Description(FxChainScope::BlockPre, b).enabled) return;
           OpenBlockPreFxPopup(b);
         },
         [this, b](IControl* ctrl) {
@@ -672,7 +672,7 @@ void DropbearLoader::BuildBandPanels(IGraphics* pGraphics, const EditorRects& re
         IRECT(flagColumn.L, postTop, flagColumn.R, postTop + flagHeight), -1,
         "POST FX", kCompColor, kButtonOffColor, fxLabelText, fxIconText,
         [this, b](IControl* ctrl) {
-          if (!FxChainFor(FxChainScope::BlockPost, b).enabled) return;
+          if (!mFx.Description(FxChainScope::BlockPost, b).enabled) return;
           OpenBlockPostFxPopup(b);
         },
         [this, b](IControl* ctrl) {
@@ -1056,7 +1056,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       const bool editable = BpmIsEditable();
       mBpmControl = new BpmControl(bpmRect, editable,
         [this]() { return CurrentBpm(); },
-        [this](double bpm) { SetParameterValue(kBpm, bpm); },
+        [this](double bpm) { mPreset.SetParameterValue(kBpm, bpm); },
         IText(UiFont::kFlag, EAlign::Center, kFlagText.mFGColor));
       mBpmControl->SetTooltip(editable ? "Metronome: click the value to type a tempo (20-300 BPM); "
                                          "future time-based effects read it"
@@ -1113,7 +1113,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
           mPreset.mPresetBrowserFolder = folder;
         }
 
-        UpdatePresetManagerLists();
+        mPreset.UpdatePresetManagerLists();
       };
 
       // Clicking a row loads it directly. Each row carries its own folder, so
@@ -1127,28 +1127,28 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
           browserFolder = mPreset.mPresetBrowserFolder;
         }
 
-        RequestPresetChange([this, folder, name, browserFolder]() {
-          LoadPreset(folder, name);
+        mPreset.RequestPresetChange([this, folder, name, browserFolder]() {
+          mPreset.LoadPreset(folder, name);
 
           {
             std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
             mPreset.mPresetBrowserFolder = browserFolder;
           }
 
-          UpdatePresetManagerLists();
+          mPreset.UpdatePresetManagerLists();
         });
       };
 
-      actions.onNewFolder = [this]() { OpenCreateFolderPopup(); };
+      actions.onNewFolder = [this]() { mPreset.OpenCreateFolderPopup(); };
 
-      actions.onRenameFolder = [this](const std::string& folder) { OpenFolderRenamePopup(folder); };
+      actions.onRenameFolder = [this](const std::string& folder) { mPreset.OpenFolderRenamePopup(folder); };
 
       actions.onRenamePreset = [this](const std::string& folder, const std::string& name) {
-        OpenPresetRenamePopup(folder, name);
+        mPreset.OpenPresetRenamePopup(folder, name);
       };
 
       actions.onDeletePreset = [this](const std::string& folder, const std::string& name) {
-        ConfirmDeletePreset(folder, name);
+        mPreset.ConfirmDeletePreset(folder, name);
       };
 
       actions.onDeleteFolder = [this](const std::string& folder) {
@@ -1181,13 +1181,13 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
         pGraphics->ShowMessageBox(message.c_str(), "Delete folder", kMB_YESNO,
                                   [this, guard, folder](EMsgBoxResult result) {
                                     if (result == kYES)
-                                      guard->Invoke([this, folder]() { DeletePresetFolder(folder); });
+                                      guard->Invoke([this, folder]() { mPreset.DeletePresetFolder(folder); });
                                   });
       };
 
       mPreset.mPresetPopup = new PresetManagerPopupControl(rects.bounds, panel, std::move(actions));
       attachModal(mPreset.mPresetPopup, kCtrlPresetManager);
-      UpdatePresetManagerLists();
+      mPreset.UpdatePresetManagerLists();
     }
 
     // Library manager: same modal layer family as the preset browser. It can
@@ -1196,18 +1196,18 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
       const IRECT panel = rects.bounds.GetPadded(-24.f);
 
       LibraryBrowserPopupControl::Actions actions;
-      actions.onImportFiles = [this](bool reverbIr) { ImportLibraryFiles(reverbIr); };
-      actions.onImportFolder = [this](bool reverbIr) { ImportLibraryFolder(reverbIr); };
-      actions.onRescan = [this]() { RescanLibrary(); };
-      actions.onCancelImport = [this]() { CancelLibraryImport(); };
-      actions.onChooseRoot = [this]() { ChooseLibraryFolder(); };
+      actions.onImportFiles = [this](bool reverbIr) { mLibrary.ImportLibraryFiles(reverbIr); };
+      actions.onImportFolder = [this](bool reverbIr) { mLibrary.ImportLibraryFolder(reverbIr); };
+      actions.onRescan = [this]() { mLibrary.RescanLibrary(); };
+      actions.onCancelImport = [this]() { mLibrary.CancelLibraryImport(); };
+      actions.onChooseRoot = [this]() { mLibrary.ChooseLibraryFolder(); };
       actions.onRename = [this](const std::string& hash, const std::string& name) {
-        RenameLibraryItem(hash, name);
+        mLibrary.RenameLibraryItem(hash, name);
       };
-      actions.onFavourite = [this](const std::string& hash) { ToggleLibraryFavourite(hash); };
-      actions.onDetails = [this](const std::string& hash) { OpenLibraryDetails(hash); };
-      actions.onDelete = [this](const std::string& hash) { DeleteLibraryItem(hash); };
-      actions.onRemoveDuplicates = [this]() { RemoveLibraryDuplicates(); };
+      actions.onFavourite = [this](const std::string& hash) { mLibrary.ToggleLibraryFavourite(hash); };
+      actions.onDetails = [this](const std::string& hash) { mLibrary.OpenLibraryDetails(hash); };
+      actions.onDelete = [this](const std::string& hash) { mLibrary.DeleteLibraryItem(hash); };
+      actions.onRemoveDuplicates = [this]() { mLibrary.RemoveLibraryDuplicates(); };
 
       mLibrary.mLibraryPopup = new LibraryBrowserPopupControl(rects.bounds, panel, std::move(actions));
       attachModal(mLibrary.mLibraryPopup, kCtrlLibraryManager);
@@ -1220,11 +1220,11 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
       LibraryDetailsPopupControl::Actions actions;
       actions.onSave = [this](const std::string& hash, const LibraryDetailsPopupControl::Values& values) {
-        SaveLibraryDetails(hash, values.instrument, values.modelType, values.gear, values.tone, values.role);
+        mLibrary.SaveLibraryDetails(hash, values.instrument, values.modelType, values.gear, values.tone, values.role);
       };
 
       actions.onImport = [this](const LibraryDetailsPopupControl::Values& values, bool reverbIr) {
-        ApplyLibraryImport(values.instrument, values.modelType, values.gear, values.tone, reverbIr);
+        mLibrary.ApplyLibraryImport(values.instrument, values.modelType, values.gear, values.tone, reverbIr);
       };
 
       mLibrary.mLibraryDetailsPopup = new LibraryDetailsPopupControl(rects.bounds, panel, std::move(actions));
@@ -1247,12 +1247,12 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
           pGraphics->ShowMessageBox(message.c_str(), "Save preset", kMB_YESNO,
                                     [this, guard, folder, name](EMsgBoxResult result) {
                                       if (result == kYES)
-                                        guard->Invoke([this, folder, name]() { SavePreset(folder, name); });
+                                        guard->Invoke([this, folder, name]() { mPreset.SavePreset(folder, name); });
                                     });
           return;
         }
 
-        SavePreset(folder, name);
+        mPreset.SavePreset(folder, name);
       };
 
       actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
@@ -1271,9 +1271,9 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
                                 const std::string& oldName,
                                 const std::string& newName) {
         if (target == PresetRenamePopupControl::Target::Folder)
-          RenamePresetFolder(oldName, newName);
+          mPreset.RenamePresetFolder(oldName, newName);
         else
-          RenamePreset(folder, oldName, newName);
+          mPreset.RenamePreset(folder, oldName, newName);
       };
 
       actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
@@ -1287,7 +1287,7 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
       PresetCreateFolderPopupControl::Actions actions;
 
-      actions.onCreate = [this](const std::string& folder) { CreatePresetFolder(folder); };
+      actions.onCreate = [this](const std::string& folder) { mPreset.CreatePresetFolder(folder); };
 
       actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 

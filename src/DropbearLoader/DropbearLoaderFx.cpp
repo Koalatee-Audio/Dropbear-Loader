@@ -16,11 +16,6 @@
 
 
 
-EffectChainDescription DropbearLoader::FxChainFor(FxChainScope scope, int band) const
-{
-  return mFx.Description(scope, band);
-}
-
 FxBoardCallbacks DropbearLoader::MakeFxBoardCallbacks(FxChainScope scope, int band)
 {
   FxBoardCallbacks cb;
@@ -43,14 +38,14 @@ void DropbearLoader::ApplyFxChainEdit(FxChainScope scope, int band, const Effect
   // included); this thread never hands raw work to the audio callback.
   mFx.ApplyEdit(scope, band, edited, structural, mSampleRate.load(std::memory_order_acquire));
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
   if (mFxBoard) mFxBoard->SetDirty(false);
 }
 
 bool DropbearLoader::ToggleFxChainEnabled(FxChainScope scope, int band)
 {
   const bool enabled = mFx.ToggleEnabled(scope, band);
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
   return enabled;
 }
 
@@ -58,23 +53,13 @@ void DropbearLoader::SetFxChainOutputGain(FxChainScope scope, int band, double d
 {
   // Prefer the board's UI-owned description when the popup shows this chain.
   const bool matchesPopup = mFxBoard && scope == mFxChainScope && band == mFxChainBand;
-  EffectChainDescription edited = matchesPopup ? mFxBoard->View() : FxChainFor(scope, band);
+  EffectChainDescription edited = matchesPopup ? mFxBoard->View() : mFx.Description(scope, band);
   edited.outputGainDb = std::clamp(std::round(db * 10.0) / 10.0, -24.0, 24.0);
   ApplyFxChainEdit(scope, band, edited, false);
   if (matchesPopup)
     mFxBoard->SetOutputGain(edited.outputGainDb);
   if (mFxChainGainControl)
     mFxChainGainControl->SetDb(edited.outputGainDb);
-}
-
-void DropbearLoader::ApplyFxCommands()
-{
-  mFx.ApplyCommands();
-}
-
-void DropbearLoader::DrainFxTrash()
-{
-  mFx.DrainTrash();
 }
 
 void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex)
@@ -104,19 +89,6 @@ void DropbearLoader::ChooseConvolutionIR(FxChainScope scope, int band, int nodeI
     mFx.mNeedsFxBoardRebind.store(true, std::memory_order_release);
   };
 
-  OpenLibraryOrBrowse(false, true, true, "SELECT IR", initialDir, applyPath);
+  mLibrary.OpenLibraryOrBrowse(false, true, true, "SELECT IR", initialDir, applyPath);
 }
 
-void DropbearLoader::RefreshConvolutionIRs()
-{
-  // The runtime was reset on the audio thread (routing change) and lost its
-  // decoded IRs. Rebuild the whole runtime from the UI descriptions, with IRs,
-  // and hand it over; the audio thread swaps it in. Never touch the live
-  // effects from here.
-  RebuildFxRuntimeFromDescriptions();
-}
-
-void DropbearLoader::RebuildFxRuntimeFromDescriptions()
-{
-  mFx.RebuildFromDescriptions(mSampleRate.load(std::memory_order_acquire));
-}

@@ -430,7 +430,7 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   // never blocks the audio callback.
   mMatch.mMatchThread = std::thread(&MatchController::MatchThreadFn, &mMatch);
 
-  SetPresetBaseline();
+  mPreset.SetPresetBaseline();
   mPreset.mPresetDirtySuppression.store(0);
 }
 
@@ -467,7 +467,7 @@ DropbearLoader::~DropbearLoader()
     delete mFx.mFxTrashPending;
     mFx.mFxTrashPending = next;
   }
-  DrainFxTrash();
+  mFx.DrainTrash();
 
   DestroyStandaloneChrome();
 }
@@ -513,10 +513,10 @@ void DropbearLoader::ApplyAmpMixDefaultsIfNeeded()
 
   const DspUtils::AmpIRMixDefaults defaults = DspUtils::DefaultAmpIRMix(ampCount + 1);
 
-  SetParameterValue(kIRMixLeft, defaults.left);
-  SetParameterValue(kIRMixRight, defaults.right);
-  SetParameterValue(kIRMixCenter, defaults.center);
-  SetParameterValue(kAmpMixInitialized, 1.0);
+  mPreset.SetParameterValue(kIRMixLeft, defaults.left);
+  mPreset.SetParameterValue(kIRMixRight, defaults.right);
+  mPreset.SetParameterValue(kIRMixCenter, defaults.center);
+  mPreset.SetParameterValue(kAmpMixInitialized, 1.0);
 
   mApplyingAmpMixDefaults = false;
   mNeedsLabelUpdate.store(true);
@@ -1179,7 +1179,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
 {
   // FX commands first: they may swap runtime chains, and tempo should reach
   // the chain that will actually run this block.
-  ApplyFxCommands();
+  mFx.ApplyCommands();
   PublishBlockTempo();
 
   const int nChansIn = std::max(NInChansConnected(), 0);
@@ -1906,7 +1906,7 @@ void DropbearLoader::OnIdle()
 
   // Retired DSP is destroyed here, on the message thread, never in the audio
   // callback. Commands that could not fit in the ring are retried too.
-  DrainFxTrash();
+  mFx.DrainTrash();
   mFx.mFxCommands.FlushOverflow();
 
   for (int b = 0; b < kNumBands; b++)
@@ -1926,7 +1926,7 @@ void DropbearLoader::OnIdle()
 
   // Detect model/IR, lite and gain-match switch changes and queue offline
   // matching.
-  UpdateMatching();
+  mMatch.UpdateMatching();
 
   // Apply finished auto-level measurements before the label refresh below
   // restores their buttons in the same idle pass.
@@ -1936,8 +1936,8 @@ void DropbearLoader::OnIdle()
   FlushFileRecovery();
 
   // Library imports/rescans finish off-thread; commit and refresh here.
-  PumpLibraryWorker();
-  PollLibrarySearchEntry();
+  mLibrary.PumpLibraryWorker();
+  mLibrary.PollLibrarySearchEntry();
 
   // Slimming and label updates touch the DSP/UI only from the UI thread.
   if (mNeedsSlimUpdate.exchange(false))
@@ -1947,7 +1947,7 @@ void DropbearLoader::OnIdle()
     UpdateFileLabels();
 
   if (mPreset.mNeedsPresetUiUpdate.exchange(false))
-    RefreshPresetUi();
+    mPreset.RefreshPresetUi();
 
   const int splitMode = std::clamp(static_cast<int>(std::lround(GetParam(kSplitMode)->Value())), 0, 2);
   const int ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5 ? 1 : 0;
@@ -1980,7 +1980,7 @@ void DropbearLoader::OnIdle()
 
   if (mBpmControl) mBpmControl->Tick();
   if (mFx.mNeedsConvolutionIRRefresh.exchange(false, std::memory_order_acq_rel))
-    RefreshConvolutionIRs();
+    mFx.RebuildFromDescriptions(mSampleRate.load(std::memory_order_acquire));
   UpdatePopupAvailability();
   UpdateHostLatency();
 
@@ -2017,7 +2017,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
   // parameters is not treated as an edit. A startup reset changes no values,
   // so it must not raise the optimistic dirty flag either.
   if (valueChanged)
-    MarkPresetDirty();
+    mPreset.MarkPresetDirty();
 
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
@@ -2051,7 +2051,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
       if (!outputStereo)
       {
         mOutputLockedByAmpMode = true;
-        SetParameterValue(kOutputStereoMode, 1.0);
+        mPreset.SetParameterValue(kOutputStereoMode, 1.0);
       }
     }
     else if (mOutputLockedByAmpMode)
@@ -2059,7 +2059,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
       mOutputLockedByAmpMode = false;
 
       if (!inputStereo && outputStereo)
-        SetParameterValue(kOutputStereoMode, 0.0);
+        mPreset.SetParameterValue(kOutputStereoMode, 0.0);
     }
 
     mNeedsRoutingReset.store(true, std::memory_order_release);
@@ -2077,7 +2077,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
     // that touch flip kAmpMixInitialized would make a fresh "New Preset" look
     // modified and trigger the discard prompt on the first preset selection.
     if (valueChanged && ampMode && !mApplyingAmpMixDefaults)
-      SetParameterValue(kAmpMixInitialized, 1.0);
+      mPreset.SetParameterValue(kAmpMixInitialized, 1.0);
   }
   else if (paramIdx == kInputStereoMode)
   {
@@ -2092,7 +2092,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
         if (!ampForcedStereo)
           mOutputLockedByInputStereo = true;
 
-        SetParameterValue(kOutputStereoMode, 1.0);
+        mPreset.SetParameterValue(kOutputStereoMode, 1.0);
       }
     }
     else if (mOutputLockedByInputStereo)
@@ -2100,7 +2100,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
       mOutputLockedByInputStereo = false;
 
       if (outputStereo && !ampForcedStereo)
-        SetParameterValue(kOutputStereoMode, 0.0);
+        mPreset.SetParameterValue(kOutputStereoMode, 0.0);
     }
 
     mNeedsRoutingReset.store(true, std::memory_order_release);
@@ -2111,7 +2111,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
 
     if ((ampForcedStereo || inputStereo) && !outputStereo)
     {
-      SetParameterValue(kOutputStereoMode, 1.0);
+      mPreset.SetParameterValue(kOutputStereoMode, 1.0);
       return;
     }
 
@@ -2157,7 +2157,7 @@ void DropbearLoader::LoadFile(int band)
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryOrBrowse(true, false, false, "SELECT NAM MODEL", initialDir, [this, band](const char* path) {
+  mLibrary.OpenLibraryOrBrowse(true, false, false, "SELECT NAM MODEL", initialDir, [this, band](const char* path) {
     if (!mShuttingDown.load(std::memory_order_acquire))
       StageFile(band, path);
   });
@@ -2180,7 +2180,7 @@ void DropbearLoader::LoadSharedIR(int slot)
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryOrBrowse(false, true, false, "SELECT IR", initialDir, [this, slot](const char* path) {
+  mLibrary.OpenLibraryOrBrowse(false, true, false, "SELECT IR", initialDir, [this, slot](const char* path) {
     if (!mShuttingDown.load(std::memory_order_acquire))
       StageSharedIR(slot, path);
   });
@@ -2191,11 +2191,11 @@ void DropbearLoader::StageFile(int band, const char* path, bool preservePrevious
   if (band < 0 || band >= kNumBands || path == nullptr)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
   // Stop any measurement still running for the previous file. Its result is no
   // longer valid and must not swap that file back in after this load.
-  CancelModelMatch(band);
+  mMatch.CancelModelMatch(band);
 
   // A deferred load keeps the previous DSP audible. Remember its path/counter
   // so a failure can put them back instead of advertising the failed file.
@@ -2352,9 +2352,9 @@ void DropbearLoader::StageSharedIR(int slot, const char* path, bool preservePrev
   if (slot < 0 || slot >= kNumIRSlots || path == nullptr)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelIRMatch(slot);
+  mMatch.CancelIRMatch(slot);
 
   // As with models, a deferred IR load leaves the old IR playing until the
   // measurement finishes, so keep its identity for failure recovery.
@@ -2413,9 +2413,9 @@ void DropbearLoader::ClearModel(int band)
   if (band < 0 || band >= kNumBands)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelModelMatch(band);
+  mMatch.CancelModelMatch(band);
 
   for (int side = 0; side < kNumPaths; side++)
     mBands[band][side].ClearModel();
@@ -2438,9 +2438,9 @@ void DropbearLoader::ClearSharedIR(int slot)
   if (slot < 0 || slot >= kNumIRSlots)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelIRMatch(slot);
+  mMatch.CancelIRMatch(slot);
 
   for (int side = 0; side < kNumPaths; side++)
     mSharedIRChains[slot][side].ClearIR();
@@ -2474,7 +2474,7 @@ void DropbearLoader::LoadReverbIR()
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryOrBrowse(false, true, true, "SELECT REVERB IR", initialDir, [this](const char* path) {
+  mLibrary.OpenLibraryOrBrowse(false, true, true, "SELECT REVERB IR", initialDir, [this](const char* path) {
     if (!mShuttingDown.load(std::memory_order_acquire))
       StageReverbIR(path);
   });
@@ -2517,9 +2517,9 @@ void DropbearLoader::StageReverbIR(const char* path, bool preservePrevious)
   if (path == nullptr)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelIRMatch(kReverbIRSlot);
+  mMatch.CancelIRMatch(kReverbIRSlot);
 
   if (!preservePrevious && !mMatch.mPendingIRApply[kReverbIRSlot].load(std::memory_order_acquire))
   {
@@ -2554,9 +2554,9 @@ void DropbearLoader::StageReverbIR(const char* path, bool preservePrevious)
 
 void DropbearLoader::ClearReverbIR()
 {
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelIRMatch(kReverbIRSlot);
+  mMatch.CancelIRMatch(kReverbIRSlot);
 
   for (int side = 0; side < kNumPaths; side++)
     mReverbIRChains[side].ClearIR();
@@ -2580,7 +2580,7 @@ void DropbearLoader::RunRestore(const MatchJob& job)
 {
   // Build the restored FX runtime off the host's state-restore thread and hand
   // it to the audio thread. Retries internally if the description mirror moved.
-  RebuildFxRuntimeFromDescriptions();
+  mFx.RebuildFromDescriptions(mSampleRate.load(std::memory_order_acquire));
 
   // The restore's own loads must not mark the freshly restored preset dirty.
   const PresetController::PresetDirtySuppression suppress(mPreset);
@@ -2663,7 +2663,7 @@ void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
   mFxChainPopup->SetTitleLeftInset(12.f);
   mFxChainScope = scope;
   mFxChainBand = std::clamp(band, 0, kNumBands - 1);
-  const EffectChainDescription chain = FxChainFor(scope, band);
+  const EffectChainDescription chain = mFx.Description(scope, band);
   mFxBoard->SetContext(
     chain,
     MakeFxBoardCallbacks(scope, band));

@@ -51,33 +51,6 @@ void DropbearLoader::RunMatchJob(const MatchJob& job)
   }
 }
 
-// --- Forwarders --------------------------------------------------------------
-
-void DropbearLoader::UpdateMatching()
-{
-  mMatch.UpdateMatching();
-}
-
-void DropbearLoader::RequestModelMatch(int band, const char* path, bool lite, bool applyOnComplete)
-{
-  mMatch.RequestModelMatch(band, path, lite, applyOnComplete);
-}
-
-void DropbearLoader::CancelModelMatch(int band)
-{
-  mMatch.CancelModelMatch(band);
-}
-
-void DropbearLoader::RequestIRMatch(int slot, const char* path, bool stereoIR, bool applyOnComplete)
-{
-  mMatch.RequestIRMatch(slot, path, stereoIR, applyOnComplete);
-}
-
-void DropbearLoader::CancelIRMatch(int slot)
-{
-  mMatch.CancelIRMatch(slot);
-}
-
 // --- DSP handoff and matching renders ---------------------------------------
 
 /**

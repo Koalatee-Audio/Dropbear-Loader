@@ -1259,12 +1259,12 @@ void DropbearLoader::FlushAutoLevelResults()
     // SetParameterValue skips no-op writes; only real moves mark the preset.
     if (std::fabs(GetParam(paramIdx)->Value() - valueDb) >= 1e-9)
     {
-      SetParameterValue(paramIdx, valueDb);
+      mPreset.SetParameterValue(paramIdx, valueDb);
       // SetParameterValue only informs the host, so the bound knob and its
       // value readout would keep drawing the old value. Push the new value
       // into every control tied to the parameter.
       SendParameterValueFromDelegate(paramIdx, valueDb, false);
-      MarkPresetDirty();
+      mPreset.MarkPresetDirty();
     }
   }
 }

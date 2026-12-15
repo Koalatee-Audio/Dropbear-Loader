@@ -211,10 +211,10 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
 
   mOutputLockedByAmpMode = DspUtils::EnforceAmpModeRoutingInvariant(ampMode, ampCount, outputStereo);
   if (mOutputLockedByAmpMode)
-    SetParameterValue(kOutputStereoMode, 1.0);
+    mPreset.SetParameterValue(kOutputStereoMode, 1.0);
   mOutputLockedByInputStereo = DspUtils::EnforceStereoRoutingInvariant(inputStereo, outputStereo);
   if (mOutputLockedByInputStereo)
-    SetParameterValue(kOutputStereoMode, 1.0);
+    mPreset.SetParameterValue(kOutputStereoMode, 1.0);
   ApplyAmpMixDefaultsIfNeeded();
 
   OnParamReset(kPresetRecall);
@@ -242,7 +242,7 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
     mPreset.mPresetBrowserFolder.clear();
   }
 
-  SetPresetBaseline();
+  mPreset.SetPresetBaseline();
   mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 
   return endPos;

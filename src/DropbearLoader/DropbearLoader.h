@@ -18,12 +18,10 @@
 #include "MatchController.h"
 #include "NamProcessor.h"
 #include "NoiseGate.h"
-#include "PresetList.h"
 #include "PresetController.h"
 #include "ReverbStage.h"
 #include "StateFormat.h"
 #include "ToneEq.h"
-#include "UiListingCache.h"
 #include "UiModal.h"
 
 #include <array>
@@ -45,25 +43,11 @@ using namespace iplug;
 using namespace igraphics;
 
 class ActionButtonControl;
-class BpmControl;
 class FooterMatchControl;
-class FxChainGainControl;
-class FxEffectPickerPopupControl;
-class FxPedalBoardControl;
-struct FxBoardCallbacks;
 class FooterSplitMethodControl;
-class LibraryBrowserPopupControl;
-class LibraryIndex;
-class LibrarySession;
 class OutputWidenSplitControl;
-class PresetCreateFolderPopupControl;
-class PresetManagerPopupControl;
-class PresetNavControl;
-class PresetRenamePopupControl;
-class PresetSaveCopyPopupControl;
-class SettingsPopupControl;
-class SplitButtonControl;
 class StatusIconsControl;
+struct FxBoardCallbacks;
 
 const int kNumPresets = 1;
 
@@ -247,79 +231,6 @@ private:
   void FlushFileRecovery();
 
 
-  // Preset forwarders: PresetController owns the identity, dirty tracking,
-  // files and preset UI. Only callers outside that subsystem keep a shell
-  // method; F5 removes them once call sites use mPreset directly.
-  void SetPresetBaseline();
-  void MarkPresetDirty();
-  /** Writes a parameter and informs the host/UI without re-entrant routing loops. */
-  void SetParameterValue(int paramIdx, double value);
-  void RefreshPresetUi();
-  void RequestPresetChange(std::function<void()> action);
-  void StepPreset(int direction);
-  void LoadPreset(const std::string& folder, const std::string& name);
-  /** Writes the current settings under folder/name and makes that preset active. */
-  void SavePreset(const std::string& folder, const std::string& name);
-  /** Renames one preset file without changing its saved settings or folder. */
-  void RenamePreset(const std::string& folder, const std::string& oldName, const std::string& requestedName);
-  /** Renames a folder and rewrites each contained preset's stored folder. */
-  void RenamePresetFolder(const std::string& oldFolder, const std::string& requestedFolder);
-  void SaveCurrentPreset();
-  /** Factory-fresh, unnamed preset; asks before discarding unsaved changes. */
-  void StartNewPreset();
-  /** Reloads the loaded preset's file, discarding unsaved edits after confirmation. */
-  void ResetCurrentPreset();
-  /** Opens the rename dialog for the loaded preset. */
-  void RenameCurrentPreset();
-  /** newPreset=true starts with an empty name; false is Save As with a suggested name. */
-  void OpenSaveCopyPopup(bool newPreset);
-  void OpenPresetRenamePopup(const std::string& folder, const std::string& name);
-  void OpenFolderRenamePopup(const std::string& folder);
-  void OpenCreateFolderPopup();
-  void ConfirmDeletePreset(const std::string& folder, const std::string& name);
-  void DeleteCurrentPreset();
-  void DeletePresetFolder(const std::string& folder);
-  void CreatePresetFolder(const std::string& folder);
-  void OpenPresetManager();
-  void UpdatePresetManagerLists();
-  // User library forwarders: LibraryController owns the session, the index
-  // snapshot, the flows and the library UI.
-  void OpenLibrary();
-  /**
-   * Opens the library picker and falls back to the native file dialog from
-   * BROWSE FILES. onPath runs with an absolute path that is valid only for the
-   * duration of the call.
-   */
-  void OpenLibraryOrBrowse(bool allowModels,
-                           bool allowIRs,
-                           bool reverbIRsOnly,
-                           const char* title,
-                           const WDL_String& initialDir,
-                           std::function<void(const char*)> onPath);
-  void PumpLibraryWorker();
-  void PollLibrarySearchEntry();
-  void ImportLibraryFiles(bool reverbIr);
-  void ImportLibraryFolder(bool reverbIr);
-  void ApplyLibraryImport(const std::string& instrument,
-                          const std::string& modelType,
-                          const std::string& gearType,
-                          const std::string& toneType,
-                          bool reverbIr);
-  void RescanLibrary();
-  void CancelLibraryImport();
-  void ChooseLibraryFolder();
-  void RenameLibraryItem(const std::string& hash, const std::string& displayName);
-  void ToggleLibraryFavourite(const std::string& hash);
-  void OpenLibraryDetails(const std::string& hash);
-  void SaveLibraryDetails(const std::string& hash,
-                          const std::string& instrument,
-                          const std::string& modelType,
-                          const std::string& gear,
-                          const std::string& tone,
-                          const std::string& role);
-  void DeleteLibraryItem(const std::string& hash);
-  /** Confirms and deletes library files whose content exists twice. */
-  void RemoveLibraryDuplicates();
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
   bool WriteState(IByteChunk& chunk) const;
   void UpdateFileLabels();
@@ -391,18 +302,10 @@ private:
   void OpenGlobalPostFxPopup();
   void OpenFxChainPopup(FxChainScope scope, int band);
   FxBoardCallbacks MakeFxBoardCallbacks(FxChainScope scope, int band);
-  EffectChainDescription FxChainFor(FxChainScope scope, int band) const;
   void ApplyFxChainEdit(FxChainScope scope, int band, const EffectChainDescription& edited, bool structural);
   void SetFxChainOutputGain(FxChainScope scope, int band, double db);
-  // Audio thread: applies queued commands and retires the old DSP. The trash
-  // is destroyed on the UI thread.
-  void ApplyFxCommands();
-  void DrainFxTrash();
   bool ToggleFxChainEnabled(FxChainScope scope, int band);
-  // Rebuilds a full runtime set from mFx.mFxDescriptions (with IRs) and stages it.
-  void RebuildFxRuntimeFromDescriptions();
   void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex);
-  void RefreshConvolutionIRs();
   double CurrentBpm() const;
   void OpenNamPopup(int band);
   void OpenGatePopup();
@@ -413,17 +316,9 @@ private:
   int ReverbIRFileCount() const;
   // Directory listings with a short TTL, shared by every UI caller.
   std::vector<WDL_String> CachedFilesWithExt(const char* path, const char* extension) const;
-  std::vector<std::string> CachedListPresets(const std::string& folder) const;
-  std::vector<std::string> CachedListFolders() const;
-  std::vector<PresetItem> CachedListAllPresets() const;
   double CurrentSampleRate() const;
   void UpdateHostLatency();
 
-  void UpdateMatching();
-  void RequestModelMatch(int band, const char* path, bool lite, bool applyOnComplete = false);
-  void CancelModelMatch(int band);
-  void RequestIRMatch(int slot, const char* path, bool stereoIR = false, bool applyOnComplete = false);
-  void CancelIRMatch(int slot);
   bool StageMatchedModel(int band, const char* path, double sampleRate, double gain) override;
   bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain) override;
   void RunModelMatch(const MatchJob& job);
