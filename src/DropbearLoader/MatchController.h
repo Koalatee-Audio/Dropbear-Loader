@@ -143,6 +143,9 @@ struct MatchHost
   // not be staged.
   virtual bool StageMatchedModel(int band, const char* path, double sampleRate, double gain) = 0;
   virtual bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain) = 0;
+  // Applies a measured gain to the already active DSP (no file swap).
+  virtual void ApplyModelMatchGain(int band, double gain) = 0;
+  virtual void ApplyIRMatchGain(int slot, double gain) = 0;
   virtual void ReportLoadFailure(bool isModel, int index, const std::string& path,
                                  const std::string& reason) = 0;
   // Executes one queued job; the DSP graph it renders through lives in the shell.
@@ -235,4 +238,15 @@ struct MatchController
   void RequestIRMatch(int slot, const char* path, bool stereoIR, bool applyOnComplete);
   void CancelIRMatch(int slot);
   void MatchThreadFn();
+
+  /** Puts the previous path/counter back after a failed deferred load. */
+  void RestoreFileTarget(bool isModel, int index, const std::string& path, int counter);
+
+  // --- measured renders ---------------------------------------------------
+  // These use private chains and only reach the shell to stage a file or apply
+  // a gain, so they live with the job queue. Auto-level and restore still run
+  // in the shell because they render through the whole audio graph.
+  void RunModelMatch(const MatchJob& job);
+  void RunIRMatch(const MatchJob& job);
+  void RunReverbMatch(const MatchJob& job);
 };

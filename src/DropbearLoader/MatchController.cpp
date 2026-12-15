@@ -1,14 +1,23 @@
-// Match scheduling: change detection, job requests and the worker loop. The
-// measured DSP renders and their application stay in the shell (it owns the
-// audio graph), so the worker hands each job back through MatchHost.
+// Match scheduling: change detection, job requests, the worker loop and the
+// model/IR gain renders. Auto-level and state-restore renders stay in the shell
+// (they run through the whole audio graph), so the worker hands those jobs back
+// through MatchHost.
 
 #include "MatchController.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "DspRouting.h"
+#include "IPlugUtilities.h"
+#include "MatchConstants.h"
+#include "NamProcessor.h"
 #include "ParamIds.h"
+#include "ReverbNormalizer.h"
+#include "SweepGain.h"
 
 void MatchController::UpdateMatching()
 {
@@ -242,7 +251,7 @@ void MatchController::MatchThreadFn()
     {
       // Skip jobs that a newer load has already superseded.
       if (job.generation == mIRMatchGeneration[job.irSlot].load())
-        mHost->RunMatchJob(job);
+        RunIRMatch(job);
     }
     else if (job.kind == MatchKind::Restore)
     {
@@ -254,7 +263,319 @@ void MatchController::MatchThreadFn()
     {
       // Skip jobs that a newer load has already superseded.
       if (job.generation == mMatchGeneration[job.band].load())
-        mHost->RunMatchJob(job);
+        RunModelMatch(job);
     }
   }
+}
+
+void MatchController::RestoreFileTarget(bool isModel, int index, const std::string& path, int counter)
+{
+  std::lock_guard<std::mutex> lock(mPathMutex);
+
+  if (isModel)
+  {
+    if (index < 0 || index >= Dropbear::kNumBands)
+      return;
+
+    mModelPaths[index].Set(path.c_str());
+    mModelLoadCounter[index] = counter;
+  }
+  else
+  {
+    if (index < 0 || index >= Dropbear::kNumIRFiles)
+      return;
+
+    mSharedIRPaths[index].Set(path.c_str());
+    mIRLoadCounter[index] = counter;
+  }
+
+  mHost->MarkLabelsDirty();
+}
+
+/**
+ * Loads a private copy of the model and measures its gain with the training
+ * sweep at the same level the audio path feeds the model. Runs entirely on the
+ * matching thread, so the audio callback keeps using the loaded model.
+ */
+void MatchController::RunModelMatch(const MatchJob& job)
+{
+  const int band = job.band;
+
+  if (band < 0 || band >= Dropbear::kNumBands || mHost->ShuttingDown())
+    return;
+
+  const auto fail = [this, &job, band](const std::string& reason = std::string()) {
+    if (job.generation != mMatchGeneration[band].load())
+      return;
+
+    mMatchFailed[band].store(true);
+    mMatchPending[band].store(false);
+    mPendingModelApply[band].store(false, std::memory_order_release);
+    mHost->MarkLabelsDirty();
+
+    // The old model may still be audible. Put its path/counter back before
+    // reporting so arrows and labels do not point at the failed file.
+    RestoreFileTarget(true, band, job.previousPath, job.previousCounter);
+
+    if (!reason.empty())
+      mHost->ReportLoadFailure(true, band, job.path, reason);
+  };
+
+  NamChain chain;
+  std::string error;
+
+  if (!chain.StageModel(job.path.c_str(), job.sampleRate, kMatchBlockSize, error))
+  {
+    fail(error);
+    return;
+  }
+
+  chain.ApplyStaging();
+  chain.SetSlimmableSize(job.lite ? 0.0 : 1.0);
+  // Reset() allocates the processing buffers used by ProcessModel(). The audio
+  // thread does this in OnReset(), but this private chain needs it too.
+  chain.Reset(job.sampleRate, kMatchBlockSize);
+
+  double matchedGain = 0.0;
+  const auto isCancelled = [this, band, &job]() {
+    return mHost->ShuttingDown() || job.generation != mMatchGeneration[band].load();
+  };
+
+  const SweepGain::Status sweepStatus = SweepGain::Measure(
+    job.sampleRate, kMatchBlockSize, kMatchMaxGainDb,
+    [&chain](iplug::sample* buffer, int frames) { chain.ProcessModel(buffer, frames); }, isCancelled, matchedGain);
+
+  if (sweepStatus == SweepGain::Status::Interrupted)
+    return;
+
+  if (sweepStatus == SweepGain::Status::Invalid)
+  {
+    fail("The NAM gain sweep could not be measured");
+    return;
+  }
+
+  // Re-check: a newer load may have arrived while the sweep was running.
+  if (job.generation != mMatchGeneration[band].load())
+    return;
+
+  if (job.applyOnComplete && mPendingModelApply[band].load(std::memory_order_acquire))
+  {
+    if (!mHost->StageMatchedModel(band, job.path.c_str(), job.sampleRate, matchedGain))
+    {
+      fail("The measured NAM model could not be staged");
+      return;
+    }
+
+    mPendingModelApply[band].store(false, std::memory_order_release);
+  }
+  else
+  {
+    // No DSP swap: this is a re-measure of an already active model, so only
+    // the gain changes. The smoother ramps it to avoid a zipper transition.
+    mHost->ApplyModelMatchGain(band, matchedGain);
+  }
+
+  mMatchPending[band].store(false);
+  mMatchFailed[band].store(false);
+  mHost->MarkLabelsDirty();
+}
+
+/**
+ * Loads a private copy of a cabinet IR and measures the gain that makes its
+ * output level match its input, using the same training sweep. The final reverb
+ * uses its own loudness-based measurement instead.
+ */
+void MatchController::RunIRMatch(const MatchJob& job)
+{
+  const int slot = job.irSlot;
+
+  if (slot == Dropbear::kReverbIRSlot)
+  {
+    RunReverbMatch(job);
+    return;
+  }
+
+  if (slot < 0 || slot >= Dropbear::kNumIRFiles || mHost->ShuttingDown())
+    return;
+
+  const auto fail = [this, &job, slot](const std::string& reason = std::string()) {
+    if (job.generation != mIRMatchGeneration[slot].load())
+      return;
+
+    mIRMatchFailed[slot].store(true);
+    mIRMatchPending[slot].store(false);
+    mPendingIRApply[slot].store(false, std::memory_order_release);
+    mHost->MarkLabelsDirty();
+
+    RestoreFileTarget(false, slot, job.previousPath, job.previousCounter);
+
+    if (!reason.empty())
+      mHost->ReportLoadFailure(false, slot, job.path, reason);
+  };
+
+  NamChain chain;
+  std::string error;
+
+  if (!chain.StageIR(job.path.c_str(), job.sampleRate, kMatchBlockSize, error, job.stereoIR))
+  {
+    fail(error);
+    return;
+  }
+
+  chain.ApplyStaging();
+  // Reset() allocates the processing buffers used by ProcessIRToStereoSum().
+  chain.Reset(job.sampleRate, kMatchBlockSize);
+
+  double matchedGain = 0.0;
+  const auto isCancelled = [this, slot, &job]() {
+    return mHost->ShuttingDown() || job.generation != mIRMatchGeneration[slot].load();
+  };
+
+  // A stereo IR's two outputs are summed for the measurement, so the combined
+  // stereo tail is normalised rather than one channel being over-emphasised.
+  const SweepGain::Status status = SweepGain::Measure(
+    job.sampleRate, kMatchBlockSize, kMatchMaxGainDb,
+    [&chain](iplug::sample* buffer, int frames) { chain.ProcessIRToStereoSum(buffer, frames); }, isCancelled,
+    matchedGain);
+
+  if (status == SweepGain::Status::Interrupted)
+    return;
+
+  if (status == SweepGain::Status::Invalid)
+  {
+    fail("The IR gain sweep could not be measured");
+    return;
+  }
+
+  // Re-check: a newer load may have arrived while the sweep was running.
+  if (job.generation != mIRMatchGeneration[slot].load())
+    return;
+
+  if (job.applyOnComplete && mPendingIRApply[slot].load(std::memory_order_acquire))
+  {
+    if (!mHost->StageMatchedIR(slot, job.path.c_str(), job.sampleRate, matchedGain))
+    {
+      fail("The measured IR could not be staged");
+      return;
+    }
+
+    mPendingIRApply[slot].store(false, std::memory_order_release);
+  }
+  else
+  {
+    // Re-measure of an already active cabinet IR: only the gain changes.
+    mHost->ApplyIRMatchGain(slot, matchedGain);
+  }
+
+  mIRMatchPending[slot].store(false);
+  mIRMatchFailed[slot].store(false);
+  mHost->MarkLabelsDirty();
+}
+
+/**
+ * Measures the final reverb IR with a calibrated loudness reference. This runs
+ * on the matching thread even when REVERB MATCH is off, so the flag only gates
+ * application of the stored gain.
+ */
+void MatchController::RunReverbMatch(const MatchJob& job)
+{
+  constexpr int slot = Dropbear::kReverbIRSlot;
+
+  if (job.irSlot != slot || mHost->ShuttingDown())
+    return;
+
+  const auto fail = [this, &job](const std::string& reason = std::string()) {
+    if (job.generation != mIRMatchGeneration[slot].load())
+      return;
+
+    mIRMatchFailed[slot].store(true);
+    mIRMatchPending[slot].store(false);
+    mPendingIRApply[slot].store(false, std::memory_order_release);
+    mHost->MarkLabelsDirty();
+    RestoreFileTarget(false, slot, job.previousPath, job.previousCounter);
+
+    if (!reason.empty())
+      mHost->ReportLoadFailure(false, slot, job.path, reason);
+  };
+
+  // One independent convolution state per input channel, matching the audio
+  // path. A mono IR processes each output separately; a stereo IR forms the
+  // same true-stereo 2x2 matrix and sums corresponding outputs.
+  NamChain chains[2];
+  std::string error;
+
+  for (int pass = 0; pass < 2; pass++)
+  {
+    if (!chains[pass].StageIR(job.path.c_str(), job.sampleRate, kMatchBlockSize, error, true))
+    {
+      fail(error);
+      return;
+    }
+
+    chains[pass].ApplyStaging();
+    chains[pass].Reset(job.sampleRate, kMatchBlockSize);
+  }
+
+  const auto isCancelled = [this, &job]() {
+    return mHost->ShuttingDown() || job.generation != mIRMatchGeneration[slot].load();
+  };
+
+  std::vector<iplug::sample> pass0L(static_cast<std::size_t>(kMatchBlockSize));
+  std::vector<iplug::sample> pass0R(static_cast<std::size_t>(kMatchBlockSize));
+  std::vector<iplug::sample> pass1L(static_cast<std::size_t>(kMatchBlockSize));
+  std::vector<iplug::sample> pass1R(static_cast<std::size_t>(kMatchBlockSize));
+  const bool stereoIR = job.stereoIR;
+
+  const auto processBlock = [&](const iplug::sample* inputL, const iplug::sample* inputR, iplug::sample* outL,
+                                iplug::sample* outR, int frames) {
+    if (frames <= 0 || frames > kMatchBlockSize)
+      return;
+
+    if (stereoIR)
+    {
+      chains[0].ProcessIRToStereo(inputL, pass0L.data(), pass0R.data(), frames);
+      chains[1].ProcessIRToStereo(inputR, pass1L.data(), pass1R.data(), frames);
+      DspUtils::SumTrueStereoIR(outL, outR, pass0L.data(), pass0R.data(), pass1L.data(), pass1R.data(), frames);
+      return;
+    }
+
+    std::copy(inputL, inputL + frames, outL);
+    std::copy(inputR, inputR + frames, outR);
+    chains[0].ProcessIR(outL, frames);
+    chains[1].ProcessIR(outR, frames);
+  };
+
+  const ReverbNormalizer::Result result =
+    ReverbNormalizer::MeasureMatchGainStereo(job.sampleRate, kMatchBlockSize, processBlock, isCancelled);
+
+  if (job.generation != mIRMatchGeneration[slot].load())
+    return;
+
+  if (!result.valid)
+  {
+    fail("The reverb loudness measurement could not be completed");
+    return;
+  }
+
+  const double gain = iplug::DBToAmp(result.gainDb);
+
+  if (job.applyOnComplete && mPendingIRApply[slot].load(std::memory_order_acquire))
+  {
+    if (!mHost->StageMatchedIR(slot, job.path.c_str(), job.sampleRate, gain))
+    {
+      fail("The measured reverb IR could not be staged");
+      return;
+    }
+
+    mPendingIRApply[slot].store(false, std::memory_order_release);
+  }
+  else
+  {
+    // Re-measure of an already active IR: only the gain changes.
+    mHost->ApplyIRMatchGain(slot, gain);
+  }
+
+  mIRMatchPending[slot].store(false);
+  mIRMatchFailed[slot].store(false);
+  mHost->MarkLabelsDirty();
 }

@@ -223,8 +223,6 @@ private:
 
   /** Unified failure path for immediate and deferred file loads. */
   void HandleFileLoadFailure(FileTargetKind kind, int index, const std::string& path, const std::string& reason);
-  /** Puts the previous path/counter back after a failed deferred load. */
-  void RestoreFileTarget(FileTargetKind kind, int index, const std::string& path, int counter);
   /** Queues a missing-file recovery prompt for the UI thread. */
   void QueueFileLoadFailure(FileTargetKind kind, int index, const std::string& path);
   /** Shows at most one locate-file prompt per idle pass. */
@@ -321,12 +319,11 @@ private:
 
   bool StageMatchedModel(int band, const char* path, double sampleRate, double gain) override;
   bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain) override;
-  void RunModelMatch(const MatchJob& job);
+  void ApplyModelMatchGain(int band, double gain) override;
+  void ApplyIRMatchGain(int slot, double gain) override;
   // Restore job: rebuild the FX runtime and reload the restored files on the
   // worker, skipping any target superseded by a newer user load.
   void RunRestore(const MatchJob& job);
-  void RunIRMatch(const MatchJob& job);
-  void RunReverbMatch(const MatchJob& job);
 
   // Per-section auto level: an offline render of that section on the match
   // thread, applied to the section's output dial from OnIdle().

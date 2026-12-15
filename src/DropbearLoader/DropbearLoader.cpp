@@ -1730,30 +1730,6 @@ void DropbearLoader::HandleFileLoadFailure(FileTargetKind kind, int index, const
     ReportLoadError(title, reason.empty() ? "The file could not be loaded." : reason);
 }
 
-void DropbearLoader::RestoreFileTarget(FileTargetKind kind, int index, const std::string& path, int counter)
-{
-  std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
-
-  if (kind == FileTargetKind::Model)
-  {
-    if (index < 0 || index >= kNumBands)
-      return;
-
-    mMatch.mModelPaths[index].Set(path.c_str());
-    mMatch.mModelLoadCounter[index] = counter;
-  }
-  else
-  {
-    if (index < 0 || index >= kNumIRFiles)
-      return;
-
-    mMatch.mSharedIRPaths[index].Set(path.c_str());
-    mMatch.mIRLoadCounter[index] = counter;
-  }
-
-  mNeedsLabelUpdate.store(true);
-}
-
 void DropbearLoader::QueueFileLoadFailure(FileTargetKind kind, int index, const std::string& path)
 {
   std::lock_guard<std::mutex> lock(mFileRecoveryMutex);
