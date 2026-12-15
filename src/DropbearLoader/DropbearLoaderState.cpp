@@ -19,13 +19,6 @@ bool DropbearLoader::SerializeState(IByteChunk& chunk) const
   return WriteState(chunk);
 }
 
-bool DropbearLoader::SerializePresetState(IByteChunk& chunk, const std::string& /* folder */,
-                                       const std::string& /* name */) const
-{
-  // Preset identity comes from the file path, not from the state chunk.
-  return WriteState(chunk);
-}
-
 bool DropbearLoader::WriteState(IByteChunk& chunk) const
 {
   std::array<double, StateFormat::kNumParams> values{};
@@ -165,7 +158,7 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
     }
   }
 
-  const PresetDirtySuppression suppress(*this);
+  const PresetController::PresetDirtySuppression suppress(mPreset);
 
   for (int i = 0; i < StateFormat::kNumParams; i++)
     GetParam(i)->Set(values[static_cast<size_t>(i)]);

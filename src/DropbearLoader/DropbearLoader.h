@@ -74,13 +74,13 @@ static_assert(kNumParams == StateFormat::kNumParams,
  * Plugin shell. Subsystem state lives in named members, so this class mainly
  * orchestrates:
  *   mAudio    AudioBuffers        audio-thread scratch buffers and meter senders
- *   mPreset   PresetController    preset identity, dirty baseline, callback guard
+ *   mPreset   PresetController    preset identity, dirty baseline, files, preset UI
  *   mMatch    MatchController     match worker, job queue, auto-level bookkeeping
  *   mFx       FxChainController   FX descriptions, handoff queues, runtime graph
  *   mLibrary  LibraryController   library session and index snapshot
  * Editor controls are still inherited from EditorControls.
  */
-class DropbearLoader final : public iplug::Plugin, private EditorControls
+class DropbearLoader final : public iplug::Plugin, private EditorControls, private PresetHost
 {
 public:
   DropbearLoader(const InstanceInfo& info);
@@ -131,6 +131,20 @@ private:
   void AttachStatusControl(IGraphics* pGraphics, StatusIconsControl* pStatus);
   void AttachStandaloneSettingsButton(IGraphics* pGraphics, const IRECT& buttonRect);
   bool IgnoreHostWindowResize() const;
+
+  // PresetHost: the services PresetController calls back into. Each one is a
+  // forwarder to an existing shell or editor method; the controller owns the
+  // policy. Bodies live in DropbearLoaderPresets.cpp.
+  IGraphics* Ui() override;
+  ModalStack& Modals() override;
+  void ReportError(const char* title, const std::string& message) override;
+  double ParamValue(int index) const override;
+  void PublishParamValue(int index, double value) override;
+  int RestorePresetState(const IByteChunk& chunk) override;
+  bool SerializePresetState(IByteChunk& chunk) const override;
+  void AfterStateRestore() override;
+  void SyncParamsFromUI() override;
+  void RefreshFxButtons() override;
 
 #if defined(APP_API)
   // DSP load measurement. The audio thread accumulates block timings and
@@ -214,20 +228,11 @@ private:
   void FlushFileRecovery();
 
 
-  PresetSnapshot CapturePresetSnapshot();
+  // Preset forwarders: PresetController owns the identity, dirty tracking,
+  // files and preset UI. Only callers outside that subsystem keep a shell
+  // method; F5 removes them once call sites use mPreset directly.
   void SetPresetBaseline();
-  /** Refreshes the cached parameter values used for dirty comparisons. */
-  void RefreshPresetParamCache();
-  /** Called on the UI thread: clears a dirty flag when state returned to baseline. */
-  void UpdatePresetDirtyState();
   void MarkPresetDirty();
-  /** RAII guard so nested restores cannot clear dirty suppression too early. */
-  struct PresetDirtySuppression
-  {
-    explicit PresetDirtySuppression(DropbearLoader& plugin);
-    ~PresetDirtySuppression();
-    DropbearLoader& plugin;
-  };
   /** Writes a parameter and informs the host/UI without re-entrant routing loops. */
   void SetParameterValue(int paramIdx, double value);
   void RefreshPresetUi();
@@ -253,7 +258,6 @@ private:
   void OpenFolderRenamePopup(const std::string& folder);
   void OpenCreateFolderPopup();
   void ConfirmDeletePreset(const std::string& folder, const std::string& name);
-  void DeletePreset(const std::string& folder, const std::string& name);
   void DeleteCurrentPreset();
   void DeletePresetFolder(const std::string& folder);
   void CreatePresetFolder(const std::string& folder);
@@ -313,7 +317,6 @@ private:
   void RemoveLibraryDuplicates();
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
   bool WriteState(IByteChunk& chunk) const;
-  bool SerializePresetState(IByteChunk& chunk, const std::string& folder, const std::string& name) const;
   void UpdateFileLabels();
   void ApplyBandEnabledState(IGraphics* pGraphics, int band, bool ampMode, int ampCount, int splitMode);
   DspUtils::RoutingLayout GetRoutingLayout() const;

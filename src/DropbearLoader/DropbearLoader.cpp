@@ -213,6 +213,10 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
 : Plugin(info, MakeConfig(kNumParams, kNumPresets))
 {
   mPreset.mPresetChangeAlive->owner = this;
+  // The preset controller owns the preset files and UI; it reads match/FX
+  // state for its dirty snapshot and calls back into this shell for UI, host
+  // state and parameter writes.
+  mPreset.Init(*this, mMatch, mFx);
 
   // Parameter initialization and the first layout are not user edits. The
   // editor opens as "New Preset" with a clean flag.
@@ -2577,7 +2581,7 @@ void DropbearLoader::RunRestore(const MatchJob& job)
   RebuildFxRuntimeFromDescriptions();
 
   // The restore's own loads must not mark the freshly restored preset dirty.
-  const PresetDirtySuppression suppress(*this);
+  const PresetController::PresetDirtySuppression suppress(mPreset);
 
   for (int b = 0; b < kNumBands; b++)
   {

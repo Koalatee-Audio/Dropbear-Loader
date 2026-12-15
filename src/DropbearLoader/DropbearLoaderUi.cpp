@@ -316,13 +316,13 @@ void DropbearLoader::BuildHeader(IGraphics* pGraphics, const EditorRects& rects)
                             rects.presetHeader.R - kFooterSidePadding, iconBottom);
     AttachStandaloneSettingsButton(pGraphics, appSettings);
 
-    mPresetNavControl =
+    mPreset.mPresetNavControl =
       new PresetNavControl(presetNav, [this](IControl*) { StepPreset(-1); }, [this](IControl*) { OpenPresetManager(); },
                            [this](IControl*) { StepPreset(1); },
                            IText(UiFont::kLabel, kPresetPrimaryTextColor, nullptr, EAlign::Center, EVAlign::Middle),
                            kArrowText.WithSize(UiFont::kArrowCompact));
-    mPresetNavControl->SetTooltip("Previous / preset name / next. Click the name to browse and load a preset.");
-    pGraphics->AttachControl(mPresetNavControl, kCtrlPresetName);
+    mPreset.mPresetNavControl->SetTooltip("Previous / preset name / next. Click the name to browse and load a preset.");
+    pGraphics->AttachControl(mPreset.mPresetNavControl, kCtrlPresetName);
 
     // Global settings now live in a dedicated rects.footer below the CAB/ROOM row.
 
@@ -1185,8 +1185,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
                                   });
       };
 
-      mPresetPopup = new PresetManagerPopupControl(rects.bounds, panel, std::move(actions));
-      attachModal(mPresetPopup, kCtrlPresetManager);
+      mPreset.mPresetPopup = new PresetManagerPopupControl(rects.bounds, panel, std::move(actions));
+      attachModal(mPreset.mPresetPopup, kCtrlPresetManager);
       UpdatePresetManagerLists();
     }
 
@@ -1257,8 +1257,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
       actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
-      mSaveCopyPopup = new PresetSaveCopyPopupControl(rects.bounds, panel, std::move(actions));
-      attachModal(mSaveCopyPopup, kCtrlPresetSaveCopy);
+      mPreset.mSaveCopyPopup = new PresetSaveCopyPopupControl(rects.bounds, panel, std::move(actions));
+      attachModal(mPreset.mSaveCopyPopup, kCtrlPresetSaveCopy);
     }
 
     {
@@ -1278,8 +1278,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
       actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
-      mRenamePopup = new PresetRenamePopupControl(rects.bounds, panel, std::move(actions));
-      attachModal(mRenamePopup, kCtrlPresetRename);
+      mPreset.mRenamePopup = new PresetRenamePopupControl(rects.bounds, panel, std::move(actions));
+      attachModal(mPreset.mRenamePopup, kCtrlPresetRename);
     }
 
     {
@@ -1291,8 +1291,8 @@ void DropbearLoader::BuildPopupLayers(IGraphics* pGraphics, const EditorRects& r
 
       actions.onCancel = [this]() { mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release); };
 
-      mCreateFolderPopup = new PresetCreateFolderPopupControl(rects.bounds, panel, std::move(actions));
-      attachModal(mCreateFolderPopup, kCtrlPresetCreateFolder);
+      mPreset.mCreateFolderPopup = new PresetCreateFolderPopupControl(rects.bounds, panel, std::move(actions));
+      attachModal(mPreset.mCreateFolderPopup, kCtrlPresetCreateFolder);
     }
 
     // ADD EFFECT picker: an extra modal above the FX pedal board, laid out like

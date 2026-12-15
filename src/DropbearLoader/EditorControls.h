@@ -12,7 +12,6 @@
 #include "DropbearConstants.h"
 #include "FxChainController.h" // FxChainScope
 #include "IGraphicsStructs.h"
-#include "PresetList.h"
 #include "UiListingCache.h"
 #include "wdlstring.h"
 
@@ -32,11 +31,6 @@ class FxPedalBoardControl;
 class LibraryBrowserPopupControl;
 class LibraryDetailsPopupControl;
 class OutputWidenSplitControl;
-class PresetCreateFolderPopupControl;
-class PresetManagerPopupControl;
-class PresetNavControl;
-class PresetRenamePopupControl;
-class PresetSaveCopyPopupControl;
 class SettingsPopupControl;
 class SplitButtonControl;
 
@@ -44,12 +38,9 @@ struct EditorControls
 {
   ActionButtonControl* mAutoLevelButtons[Dropbear::kNumAutoLevelSlots] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
 
-  // Short-lived directory listings shared by the label refresh, the prev/next
-  // steppers and the preset browser. UI thread only; logically const.
+  // Short-lived directory listings shared by the label refresh and the
+  // prev/next steppers. UI thread only; logically const.
   mutable ListingCache<WDL_String> mFileListCache;
-  mutable ListingCache<std::string> mPresetListCache;
-  mutable ListingCache<std::string> mPresetFolderCache;
-  mutable ListingCache<PresetItem> mAllPresetCache;
 
   // OnParamChange() may run on the audio thread; UI availability changes are
   // applied later from OnIdle().
@@ -106,11 +97,6 @@ struct EditorControls
   iplug::igraphics::IControl* mReverbLowPassControl = nullptr;
   iplug::igraphics::IControl* mReverbHighPassControl = nullptr;
   OutputWidenSplitControl* mOutputWidenControl = nullptr;
-  PresetNavControl* mPresetNavControl = nullptr;
-  PresetManagerPopupControl* mPresetPopup = nullptr;
-  PresetSaveCopyPopupControl* mSaveCopyPopup = nullptr;
-  PresetRenamePopupControl* mRenamePopup = nullptr;
-  PresetCreateFolderPopupControl* mCreateFolderPopup = nullptr;
   LibraryBrowserPopupControl* mLibraryPopup = nullptr;
   LibraryDetailsPopupControl* mLibraryDetailsPopup = nullptr;
   // Sources chosen in the file dialog while the import-tags popup is open.
