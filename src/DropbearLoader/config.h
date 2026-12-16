@@ -1,7 +1,7 @@
 #define PLUG_NAME "Dropbear Loader"
 #define PLUG_MFR "Koalatee Audio"
-#define PLUG_VERSION_HEX 0x00060200
-#define PLUG_VERSION_STR "0.6.2"
+#define PLUG_VERSION_HEX 0x00060300
+#define PLUG_VERSION_STR "0.6.3"
 #define PLUG_UNIQUE_ID 'DBLR'
 #define PLUG_MFR_ID 'KAUD'
 #define PLUG_URL_STR "https://github.com/Koalatee-Audio/Dropbear-Loader"
