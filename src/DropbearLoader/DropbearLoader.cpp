@@ -212,38 +212,44 @@ void ApplySmoothedGain(iplug::sample* buffer, int nFrames, DspUtils::ExpSmoother
 DropbearLoader::DropbearLoader(const InstanceInfo& info)
 : Plugin(info, MakeConfig(kNumParams, kNumPresets))
 {
-  mPresetChangeAlive->owner = this;
+  mPreset.mPresetChangeAlive->owner = this;
+  // The preset controller owns the preset files and UI; it reads match/FX
+  // state for its dirty snapshot and calls back into this shell for UI, host
+  // state and parameter writes.
+  mPreset.Init(*this, mMatch, mFx);
+  mLibrary.Init(*this);
+  mMatch.Init(*this);
 
   // Parameter initialization and the first layout are not user edits. The
   // editor opens as "New Preset" with a clean flag.
-  mPresetDirtySuppression.store(1);
+  mPreset.mPresetDirtySuppression.store(1);
 
   for (int b = 0; b < kNumBands; b++)
   {
-    mNamMatchedGain[b].store(1.0);
-    mPendingModelApply[b].store(false);
+    mMatch.mNamMatchedGain[b].store(1.0);
+    mMatch.mPendingModelApply[b].store(false);
     mResetNamMatchSmoother[b].store(false);
-    mMatchPending[b].store(false);
-    mMatchFailed[b].store(false);
-    mMatchGeneration[b].store(0);
+    mMatch.mMatchPending[b].store(false);
+    mMatch.mMatchFailed[b].store(false);
+    mMatch.mMatchGeneration[b].store(0);
   }
 
   for (int slot = 0; slot < kNumIRFiles; slot++)
   {
-    mIRMatchedGain[slot].store(1.0);
-    mPendingIRApply[slot].store(false);
+    mMatch.mIRMatchedGain[slot].store(1.0);
+    mMatch.mPendingIRApply[slot].store(false);
     mResetIRMatchSmoother[slot].store(false);
-    mIRMatchPending[slot].store(false);
-    mIRMatchFailed[slot].store(false);
-    mIRMatchGeneration[slot].store(0);
+    mMatch.mIRMatchPending[slot].store(false);
+    mMatch.mIRMatchFailed[slot].store(false);
+    mMatch.mIRMatchGeneration[slot].store(0);
   }
 
   for (int slot = 0; slot < kNumAutoLevelSlots; slot++)
   {
-    mAutoLevelGeneration[slot].store(0);
-    mAutoLevelPending[slot].store(false);
-    mAutoLevelResultReady[slot].store(false);
-    mAutoLevelResultDb[slot].store(0.0);
+    mMatch.mAutoLevelGeneration[slot].store(0);
+    mMatch.mAutoLevelPending[slot].store(false);
+    mMatch.mAutoLevelResultReady[slot].store(false);
+    mMatch.mAutoLevelResultDb[slot].store(0.0);
   }
 
   GetParam(kInputGain)->InitDouble("Input", 0.0, GainRange::kMinDb, GainRange::kMaxDb, GainRange::kStepDb, "dB");
@@ -343,31 +349,31 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
   // Capture the factory-default state while every parameter still holds its
   // Init value and no model/IR file is loaded. StartNewPreset() restores this
   // chunk through the normal state-restore path, before any host restore.
-  WriteState(mDefaultStateChunk);
+  WriteState(mPreset.mDefaultStateChunk);
 
   for (int side = 0; side < kNumPaths; side++)
   {
-    mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mMix[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mDry[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mReverbScratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mMix[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mDry[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mReverbScratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
 
     for (int b = 0; b < kNumBands; b++)
-      mBandBuffers[b][side].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mBandBuffers[b][side].assign(BandSplitter::kMaxBlockSize, 0.0);
 
-    for (auto& scratch : mIRScratch)
+    for (auto& scratch : mAudio.mIRScratch)
       scratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
   }
 
   for (int pass = 0; pass < 2; pass++)
   {
     for (int out = 0; out < 2; out++)
-      mReverbStereoWet[pass][out].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mReverbStereoWet[pass][out].assign(BandSplitter::kMaxBlockSize, 0.0);
   }
 
-  mGateSidechain.assign(BandSplitter::kMaxBlockSize, 0.0);
-  mInputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
-  mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
+  mAudio.mGateSidechain.assign(BandSplitter::kMaxBlockSize, 0.0);
+  mAudio.mInputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
+  mAudio.mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
 
 #if IPLUG_EDITOR
   // The layout is fixed-pixel and designed for PLUG_WIDTH x PLUG_HEIGHT, so
@@ -416,52 +422,52 @@ DropbearLoader::DropbearLoader(const InstanceInfo& info)
     SendCurrentParamValuesFromDelegate();
     // The rebuild replaced the preset controls; restore their dynamic labels
     // and disabled states on the next idle pass.
-    mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+    mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
   };
 #endif
 
   // Offline matching runs on its own thread so loading a model and sweeping it
   // never blocks the audio callback.
-  mMatchThread = std::thread(&DropbearLoader::MatchThreadFn, this);
+  mMatch.mMatchThread = std::thread(&MatchController::MatchThreadFn, &mMatch);
 
-  SetPresetBaseline();
-  mPresetDirtySuppression.store(0);
+  mPreset.SetPresetBaseline();
+  mPreset.mPresetDirtySuppression.store(0);
 }
 
 DropbearLoader::~DropbearLoader()
 {
   {
-    std::lock_guard<std::mutex> lock(mPresetChangeAlive->mutex);
-    mPresetChangeAlive->alive = false;
-    mPresetChangeAlive->owner = nullptr;
+    std::lock_guard<std::mutex> lock(mPreset.mPresetChangeAlive->mutex);
+    mPreset.mPresetChangeAlive->alive = false;
+    mPreset.mPresetChangeAlive->owner = nullptr;
   }
   mShuttingDown.store(true);
 
   {
-    std::lock_guard<std::mutex> lock(mMatchThreadMutex);
-    mMatchThreadStop.store(true);
-    mMatchThreadQueue.clear();
+    std::lock_guard<std::mutex> lock(mMatch.mMatchThreadMutex);
+    mMatch.mMatchThreadStop.store(true);
+    mMatch.mMatchThreadQueue.clear();
   }
 
-  mMatchThreadCv.notify_all();
+  mMatch.mMatchThreadCv.notify_all();
 
-  if (mMatchThread.joinable())
-    mMatchThread.join();
+  if (mMatch.mMatchThread.joinable())
+    mMatch.mMatchThread.join();
 
   // Reclaim commands the audio thread never consumed and anything it retired.
   {
     std::unique_ptr<FxCommand> command;
-    while (mFxCommands.Pop(command))
+    while (mFx.mFxCommands.Pop(command))
     {
     }
   }
-  while (mFxTrashPending != nullptr)
+  while (mFx.mFxTrashPending != nullptr)
   {
-    FxCommand* next = mFxTrashPending->next;
-    delete mFxTrashPending;
-    mFxTrashPending = next;
+    FxCommand* next = mFx.mFxTrashPending->next;
+    delete mFx.mFxTrashPending;
+    mFx.mFxTrashPending = next;
   }
-  DrainFxTrash();
+  mFx.DrainTrash();
 
   DestroyStandaloneChrome();
 }
@@ -507,10 +513,10 @@ void DropbearLoader::ApplyAmpMixDefaultsIfNeeded()
 
   const DspUtils::AmpIRMixDefaults defaults = DspUtils::DefaultAmpIRMix(ampCount + 1);
 
-  SetParameterValue(kIRMixLeft, defaults.left);
-  SetParameterValue(kIRMixRight, defaults.right);
-  SetParameterValue(kIRMixCenter, defaults.center);
-  SetParameterValue(kAmpMixInitialized, 1.0);
+  mPreset.SetParameterValue(kIRMixLeft, defaults.left);
+  mPreset.SetParameterValue(kIRMixRight, defaults.right);
+  mPreset.SetParameterValue(kIRMixCenter, defaults.center);
+  mPreset.SetParameterValue(kAmpMixInitialized, 1.0);
 
   mApplyingAmpMixDefaults = false;
   mNeedsLabelUpdate.store(true);
@@ -559,13 +565,13 @@ void DropbearLoader::PrepareAudioState(double sampleRate)
       std::clamp(static_cast<int>(std::lround(GetParam(kCrossoverAlign)->Value())), 0, 2));
     mSplitters[side].SetCrossovers(GetParam(kLowSplit)->Value(), GetParam(kHighSplit)->Value(), true);
     mGates[side].Reset(sampleRate);
-    mGlobalPre[side].Reset(sampleRate);
-    mGlobalPost[side].Reset(sampleRate);
+    mFx.mRuntime.globalPre[side].Reset(sampleRate);
+    mFx.mRuntime.globalPost[side].Reset(sampleRate);
 
     for (int b = 0; b < kNumBands; b++)
     {
-      mBlockPre[b][side].Reset(sampleRate);
-      mBlockPost[b][side].Reset(sampleRate);
+      mFx.mRuntime.blockPre[b][side].Reset(sampleRate);
+      mFx.mRuntime.blockPost[b][side].Reset(sampleRate);
     }
   }
 
@@ -613,7 +619,7 @@ void DropbearLoader::PrepareAudioState(double sampleRate)
                                  GetParam(kEqParams[b][2])->Value(), true);
 
       // Offline matching already produced a fixed gain, so start settled on it.
-      mNamMatchSmoother[b][side].Reset(mNamMatchedGain[b].load());
+      mNamMatchSmoother[b][side].Reset(mMatch.mNamMatchedGain[b].load());
       mNamMatchSmoother[b][side].SetCoeff(matchCoeff);
 
       // Start settled on the drive gain too, so a preset recall or sample-rate
@@ -630,13 +636,13 @@ void DropbearLoader::PrepareAudioState(double sampleRate)
   {
     for (int side = 0; side < kNumPaths; side++)
     {
-      mIRMatchSmoother[slot][side].Reset(mIRMatchedGain[slot].load());
+      mIRMatchSmoother[slot][side].Reset(mMatch.mIRMatchedGain[slot].load());
       mIRMatchSmoother[slot][side].SetCoeff(matchCoeff);
     }
   }
 
   const bool reverbMatch = GetParam(kReverbMatchEnable)->Value() > 0.5;
-  const double reverbMatchGain = reverbMatch ? mIRMatchedGain[kReverbIRSlot].load() : 1.0;
+  const double reverbMatchGain = reverbMatch ? mMatch.mIRMatchedGain[kReverbIRSlot].load() : 1.0;
   const double reverbLevel = DBToAmp(GetParam(kReverbLevelDb)->Value());
   const double reverbTrim = DBToAmp(GetParam(kReverbTrimDb)->Value());
 
@@ -653,40 +659,40 @@ void DropbearLoader::PrepareAudioState(double sampleRate)
   mPostFilterEnabled = GetParam(kPostFilter)->Value() > 0.5;
   // Reset() rebuilt the runtime effects from node descriptions, so any
   // Convolution Reverb IRs have to be re-decoded on the UI thread.
-  mNeedsConvolutionIRRefresh.store(true, std::memory_order_release);
+  mFx.mNeedsConvolutionIRRefresh.store(true, std::memory_order_release);
 
   for (int side = 0; side < kNumPaths; side++)
   {
-    mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mMix[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mDry[side].assign(BandSplitter::kMaxBlockSize, 0.0);
-    mReverbScratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mInput[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mMix[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mDry[side].assign(BandSplitter::kMaxBlockSize, 0.0);
+    mAudio.mReverbScratch[side].assign(BandSplitter::kMaxBlockSize, 0.0);
     mWidenDelayWet[side].Reset(sampleRate);
     mWidenDelayDry[side].Reset(sampleRate);
 
     for (int b = 0; b < kNumBands; b++)
-      mBandBuffers[b][side].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mBandBuffers[b][side].assign(BandSplitter::kMaxBlockSize, 0.0);
 
     for (int slot = 0; slot < kNumIRSlots; slot++)
-      mIRScratch[slot][side].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mIRScratch[slot][side].assign(BandSplitter::kMaxBlockSize, 0.0);
   }
 
   for (int pass = 0; pass < 2; pass++)
   {
     for (int out = 0; out < 2; out++)
-      mReverbStereoWet[pass][out].assign(BandSplitter::kMaxBlockSize, 0.0);
+      mAudio.mReverbStereoWet[pass][out].assign(BandSplitter::kMaxBlockSize, 0.0);
   }
 
-  mGateSidechain.assign(BandSplitter::kMaxBlockSize, 0.0);
-  mInputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
-  mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
+  mAudio.mGateSidechain.assign(BandSplitter::kMaxBlockSize, 0.0);
+  mAudio.mInputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
+  mAudio.mOutputMeterBuffer.assign(BandSplitter::kMaxBlockSize * 2, 0.0);
 
-  mInputMeterSender.Reset(sampleRate);
-  mOutputMeterSender.Reset(sampleRate);
+  mAudio.mInputMeterSender.Reset(sampleRate);
+  mAudio.mOutputMeterSender.Reset(sampleRate);
   // Keep iPlug's 5 ms RMS / 1 ms attack / 100 ms decay defaults, but hold peaks
   // long enough to read them without editing framework code.
-  mInputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
-  mOutputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
+  mAudio.mInputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
+  mAudio.mOutputMeterSender.SetPeakHoldTimeMs(MeterMath::kPeakHoldMs, sampleRate);
 
   ResetGainSmoothers(sampleRate);
   mNeedsSlimUpdate.store(true);
@@ -710,13 +716,13 @@ void DropbearLoader::ResetAudioStateNoAlloc(double sampleRate)
     mSplitters[side].SetCrossovers(GetParam(kLowSplit)->Value(), GetParam(kHighSplit)->Value(), true);
     mGates[side].Reset(sampleRate);
 
-    mGlobalPre[side].Flush();
-    mGlobalPost[side].Flush();
+    mFx.mRuntime.globalPre[side].Flush();
+    mFx.mRuntime.globalPost[side].Flush();
 
     for (int b = 0; b < kNumBands; b++)
     {
-      mBlockPre[b][side].Flush();
-      mBlockPost[b][side].Flush();
+      mFx.mRuntime.blockPre[b][side].Flush();
+      mFx.mRuntime.blockPost[b][side].Flush();
     }
 
     mReverbFilters[side].SetFrequencies(reverbHighPassHz, reverbLowPassHz);
@@ -742,7 +748,7 @@ void DropbearLoader::ResetAudioStateNoAlloc(double sampleRate)
       mModelEq[b][side].SetGains(GetParam(kEqParams[b][0])->Value(), GetParam(kEqParams[b][1])->Value(),
                                 GetParam(kEqParams[b][2])->Value(), true);
 
-      mNamMatchSmoother[b][side].Reset(mNamMatchedGain[b].load());
+      mNamMatchSmoother[b][side].Reset(mMatch.mNamMatchedGain[b].load());
       mNamMatchSmoother[b][side].SetCoeff(matchCoeff);
       mDriveSmoother[b][side].Reset(DBToAmp(GetParam(kDriveParams[b])->Value()));
       mDriveSmoother[b][side].SetCoeff(matchCoeff);
@@ -755,13 +761,13 @@ void DropbearLoader::ResetAudioStateNoAlloc(double sampleRate)
   {
     for (int side = 0; side < kNumPaths; side++)
     {
-      mIRMatchSmoother[slot][side].Reset(mIRMatchedGain[slot].load());
+      mIRMatchSmoother[slot][side].Reset(mMatch.mIRMatchedGain[slot].load());
       mIRMatchSmoother[slot][side].SetCoeff(matchCoeff);
     }
   }
 
   const bool reverbMatch = GetParam(kReverbMatchEnable)->Value() > 0.5;
-  const double reverbMatchGain = reverbMatch ? mIRMatchedGain[kReverbIRSlot].load() : 1.0;
+  const double reverbMatchGain = reverbMatch ? mMatch.mIRMatchedGain[kReverbIRSlot].load() : 1.0;
 
   for (int side = 0; side < kNumPaths; side++)
   {
@@ -815,11 +821,11 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
     return;
   }
 
-  if (static_cast<size_t>(nFrames) > mReverbScratch[0].size() ||
-      static_cast<size_t>(nFrames) > mReverbScratch[1].size())
+  if (static_cast<size_t>(nFrames) > mAudio.mReverbScratch[0].size() ||
+      static_cast<size_t>(nFrames) > mAudio.mReverbScratch[1].size())
     return;
 
-  sample* dry[2] = {mReverbScratch[0].data(), mReverbScratch[1].data()};
+  sample* dry[2] = {mAudio.mReverbScratch[0].data(), mAudio.mReverbScratch[1].data()};
   sample* wet[2] = {left, right};
   const bool stereoReverb = statusL.irChannels == 2;
 
@@ -829,7 +835,7 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
     {
       for (int out = 0; out < 2; out++)
       {
-        if (static_cast<size_t>(nFrames) > mReverbStereoWet[pass][out].size())
+        if (static_cast<size_t>(nFrames) > mAudio.mReverbStereoWet[pass][out].size())
           return;
       }
     }
@@ -837,16 +843,16 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
     for (int pass = 0; pass < 2; pass++)
     {
       std::copy(wet[pass], wet[pass] + nFrames, dry[pass]);
-      mReverbIRChains[pass].ProcessIRToStereo(dry[pass], mReverbStereoWet[pass][0].data(),
-                                              mReverbStereoWet[pass][1].data(), nFrames);
+      mReverbIRChains[pass].ProcessIRToStereo(dry[pass], mAudio.mReverbStereoWet[pass][0].data(),
+                                              mAudio.mReverbStereoWet[pass][1].data(), nFrames);
     }
 
-    ReverbMix::MixTrueStereoPasses(mReverbStereoFilters, mReverbStereoWet[0][0].data(),
-                                   mReverbStereoWet[0][1].data(), mReverbStereoWet[1][0].data(),
-                                   mReverbStereoWet[1][1].data(), wet[0], wet[1], nFrames);
+    ReverbMix::MixTrueStereoPasses(mReverbStereoFilters, mAudio.mReverbStereoWet[0][0].data(),
+                                   mAudio.mReverbStereoWet[0][1].data(), mAudio.mReverbStereoWet[1][0].data(),
+                                   mAudio.mReverbStereoWet[1][1].data(), wet[0], wet[1], nFrames);
 
     const double matchedGain = GetParam(kReverbMatchEnable)->Value() > 0.5
-                                 ? mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire)
+                                 ? mMatch.mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire)
                                  : 1.0;
 
     for (int ch = 0; ch < 2; ch++)
@@ -861,7 +867,7 @@ void DropbearLoader::ApplyReverbStage(sample* left, sample* right, int nFrames)
       mReverbFilters[ch].Process(wet[ch], nFrames);
 
       const double matchedGain = GetParam(kReverbMatchEnable)->Value() > 0.5
-                                   ? mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire)
+                                   ? mMatch.mIRMatchedGain[kReverbIRSlot].load(std::memory_order_acquire)
                                    : 1.0;
       ApplySmoothedGain(wet[ch], nFrames, mIRMatchSmoother[kReverbIRSlot][ch], matchedGain);
     }
@@ -910,12 +916,12 @@ void DropbearLoader::PublishBlockTempo()
   // Push tempo into all chains (for tempo-synced delays)
   for (int p = 0; p < kNumPaths; p++)
   {
-    mGlobalPre[p].SetTempo(blockBpm);
-    mGlobalPost[p].SetTempo(blockBpm);
+    mFx.mRuntime.globalPre[p].SetTempo(blockBpm);
+    mFx.mRuntime.globalPost[p].SetTempo(blockBpm);
     for (int b = 0; b < kNumBands; b++)
     {
-      mBlockPre[b][p].SetTempo(blockBpm);
-      mBlockPost[b][p].SetTempo(blockBpm);
+      mFx.mRuntime.blockPre[b][p].SetTempo(blockBpm);
+      mFx.mRuntime.blockPost[b][p].SetTempo(blockBpm);
     }
   }
 }
@@ -941,7 +947,7 @@ void DropbearLoader::ApplyStagedEffectGains()
 
     if (chain.ConsumeAppliedGain(gain, resetSmoother))
     {
-      mNamMatchedGain[band].store(gain, std::memory_order_release);
+      mMatch.mNamMatchedGain[band].store(gain, std::memory_order_release);
 
       if (resetSmoother)
         mResetNamMatchSmoother[band].store(true, std::memory_order_release);
@@ -954,7 +960,7 @@ void DropbearLoader::ApplyStagedEffectGains()
 
     if (chain.ConsumeAppliedGain(gain, resetSmoother))
     {
-      mIRMatchedGain[slot].store(gain, std::memory_order_release);
+      mMatch.mIRMatchedGain[slot].store(gain, std::memory_order_release);
 
       if (resetSmoother)
         mResetIRMatchSmoother[slot].store(true, std::memory_order_release);
@@ -990,7 +996,7 @@ void DropbearLoader::ApplyStagedEffectGains()
     if (!mResetNamMatchSmoother[b].exchange(false, std::memory_order_acq_rel))
       continue;
 
-    const double gain = mNamMatchedGain[b].load(std::memory_order_acquire);
+    const double gain = mMatch.mNamMatchedGain[b].load(std::memory_order_acquire);
 
     for (int path = 0; path < kNumPaths; path++)
       mNamMatchSmoother[b][path].Reset(gain);
@@ -1001,7 +1007,7 @@ void DropbearLoader::ApplyStagedEffectGains()
     if (!mResetIRMatchSmoother[slot].exchange(false, std::memory_order_acq_rel))
       continue;
 
-    const double gain = mIRMatchedGain[slot].load(std::memory_order_acquire);
+    const double gain = mMatch.mIRMatchedGain[slot].load(std::memory_order_acquire);
 
     for (int path = 0; path < kNumPaths; path++)
       mIRMatchSmoother[slot][path].Reset(gain);
@@ -1031,7 +1037,7 @@ void DropbearLoader::BuildInputPaths(iplug::sample** inputs, int offset, int nCh
       const sample value = nChansIn > 0 ? sum / static_cast<sample>(nChansIn) : static_cast<sample>(0.0);
 
       for (int path = 0; path < activePaths; path++)
-        mInput[path][i] = value;
+        mAudio.mInput[path][i] = value;
     }
   }
   else if (layout.ampMode && layout.ampCount >= 3)
@@ -1040,9 +1046,9 @@ void DropbearLoader::BuildInputPaths(iplug::sample** inputs, int offset, int nCh
     {
       const sample left = nChansIn > 0 ? inputs[0][offset + i] : static_cast<sample>(0.0);
       const sample right = nChansIn > 1 ? inputs[1][offset + i] : left;
-      mInput[0][i] = left;
-      mInput[1][i] = (left + right) * static_cast<sample>(0.5);
-      mInput[2][i] = right;
+      mAudio.mInput[0][i] = left;
+      mAudio.mInput[1][i] = (left + right) * static_cast<sample>(0.5);
+      mAudio.mInput[2][i] = right;
     }
   }
   else
@@ -1051,8 +1057,8 @@ void DropbearLoader::BuildInputPaths(iplug::sample** inputs, int offset, int nCh
     {
       const sample left = nChansIn > 0 ? inputs[0][offset + i] : static_cast<sample>(0.0);
       const sample right = nChansIn > 1 ? inputs[1][offset + i] : left;
-      mInput[0][i] = left;
-      mInput[1][i] = right;
+      mAudio.mInput[0][i] = left;
+      mAudio.mInput[1][i] = right;
     }
   }
 }
@@ -1065,10 +1071,10 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
 
   // OUTPUT gain is ramped per path instead of multiplying each block raw.
   for (int path = 0; path < activePaths; path++)
-    ApplySmoothedGain(mMix[path].data(), numFrames, mOutputGainSmoother[path],
+    ApplySmoothedGain(mAudio.mMix[path].data(), numFrames, mOutputGainSmoother[path],
                       DBToAmp(GetParam(kOutputGain)->Value()));
 
-  iplug::sample* outL = mOutputMeterBuffer.data();
+  iplug::sample* outL = mAudio.mOutputMeterBuffer.data();
   iplug::sample* outR = outL + BandSplitter::kMaxBlockSize;
 
   if (!layout.ampMode || layout.ampCount == 1)
@@ -1077,8 +1083,8 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     {
       for (int i = 0; i < numFrames; i++)
       {
-        const sample out = mMix[0][i];
-        mMix[0][i] = out;
+        const sample out = mAudio.mMix[0][i];
+        mAudio.mMix[0][i] = out;
         outL[i] = outR[i] = out;
       }
     }
@@ -1086,11 +1092,11 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     {
       for (int i = 0; i < numFrames; i++)
       {
-        const sample left = mMix[0][i];
-        const sample right = mMix[1][i];
+        const sample left = mAudio.mMix[0][i];
+        const sample right = mAudio.mMix[1][i];
 
-        mMix[0][i] = left;
-        mMix[1][i] = right;
+        mAudio.mMix[0][i] = left;
+        mAudio.mMix[1][i] = right;
         outL[i] = left;
         outR[i] = right;
       }
@@ -1101,7 +1107,7 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
       // a centred signal keeps its level.
       for (int i = 0; i < numFrames; i++)
       {
-        const sample out = (mMix[0][i] + mMix[1][i]) * static_cast<sample>(0.5);
+        const sample out = (mAudio.mMix[0][i] + mAudio.mMix[1][i]) * static_cast<sample>(0.5);
 
         outL[i] = outR[i] = out;
       }
@@ -1112,11 +1118,11 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
     // Two amps are always stereo: amp 1 to output 1, amp 2 to output 2.
     for (int i = 0; i < numFrames; i++)
     {
-      const sample left = mMix[0][i];
-      const sample right = mMix[1][i];
+      const sample left = mAudio.mMix[0][i];
+      const sample right = mAudio.mMix[1][i];
 
-      mMix[0][i] = left;
-      mMix[1][i] = right;
+      mAudio.mMix[0][i] = left;
+      mAudio.mMix[1][i] = right;
       outL[i] = left;
       outR[i] = right;
     }
@@ -1130,15 +1136,15 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
 
     for (int i = 0; i < numFrames; i++)
     {
-      const sample left = mMix[0][i];
-      const sample center = mMix[1][i];
-      const sample right = mMix[2][i];
+      const sample left = mAudio.mMix[0][i];
+      const sample center = mAudio.mMix[1][i];
+      const sample right = mAudio.mMix[2][i];
       const sample foldedLeft = left + center * centerGain;
       const sample foldedRight = right + center * centerGain;
 
-      mMix[0][i] = left;
-      mMix[1][i] = center;
-      mMix[2][i] = right;
+      mAudio.mMix[0][i] = left;
+      mAudio.mMix[1][i] = center;
+      mAudio.mMix[2][i] = right;
       outL[i] = foldedLeft;
       outR[i] = foldedRight;
     }
@@ -1166,14 +1172,14 @@ void DropbearLoader::FoldAndWriteOutputs(iplug::sample** outputs, int offset, in
   }
 
   iplug::sample* outPtrs[2] = {outL, outR};
-  mOutputMeterSender.ProcessBlock(outPtrs, numFrames, kCtrlOutputMeter, 2, 0);
+  mAudio.mOutputMeterSender.ProcessBlock(outPtrs, numFrames, kCtrlOutputMeter, 2, 0);
 }
 
 void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
 {
   // FX commands first: they may swap runtime chains, and tempo should reach
   // the chain that will actually run this block.
-  ApplyFxCommands();
+  mFx.ApplyCommands();
   PublishBlockTempo();
 
   const int nChansIn = std::max(NInChansConnected(), 0);
@@ -1279,7 +1285,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
   {
     for (int path = 0; path < kNumPaths; path++)
       for (int b = activeBlocks; b < mLastActiveBlocks; b++)
-        mBlockPost[b][path].Flush();
+        mFx.mRuntime.blockPost[b][path].Flush();
   }
   mLastActiveBlocks = activeBlocks;
 
@@ -1326,18 +1332,18 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
   // Each active block is processed once. In split mode every path owns all its
   // bands; in multi-amp mode block N owns output path N.
   const auto processBlock = [&](int block, int path, int numFrames) {
-    iplug::sample* blockBuffer = mBandBuffers[block][path].data();
+    iplug::sample* blockBuffer = mAudio.mBandBuffers[block][path].data();
     const NamChain::Status status = mBands[block][path].GetStatus();
     const bool hasModel = status.hasModel;
 
     // Per-block Pre FX
-    mBlockPre[block][path].Process(blockBuffer, numFrames);
+    mFx.mRuntime.blockPre[block][path].Process(blockBuffer, numFrames);
 
     // Per-block drive into the model, smoothed so knob changes do not zipper.
     ApplySmoothedGain(blockBuffer, numFrames, mDriveSmoother[block][path],
                       DBToAmp(GetParam(kDriveParams[block])->Value()));
 
-    const double targetNamGain = (hasModel && namGainMatch) ? mNamMatchedGain[block].load() : 1.0;
+    const double targetNamGain = (hasModel && namGainMatch) ? mMatch.mNamMatchedGain[block].load() : 1.0;
     ProcessBandModelStage(
       blockBuffer, numFrames, mBands[block][path], mModelEq[block][path],
       postFilter ? &mSplitters[path] : nullptr, block, hasModel, postFilter,
@@ -1346,7 +1352,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       GetParam(kEqParams[block][2])->Value(), false);
 
     // Per-block Post FX (contains the Compressor effect)
-    mBlockPost[block][path].Process(blockBuffer, numFrames);
+    mFx.mRuntime.blockPost[block][path].Process(blockBuffer, numFrames);
 
     ApplySmoothedGain(blockBuffer, numFrames, mBlockOutSmoother[block][path], blockGain[block]);
 
@@ -1367,60 +1373,60 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       const iplug::sample* rawPaths[kNumPaths] = {nullptr, nullptr, nullptr};
 
       for (int path = 0; path < activePaths; path++)
-        rawPaths[path] = mInput[path].data();
+        rawPaths[path] = mAudio.mInput[path].data();
 
-      NoiseGateUtil::CombineSidechain(rawPaths, activePaths, mGateSidechain.data(), numFrames);
+      NoiseGateUtil::CombineSidechain(rawPaths, activePaths, mAudio.mGateSidechain.data(), numFrames);
 
       for (int path = 0; path < activePaths; path++)
-        mGates[path].Process(mGateSidechain.data(), mInput[path].data(), mInput[path].data(), numFrames);
+        mGates[path].Process(mAudio.mGateSidechain.data(), mAudio.mInput[path].data(), mAudio.mInput[path].data(), numFrames);
     }
 
     // Input gain follows the gate, so raising it cannot change when the gate
     // opens and the IN meter shows the same level the models receive.
     for (int path = 0; path < activePaths; path++)
     {
-      ApplySmoothedGain(mInput[path].data(), numFrames, mInputGainSmoother[path],
+      ApplySmoothedGain(mAudio.mInput[path].data(), numFrames, mInputGainSmoother[path],
                         DBToAmp(GetParam(kInputGain)->Value()));
     }
 
     // Meter the post-gain, post-gate model input (before Global Pre). Three-amp mode meters the
     // outer L/R paths.
     {
-      iplug::sample* inL = mInputMeterBuffer.data();
+      iplug::sample* inL = mAudio.mInputMeterBuffer.data();
       iplug::sample* inR = inL + BandSplitter::kMaxBlockSize;
 
       for (int i = 0; i < numFrames; i++)
       {
         if (activePaths == 1)
-          inL[i] = inR[i] = mInput[0][i];
+          inL[i] = inR[i] = mAudio.mInput[0][i];
         else if (layout.ampMode && layout.ampCount >= 3)
         {
-          inL[i] = mInput[0][i];
-          inR[i] = mInput[2][i];
+          inL[i] = mAudio.mInput[0][i];
+          inR[i] = mAudio.mInput[2][i];
         }
         else
         {
-          inL[i] = mInput[0][i];
-          inR[i] = mInput[1][i];
+          inL[i] = mAudio.mInput[0][i];
+          inR[i] = mAudio.mInput[1][i];
         }
       }
 
       iplug::sample* inPtrs[2] = {inL, inR};
-      mInputMeterSender.ProcessBlock(inPtrs, numFrames, kCtrlInputMeter, 2, 0);
+      mAudio.mInputMeterSender.ProcessBlock(inPtrs, numFrames, kCtrlInputMeter, 2, 0);
     }
 
     // Global Pre FX (per path)
     for (int path = 0; path < activePaths; path++)
     {
-      mGlobalPre[path].Process(mInput[path].data(), numFrames);
+      mFx.mRuntime.globalPre[path].Process(mAudio.mInput[path].data(), numFrames);
     }
 
     if (layout.useCrossover)
     {
       for (int path = 0; path < activePaths; path++)
       {
-        mSplitters[path].Process(mInput[path].data(), mBandBuffers[0][path].data(), mBandBuffers[1][path].data(),
-                                 mBandBuffers[2][path].data(), numFrames);
+        mSplitters[path].Process(mAudio.mInput[path].data(), mAudio.mBandBuffers[0][path].data(), mAudio.mBandBuffers[1][path].data(),
+                                 mAudio.mBandBuffers[2][path].data(), numFrames);
       }
     }
     else
@@ -1432,7 +1438,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       {
         for (int block = 0; block < activeBlocks; block++)
         {
-          std::copy(mInput[block].begin(), mInput[block].begin() + numFrames, mBandBuffers[block][block].begin());
+          std::copy(mAudio.mInput[block].begin(), mAudio.mInput[block].begin() + numFrames, mAudio.mBandBuffers[block][block].begin());
         }
       }
       else
@@ -1441,7 +1447,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         {
           for (int block = 0; block < activeBlocks; block++)
           {
-            std::copy(mInput[path].begin(), mInput[path].begin() + numFrames, mBandBuffers[block][path].begin());
+            std::copy(mAudio.mInput[path].begin(), mAudio.mInput[path].begin() + numFrames, mAudio.mBandBuffers[block][path].begin());
           }
         }
       }
@@ -1468,8 +1474,8 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     // and sent through the shared IR stage below.
     for (int path = 0; path < activePaths; path++)
     {
-      std::fill(mMix[path].begin(), mMix[path].begin() + numFrames, 0.0);
-      std::fill(mDry[path].begin(), mDry[path].begin() + numFrames, 0.0);
+      std::fill(mAudio.mMix[path].begin(), mAudio.mMix[path].begin() + numFrames, 0.0);
+      std::fill(mAudio.mDry[path].begin(), mAudio.mDry[path].begin() + numFrames, 0.0);
     }
 
     for (int path = 0; path < activePaths; path++)
@@ -1479,10 +1485,10 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         if (layout.ampMode && layout.ampCount >= 2 && block != path)
           continue;
 
-        auto& destination = irBypass[block] ? mDry[path] : mMix[path];
+        auto& destination = irBypass[block] ? mAudio.mDry[path] : mAudio.mMix[path];
 
         for (int i = 0; i < numFrames; i++)
-          destination[i] += mBandBuffers[block][path][i];
+          destination[i] += mAudio.mBandBuffers[block][path][i];
       }
     }
 
@@ -1492,20 +1498,20 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     {
       if (widenSamples[path] > 0.0)
       {
-        mWidenDelayWet[path].Process(mMix[path].data(), numFrames, widenSamples[path]);
-        mWidenDelayDry[path].Process(mDry[path].data(), numFrames, widenSamples[path]);
+        mWidenDelayWet[path].Process(mAudio.mMix[path].data(), numFrames, widenSamples[path]);
+        mWidenDelayDry[path].Process(mAudio.mDry[path].data(), numFrames, widenSamples[path]);
       }
       else
       {
-        mWidenDelayWet[path].Write(mMix[path].data(), numFrames);
-        mWidenDelayDry[path].Write(mDry[path].data(), numFrames);
+        mWidenDelayWet[path].Write(mAudio.mMix[path].data(), numFrames);
+        mWidenDelayDry[path].Write(mAudio.mDry[path].data(), numFrames);
       }
     }
 
     // Global Post FX (wet-only, before IR)
     for (int path = 0; path < activePaths; path++)
     {
-      mGlobalPost[path].Process(mMix[path].data(), numFrames);
+      mFx.mRuntime.globalPost[path].Process(mAudio.mMix[path].data(), numFrames);
     }
 
     for (int path = 0; path < activePaths; path++)
@@ -1513,7 +1519,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
       if (!anyIR)
         continue;
 
-      ApplySmoothedGain(mMix[path].data(), numFrames, mIRInSmoother[path],
+      ApplySmoothedGain(mAudio.mMix[path].data(), numFrames, mIRInSmoother[path],
                         DBToAmp(GetParam(kSharedIRIn)->Value()));
 
       bool processed[kNumIRSlots] = {false, false};
@@ -1525,8 +1531,8 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         if (!loaded)
           continue;
 
-        auto& scratch = mIRScratch[slot][path];
-        std::copy(mMix[path].begin(), mMix[path].begin() + numFrames, scratch.begin());
+        auto& scratch = mAudio.mIRScratch[slot][path];
+        std::copy(mAudio.mMix[path].begin(), mAudio.mMix[path].begin() + numFrames, scratch.begin());
 
         mSharedIRChains[slot][path].ProcessIR(scratch.data(), numFrames);
 
@@ -1534,7 +1540,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         // does not jump in level. The per-slot level knob is a manual trim on
         // top of that match. Both loaded IRs keep running even at zero weight
         // so their convolution state stays continuous while a MIX knob moves.
-        const double targetIRGain = (irGainMatch ? mIRMatchedGain[slot].load() : 1.0) * irSlotLevel[slot];
+        const double targetIRGain = (irGainMatch ? mMatch.mIRMatchedGain[slot].load() : 1.0) * irSlotLevel[slot];
         const double weight = irWeights[static_cast<size_t>(path)][static_cast<size_t>(slot)];
 
         ApplySmoothedGain(scratch.data(), numFrames, mIRMatchSmoother[slot][path], targetIRGain, weight);
@@ -1548,13 +1554,13 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
         for (int slot = 0; slot < kNumIRSlots; slot++)
         {
           if (processed[slot])
-            sum += mIRScratch[slot][path][i];
+            sum += mAudio.mIRScratch[slot][path][i];
         }
 
-        mMix[path][i] = sum;
+        mAudio.mMix[path][i] = sum;
       }
 
-      ApplySmoothedGain(mMix[path].data(), numFrames, mIROutSmoother[path],
+      ApplySmoothedGain(mAudio.mMix[path].data(), numFrames, mIROutSmoother[path],
                         DBToAmp(GetParam(kSharedIROut)->Value()));
     }
 
@@ -1562,7 +1568,7 @@ void DropbearLoader::ProcessBlock(sample** inputs, sample** outputs, int nFrames
     for (int path = 0; path < activePaths; path++)
     {
       for (int i = 0; i < numFrames; i++)
-        mMix[path][i] += mDry[path][i];
+        mAudio.mMix[path][i] += mAudio.mDry[path][i];
     }
 
     FoldAndWriteOutputs(outputs, offset, numFrames, layout, outputStereo, nChansOut);
@@ -1724,30 +1730,6 @@ void DropbearLoader::HandleFileLoadFailure(FileTargetKind kind, int index, const
     ReportLoadError(title, reason.empty() ? "The file could not be loaded." : reason);
 }
 
-void DropbearLoader::RestoreFileTarget(FileTargetKind kind, int index, const std::string& path, int counter)
-{
-  std::lock_guard<std::mutex> lock(mPathMutex);
-
-  if (kind == FileTargetKind::Model)
-  {
-    if (index < 0 || index >= kNumBands)
-      return;
-
-    mModelPaths[index].Set(path.c_str());
-    mModelLoadCounter[index] = counter;
-  }
-  else
-  {
-    if (index < 0 || index >= kNumIRFiles)
-      return;
-
-    mSharedIRPaths[index].Set(path.c_str());
-    mIRLoadCounter[index] = counter;
-  }
-
-  mNeedsLabelUpdate.store(true);
-}
-
 void DropbearLoader::QueueFileLoadFailure(FileTargetKind kind, int index, const std::string& path)
 {
   std::lock_guard<std::mutex> lock(mFileRecoveryMutex);
@@ -1792,7 +1774,7 @@ void DropbearLoader::FlushFileRecovery()
     return;
   }
 
-  const auto guard = mPresetChangeAlive;
+  const auto guard = mPreset.mPresetChangeAlive;
   const bool isModel = failure.kind == FileTargetKind::Model;
   const std::string title = isModel ? "Model file not found" : "IR file not found";
   const std::string message = "The file could not be loaded because it is no longer at:\n" + failure.path +
@@ -1850,14 +1832,14 @@ void DropbearLoader::RefreshFxButtonStates()
   bool globalPost = false;
 
   {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-    globalPre = mFxDescriptions.globalPre[0].enabled;
-    globalPost = mFxDescriptions.globalPost[0].enabled;
+    std::lock_guard<std::mutex> lock(mFx.mFxDescriptionMutex);
+    globalPre = mFx.mFxDescriptions.globalPre[0].enabled;
+    globalPost = mFx.mFxDescriptions.globalPost[0].enabled;
 
     for (int b = 0; b < kNumBands; b++)
     {
-      blockPre[b] = mFxDescriptions.blockPre[b][0].enabled;
-      blockPost[b] = mFxDescriptions.blockPost[b][0].enabled;
+      blockPre[b] = mFx.mFxDescriptions.blockPre[b][0].enabled;
+      blockPost[b] = mFx.mFxDescriptions.blockPost[b][0].enabled;
     }
   }
 
@@ -1900,8 +1882,8 @@ void DropbearLoader::OnIdle()
 
   // Retired DSP is destroyed here, on the message thread, never in the audio
   // callback. Commands that could not fit in the ring are retried too.
-  DrainFxTrash();
-  mFxCommands.FlushOverflow();
+  mFx.DrainTrash();
+  mFx.mFxCommands.FlushOverflow();
 
   for (int b = 0; b < kNumBands; b++)
     for (int p = 0; p < kNumPaths; p++)
@@ -1920,7 +1902,7 @@ void DropbearLoader::OnIdle()
 
   // Detect model/IR, lite and gain-match switch changes and queue offline
   // matching.
-  UpdateMatching();
+  mMatch.UpdateMatching();
 
   // Apply finished auto-level measurements before the label refresh below
   // restores their buttons in the same idle pass.
@@ -1930,8 +1912,8 @@ void DropbearLoader::OnIdle()
   FlushFileRecovery();
 
   // Library imports/rescans finish off-thread; commit and refresh here.
-  PumpLibraryWorker();
-  PollLibrarySearchEntry();
+  mLibrary.PumpLibraryWorker();
+  mLibrary.PollLibrarySearchEntry();
 
   // Slimming and label updates touch the DSP/UI only from the UI thread.
   if (mNeedsSlimUpdate.exchange(false))
@@ -1940,8 +1922,8 @@ void DropbearLoader::OnIdle()
   if (mNeedsLabelUpdate.exchange(false))
     UpdateFileLabels();
 
-  if (mNeedsPresetUiUpdate.exchange(false))
-    RefreshPresetUi();
+  if (mPreset.mNeedsPresetUiUpdate.exchange(false))
+    mPreset.RefreshPresetUi();
 
   const int splitMode = std::clamp(static_cast<int>(std::lround(GetParam(kSplitMode)->Value())), 0, 2);
   const int ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5 ? 1 : 0;
@@ -1968,18 +1950,18 @@ void DropbearLoader::OnIdle()
 
   // A restore replaced the chain descriptions; rebind an open board so its
   // next edit cannot commit the pre-restore copy over the restored chain.
-  if (mNeedsFxBoardRebind.exchange(false, std::memory_order_acq_rel) && mFxBoard && mFxChainPopup &&
+  if (mFx.mNeedsFxBoardRebind.exchange(false, std::memory_order_acq_rel) && mFxBoard && mFxChainPopup &&
       !mFxChainPopup->IsHidden())
     OpenFxChainPopup(mFxChainScope, mFxChainBand);
 
   if (mBpmControl) mBpmControl->Tick();
-  if (mNeedsConvolutionIRRefresh.exchange(false, std::memory_order_acq_rel))
-    RefreshConvolutionIRs();
+  if (mFx.mNeedsConvolutionIRRefresh.exchange(false, std::memory_order_acq_rel))
+    mFx.RebuildFromDescriptions(mSampleRate.load(std::memory_order_acquire));
   UpdatePopupAvailability();
   UpdateHostLatency();
 
-  mInputMeterSender.TransmitData(*this);
-  mOutputMeterSender.TransmitData(*this);
+  mAudio.mInputMeterSender.TransmitData(*this);
+  mAudio.mOutputMeterSender.TransmitData(*this);
 
   UpdateStandaloneChrome();
 
@@ -1997,21 +1979,21 @@ void DropbearLoader::OnParamChange(int paramIdx)
   if (paramIdx >= 0 && paramIdx < kNumParams)
   {
     const double value = GetParam(paramIdx)->Value();
-    const double previous = mPresetParamCache[static_cast<size_t>(paramIdx)].load(std::memory_order_acquire);
+    const double previous = mPreset.mPresetParamCache[static_cast<size_t>(paramIdx)].load(std::memory_order_acquire);
     valueChanged = std::fabs(value - previous) > 1e-9;
-    mPresetParamCache[static_cast<size_t>(paramIdx)].store(value, std::memory_order_release);
+    mPreset.mPresetParamCache[static_cast<size_t>(paramIdx)].store(value, std::memory_order_release);
   }
 
   // SetParameterValue() already published the value and notified the host;
   // re-running routing decisions here would recurse.
-  if (mApplyingForcedParam.load(std::memory_order_acquire))
+  if (mPreset.mApplyingForcedParam.load(std::memory_order_acquire))
     return;
 
-  // The preset load path raises mPresetDirtySuppression so restoring all
+  // The preset load path raises mPreset.mPresetDirtySuppression so restoring all
   // parameters is not treated as an edit. A startup reset changes no values,
   // so it must not raise the optimistic dirty flag either.
   if (valueChanged)
-    MarkPresetDirty();
+    mPreset.MarkPresetDirty();
 
   const bool ampMode = GetParam(kAmpModeEnabled)->Value() > 0.5;
   const int ampCount = std::clamp(static_cast<int>(std::lround(GetParam(kAmpCount)->Value())), 0, 2);
@@ -2045,7 +2027,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
       if (!outputStereo)
       {
         mOutputLockedByAmpMode = true;
-        SetParameterValue(kOutputStereoMode, 1.0);
+        mPreset.SetParameterValue(kOutputStereoMode, 1.0);
       }
     }
     else if (mOutputLockedByAmpMode)
@@ -2053,7 +2035,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
       mOutputLockedByAmpMode = false;
 
       if (!inputStereo && outputStereo)
-        SetParameterValue(kOutputStereoMode, 0.0);
+        mPreset.SetParameterValue(kOutputStereoMode, 0.0);
     }
 
     mNeedsRoutingReset.store(true, std::memory_order_release);
@@ -2071,7 +2053,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
     // that touch flip kAmpMixInitialized would make a fresh "New Preset" look
     // modified and trigger the discard prompt on the first preset selection.
     if (valueChanged && ampMode && !mApplyingAmpMixDefaults)
-      SetParameterValue(kAmpMixInitialized, 1.0);
+      mPreset.SetParameterValue(kAmpMixInitialized, 1.0);
   }
   else if (paramIdx == kInputStereoMode)
   {
@@ -2086,7 +2068,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
         if (!ampForcedStereo)
           mOutputLockedByInputStereo = true;
 
-        SetParameterValue(kOutputStereoMode, 1.0);
+        mPreset.SetParameterValue(kOutputStereoMode, 1.0);
       }
     }
     else if (mOutputLockedByInputStereo)
@@ -2094,7 +2076,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
       mOutputLockedByInputStereo = false;
 
       if (outputStereo && !ampForcedStereo)
-        SetParameterValue(kOutputStereoMode, 0.0);
+        mPreset.SetParameterValue(kOutputStereoMode, 0.0);
     }
 
     mNeedsRoutingReset.store(true, std::memory_order_release);
@@ -2105,7 +2087,7 @@ void DropbearLoader::OnParamChange(int paramIdx)
 
     if ((ampForcedStereo || inputStereo) && !outputStereo)
     {
-      SetParameterValue(kOutputStereoMode, 1.0);
+      mPreset.SetParameterValue(kOutputStereoMode, 1.0);
       return;
     }
 
@@ -2144,14 +2126,14 @@ void DropbearLoader::LoadFile(int band)
   WDL_String initialDir;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    initialDir.Set(mModelPaths[band].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    initialDir.Set(mMatch.mModelPaths[band].Get());
   }
 
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryOrBrowse(true, false, false, "SELECT NAM MODEL", initialDir, [this, band](const char* path) {
+  mLibrary.OpenLibraryOrBrowse(true, false, false, "SELECT NAM MODEL", initialDir, [this, band](const char* path) {
     if (!mShuttingDown.load(std::memory_order_acquire))
       StageFile(band, path);
   });
@@ -2167,14 +2149,14 @@ void DropbearLoader::LoadSharedIR(int slot)
   WDL_String initialDir;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    initialDir.Set(mSharedIRPaths[slot].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    initialDir.Set(mMatch.mSharedIRPaths[slot].Get());
   }
 
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryOrBrowse(false, true, false, "SELECT IR", initialDir, [this, slot](const char* path) {
+  mLibrary.OpenLibraryOrBrowse(false, true, false, "SELECT IR", initialDir, [this, slot](const char* path) {
     if (!mShuttingDown.load(std::memory_order_acquire))
       StageSharedIR(slot, path);
   });
@@ -2185,20 +2167,20 @@ void DropbearLoader::StageFile(int band, const char* path, bool preservePrevious
   if (band < 0 || band >= kNumBands || path == nullptr)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
   // Stop any measurement still running for the previous file. Its result is no
   // longer valid and must not swap that file back in after this load.
-  CancelModelMatch(band);
+  mMatch.CancelModelMatch(band);
 
   // A deferred load keeps the previous DSP audible. Remember its path/counter
   // so a failure can put them back instead of advertising the failed file.
   // A restore already captured them before advertising the new path.
-  if (!preservePrevious && !mPendingModelApply[band].load(std::memory_order_acquire))
+  if (!preservePrevious && !mMatch.mPendingModelApply[band].load(std::memory_order_acquire))
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    mPreviousModelPath[band].Set(mModelPaths[band].Get());
-    mPreviousModelCounter[band] = mModelLoadCounter[band];
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    mMatch.mPreviousModelPath[band].Set(mMatch.mModelPaths[band].Get());
+    mMatch.mPreviousModelCounter[band] = mMatch.mModelLoadCounter[band];
   }
 
   const double sampleRate = CurrentSampleRate();
@@ -2209,17 +2191,17 @@ void DropbearLoader::StageFile(int band, const char* path, bool preservePrevious
     // Keep the old model audible until the new one has been measured. MatchJob
     // carries applyOnComplete, so the new DSP and its gain are staged together.
     {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      mModelPaths[band].Set(path);
-      ++mModelLoadCounter[band];
+      std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+      mMatch.mModelPaths[band].Set(path);
+      ++mMatch.mModelLoadCounter[band];
     }
 
-    mPendingModelApply[band].store(true, std::memory_order_release);
+    mMatch.mPendingModelApply[band].store(true, std::memory_order_release);
     mNeedsLabelUpdate.store(true);
     return;
   }
 
-  mPendingModelApply[band].store(false, std::memory_order_release);
+  mMatch.mPendingModelApply[band].store(false, std::memory_order_release);
 
   std::string error;
   // Parse the model once, then give every path its own instance so either
@@ -2231,10 +2213,10 @@ void DropbearLoader::StageFile(int band, const char* path, bool preservePrevious
   if (loaded)
   {
     {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      mModelPaths[band].Set(path);
+      std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+      mMatch.mModelPaths[band].Set(path);
       // A fresh load invalidates any previous match, even for the same file.
-      ++mModelLoadCounter[band];
+      ++mMatch.mModelLoadCounter[band];
     }
 
     mNeedsSlimUpdate.store(true);
@@ -2254,8 +2236,8 @@ bool DropbearLoader::BandHasModel(int band) const
   if (band < 0 || band >= kNumBands)
     return false;
 
-  std::lock_guard<std::mutex> lock(mPathMutex);
-  return mModelPaths[band].GetLength() > 0;
+  std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+  return mMatch.mModelPaths[band].GetLength() > 0;
 }
 
 std::vector<WDL_String> DropbearLoader::CachedFilesWithExt(const char* path, const char* extension) const
@@ -2279,8 +2261,8 @@ int DropbearLoader::ModelFileCount(int band) const
   WDL_String path;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    path.Set(mModelPaths[band].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    path.Set(mMatch.mModelPaths[band].Get());
   }
 
   return static_cast<int>(CachedFilesWithExt(path.Get(), ".nam").size());
@@ -2294,8 +2276,8 @@ int DropbearLoader::SharedIRFileCount(int slot) const
   WDL_String path;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    path.Set(mSharedIRPaths[slot].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    path.Set(mMatch.mSharedIRPaths[slot].Get());
   }
 
   return static_cast<int>(CachedFilesWithExt(path.Get(), ".wav").size());
@@ -2309,8 +2291,8 @@ void DropbearLoader::StepModel(int band, int direction)
   WDL_String currentPath;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    currentPath.Set(mModelPaths[band].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    currentPath.Set(mMatch.mModelPaths[band].Get());
   }
 
   const std::vector<WDL_String> files = CachedFilesWithExt(currentPath.Get(), ".nam");
@@ -2329,8 +2311,8 @@ void DropbearLoader::StepIR(int slot, int direction)
   WDL_String currentPath;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    currentPath.Set(mSharedIRPaths[slot].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    currentPath.Set(mMatch.mSharedIRPaths[slot].Get());
   }
 
   const std::vector<WDL_String> files = CachedFilesWithExt(currentPath.Get(), ".wav");
@@ -2346,17 +2328,17 @@ void DropbearLoader::StageSharedIR(int slot, const char* path, bool preservePrev
   if (slot < 0 || slot >= kNumIRSlots || path == nullptr)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelIRMatch(slot);
+  mMatch.CancelIRMatch(slot);
 
   // As with models, a deferred IR load leaves the old IR playing until the
   // measurement finishes, so keep its identity for failure recovery.
-  if (!preservePrevious && !mPendingIRApply[slot].load(std::memory_order_acquire))
+  if (!preservePrevious && !mMatch.mPendingIRApply[slot].load(std::memory_order_acquire))
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    mPreviousIRPath[slot].Set(mSharedIRPaths[slot].Get());
-    mPreviousIRCounter[slot] = mIRLoadCounter[slot];
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    mMatch.mPreviousIRPath[slot].Set(mMatch.mSharedIRPaths[slot].Get());
+    mMatch.mPreviousIRCounter[slot] = mMatch.mIRLoadCounter[slot];
   }
 
   const double sampleRate = CurrentSampleRate();
@@ -2365,17 +2347,17 @@ void DropbearLoader::StageSharedIR(int slot, const char* path, bool preservePrev
   if (deferForMatch)
   {
     {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      mSharedIRPaths[slot].Set(path);
-      ++mIRLoadCounter[slot];
+      std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+      mMatch.mSharedIRPaths[slot].Set(path);
+      ++mMatch.mIRLoadCounter[slot];
     }
 
-    mPendingIRApply[slot].store(true, std::memory_order_release);
+    mMatch.mPendingIRApply[slot].store(true, std::memory_order_release);
     mNeedsLabelUpdate.store(true);
     return;
   }
 
-  mPendingIRApply[slot].store(false, std::memory_order_release);
+  mMatch.mPendingIRApply[slot].store(false, std::memory_order_release);
 
   std::string error;
   // All paths use the same IR file; decode it once and stage an independent
@@ -2386,10 +2368,10 @@ void DropbearLoader::StageSharedIR(int slot, const char* path, bool preservePrev
   if (loaded)
   {
     {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      mSharedIRPaths[slot].Set(path);
+      std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+      mMatch.mSharedIRPaths[slot].Set(path);
       // A fresh load invalidates any previous gain match, even for the same file.
-      ++mIRLoadCounter[slot];
+      ++mMatch.mIRLoadCounter[slot];
     }
 
     mNeedsLabelUpdate.store(true);
@@ -2407,21 +2389,21 @@ void DropbearLoader::ClearModel(int band)
   if (band < 0 || band >= kNumBands)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelModelMatch(band);
+  mMatch.CancelModelMatch(band);
 
   for (int side = 0; side < kNumPaths; side++)
     mBands[band][side].ClearModel();
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    mModelPaths[band].Set("");
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    mMatch.mModelPaths[band].Set("");
     // Force the next UpdateMatching() pass to cancel any queued match.
-    ++mModelLoadCounter[band];
+    ++mMatch.mModelLoadCounter[band];
     // Clearing is now the "previous" state for any later deferred load.
-    mPreviousModelPath[band].Set("");
-    mPreviousModelCounter[band] = mModelLoadCounter[band];
+    mMatch.mPreviousModelPath[band].Set("");
+    mMatch.mPreviousModelCounter[band] = mMatch.mModelLoadCounter[band];
   }
 
   mNeedsLabelUpdate.store(true);
@@ -2432,20 +2414,20 @@ void DropbearLoader::ClearSharedIR(int slot)
   if (slot < 0 || slot >= kNumIRSlots)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelIRMatch(slot);
+  mMatch.CancelIRMatch(slot);
 
   for (int side = 0; side < kNumPaths; side++)
     mSharedIRChains[slot][side].ClearIR();
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    mSharedIRPaths[slot].Set("");
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    mMatch.mSharedIRPaths[slot].Set("");
     // Force the next UpdateMatching() pass to cancel any queued match.
-    ++mIRLoadCounter[slot];
-    mPreviousIRPath[slot].Set("");
-    mPreviousIRCounter[slot] = mIRLoadCounter[slot];
+    ++mMatch.mIRLoadCounter[slot];
+    mMatch.mPreviousIRPath[slot].Set("");
+    mMatch.mPreviousIRCounter[slot] = mMatch.mIRLoadCounter[slot];
   }
 
   mNeedsLabelUpdate.store(true);
@@ -2461,14 +2443,14 @@ void DropbearLoader::LoadReverbIR()
   WDL_String initialDir;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    initialDir.Set(mSharedIRPaths[kReverbIRSlot].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    initialDir.Set(mMatch.mSharedIRPaths[kReverbIRSlot].Get());
   }
 
   if (initialDir.GetLength() > 0)
     initialDir.remove_filepart();
 
-  OpenLibraryOrBrowse(false, true, true, "SELECT REVERB IR", initialDir, [this](const char* path) {
+  mLibrary.OpenLibraryOrBrowse(false, true, true, "SELECT REVERB IR", initialDir, [this](const char* path) {
     if (!mShuttingDown.load(std::memory_order_acquire))
       StageReverbIR(path);
   });
@@ -2479,8 +2461,8 @@ int DropbearLoader::ReverbIRFileCount() const
   WDL_String path;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    path.Set(mSharedIRPaths[kReverbIRSlot].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    path.Set(mMatch.mSharedIRPaths[kReverbIRSlot].Get());
   }
 
   return static_cast<int>(CachedFilesWithExt(path.Get(), ".wav").size());
@@ -2494,8 +2476,8 @@ void DropbearLoader::StepReverbIR(int direction)
   WDL_String currentPath;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    currentPath.Set(mSharedIRPaths[kReverbIRSlot].Get());
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    currentPath.Set(mMatch.mSharedIRPaths[kReverbIRSlot].Get());
   }
 
   const std::vector<WDL_String> files = CachedFilesWithExt(currentPath.Get(), ".wav");
@@ -2511,15 +2493,15 @@ void DropbearLoader::StageReverbIR(const char* path, bool preservePrevious)
   if (path == nullptr)
     return;
 
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelIRMatch(kReverbIRSlot);
+  mMatch.CancelIRMatch(kReverbIRSlot);
 
-  if (!preservePrevious && !mPendingIRApply[kReverbIRSlot].load(std::memory_order_acquire))
+  if (!preservePrevious && !mMatch.mPendingIRApply[kReverbIRSlot].load(std::memory_order_acquire))
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    mPreviousIRPath[kReverbIRSlot].Set(mSharedIRPaths[kReverbIRSlot].Get());
-    mPreviousIRCounter[kReverbIRSlot] = mIRLoadCounter[kReverbIRSlot];
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    mMatch.mPreviousIRPath[kReverbIRSlot].Set(mMatch.mSharedIRPaths[kReverbIRSlot].Get());
+    mMatch.mPreviousIRCounter[kReverbIRSlot] = mMatch.mIRLoadCounter[kReverbIRSlot];
   }
 
   std::string error;
@@ -2536,34 +2518,34 @@ void DropbearLoader::StageReverbIR(const char* path, bool preservePrevious)
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    mSharedIRPaths[kReverbIRSlot].Set(path);
-    ++mIRLoadCounter[kReverbIRSlot];
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    mMatch.mSharedIRPaths[kReverbIRSlot].Set(path);
+    ++mMatch.mIRLoadCounter[kReverbIRSlot];
   }
 
-  mReverbIRStereo.store(irChannels == 2, std::memory_order_release);
-  mPendingIRApply[kReverbIRSlot].store(true, std::memory_order_release);
+  mMatch.mReverbIRStereo.store(irChannels == 2, std::memory_order_release);
+  mMatch.mPendingIRApply[kReverbIRSlot].store(true, std::memory_order_release);
   mNeedsLabelUpdate.store(true);
 }
 
 void DropbearLoader::ClearReverbIR()
 {
-  MarkPresetDirty();
+  mPreset.MarkPresetDirty();
 
-  CancelIRMatch(kReverbIRSlot);
+  mMatch.CancelIRMatch(kReverbIRSlot);
 
   for (int side = 0; side < kNumPaths; side++)
     mReverbIRChains[side].ClearIR();
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    mSharedIRPaths[kReverbIRSlot].Set("");
-    ++mIRLoadCounter[kReverbIRSlot];
-    mPreviousIRPath[kReverbIRSlot].Set("");
-    mPreviousIRCounter[kReverbIRSlot] = mIRLoadCounter[kReverbIRSlot];
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    mMatch.mSharedIRPaths[kReverbIRSlot].Set("");
+    ++mMatch.mIRLoadCounter[kReverbIRSlot];
+    mMatch.mPreviousIRPath[kReverbIRSlot].Set("");
+    mMatch.mPreviousIRCounter[kReverbIRSlot] = mMatch.mIRLoadCounter[kReverbIRSlot];
   }
 
-  mReverbIRStereo.store(false, std::memory_order_release);
+  mMatch.mReverbIRStereo.store(false, std::memory_order_release);
 
   // The audio thread settles the mix smoother to zero once the staged clear
   // lands; do not touch that state from the UI thread.
@@ -2574,17 +2556,17 @@ void DropbearLoader::RunRestore(const MatchJob& job)
 {
   // Build the restored FX runtime off the host's state-restore thread and hand
   // it to the audio thread. Retries internally if the description mirror moved.
-  RebuildFxRuntimeFromDescriptions();
+  mFx.RebuildFromDescriptions(mSampleRate.load(std::memory_order_acquire));
 
   // The restore's own loads must not mark the freshly restored preset dirty.
-  const PresetDirtySuppression suppress(*this);
+  const PresetController::PresetDirtySuppression suppress(mPreset);
 
   for (int b = 0; b < kNumBands; b++)
   {
     {
-      std::lock_guard<std::mutex> lock(mPathMutex);
+      std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
       // A user load after the restore request wins.
-      if (mModelLoadCounter[b] != job.restoreModelCounters[static_cast<size_t>(b)])
+      if (mMatch.mModelLoadCounter[b] != job.restoreModelCounters[static_cast<size_t>(b)])
         continue;
     }
 
@@ -2599,8 +2581,8 @@ void DropbearLoader::RunRestore(const MatchJob& job)
   for (int f = 0; f < kNumIRFiles; f++)
   {
     {
-      std::lock_guard<std::mutex> lock(mPathMutex);
-      if (mIRLoadCounter[f] != job.restoreIRCounters[static_cast<size_t>(f)])
+      std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+      if (mMatch.mIRLoadCounter[f] != job.restoreIRCounters[static_cast<size_t>(f)])
         continue;
     }
 
@@ -2657,7 +2639,7 @@ void DropbearLoader::OpenFxChainPopup(FxChainScope scope, int band)
   mFxChainPopup->SetTitleLeftInset(12.f);
   mFxChainScope = scope;
   mFxChainBand = std::clamp(band, 0, kNumBands - 1);
-  const EffectChainDescription chain = FxChainFor(scope, band);
+  const EffectChainDescription chain = mFx.Description(scope, band);
   mFxBoard->SetContext(
     chain,
     MakeFxBoardCallbacks(scope, band));
@@ -2886,9 +2868,9 @@ void DropbearLoader::UpdateRoutingUi()
   bool hasB = false;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
-    hasA = mSharedIRPaths[0].GetLength() > 0;
-    hasB = mSharedIRPaths[1].GetLength() > 0;
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
+    hasA = mMatch.mSharedIRPaths[0].GetLength() > 0;
+    hasB = mMatch.mSharedIRPaths[1].GetLength() > 0;
   }
 
   // Crossfading only makes sense when both IR slots are loaded; a single loaded
@@ -2967,13 +2949,13 @@ void DropbearLoader::UpdateFileLabels()
   WDL_String irPaths[kNumIRFiles];
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
 
     for (int b = 0; b < kNumBands; b++)
-      modelPaths[b].Set(mModelPaths[b].Get());
+      modelPaths[b].Set(mMatch.mModelPaths[b].Get());
 
     for (int slot = 0; slot < kNumIRFiles; slot++)
-      irPaths[slot].Set(mSharedIRPaths[slot].Get());
+      irPaths[slot].Set(mMatch.mSharedIRPaths[slot].Get());
   }
 
   const bool irGainMatch = GetParam(kIRGainMatch)->Value() > 0.5;
@@ -2991,7 +2973,7 @@ void DropbearLoader::UpdateFileLabels()
       // The loaded model's filename replaces the prompt inside the button.
       if (auto* pButton = dynamic_cast<ActionButtonControl*>(pGraphics->GetControlWithTag(kLoadTags[b])))
       {
-        const std::string display = hasModel ? FileDisplayName(modelPaths[b].Get()) : std::string("LOAD NAM MODEL");
+        const std::string display = hasModel ? mLibrary.FileDisplayName(modelPaths[b].Get()) : std::string("LOAD NAM MODEL");
         pButton->SetLabel(display.c_str());
         pButton->SetColor(hasModel ? kPrimaryAccentColor : kButtonOffColor);
       }
@@ -3012,13 +2994,13 @@ void DropbearLoader::UpdateFileLabels()
 
           if (GetParam(kNamGainMatch)->Value() > 0.5)
           {
-            if (mMatchPending[b].load())
+            if (mMatch.mMatchPending[b].load())
               AppendStatus(label, "gain matching...");
-            else if (mMatchFailed[b].load())
+            else if (mMatch.mMatchFailed[b].load())
               AppendStatus(label, "gain match failed");
             else
             {
-              const double gain = mNamMatchedGain[b].load();
+              const double gain = mMatch.mNamMatchedGain[b].load();
               const double gainDb = gain > 0.0 ? 20.0 * std::log10(gain) : 0.0;
               WDL_String match;
               match.SetFormatted(32, "match %+.1f dB", gainDb);
@@ -3049,7 +3031,7 @@ void DropbearLoader::UpdateFileLabels()
       {
         if (hasIR)
         {
-          const std::string display = FileDisplayName(irPaths[slot].Get());
+          const std::string display = mLibrary.FileDisplayName(irPaths[slot].Get());
           pButton->SetLabel(display.c_str());
         }
         else
@@ -3084,13 +3066,13 @@ void DropbearLoader::UpdateFileLabels()
         {
           if (irGainMatch)
           {
-            if (mIRMatchPending[slot].load())
+            if (mMatch.mIRMatchPending[slot].load())
               AppendStatus(label, "gain matching...");
-            else if (mIRMatchFailed[slot].load())
+            else if (mMatch.mIRMatchFailed[slot].load())
               AppendStatus(label, "gain match failed");
             else
             {
-              const double gain = mIRMatchedGain[slot].load();
+              const double gain = mMatch.mIRMatchedGain[slot].load();
               const double gainDb = gain > 0.0 ? 20.0 * std::log10(gain) : 0.0;
               WDL_String match;
               match.SetFormatted(32, "match %+.1f dB", gainDb);
@@ -3115,7 +3097,7 @@ void DropbearLoader::UpdateFileLabels()
 
     if (auto* pButton = dynamic_cast<ActionButtonControl*>(pGraphics->GetControlWithTag(kCtrlReverbLoad)))
     {
-      const std::string display = hasReverb ? FileDisplayName(irPaths[kReverbIRSlot].Get()) : std::string("ROOM REVERB IR");
+      const std::string display = hasReverb ? mLibrary.FileDisplayName(irPaths[kReverbIRSlot].Get()) : std::string("ROOM REVERB IR");
       pButton->SetLabel(display.c_str());
       pButton->SetColor(hasReverb ? kPrimaryAccentColor : kButtonOffColor);
     }
@@ -3144,7 +3126,7 @@ void DropbearLoader::UpdateFileLabels()
 
       if (hasReverb)
       {
-        if (mReverbIRStereo.load(std::memory_order_acquire))
+        if (mMatch.mReverbIRStereo.load(std::memory_order_acquire))
           AppendStatus(label, "STEREO");
 
         const int slot = kReverbIRSlot;
@@ -3153,17 +3135,17 @@ void DropbearLoader::UpdateFileLabels()
         {
           AppendStatus(label, "MATCH OFF");
         }
-        else if (mIRMatchPending[slot].load())
+        else if (mMatch.mIRMatchPending[slot].load())
         {
           AppendStatus(label, "matching...");
         }
-        else if (mIRMatchFailed[slot].load())
+        else if (mMatch.mIRMatchFailed[slot].load())
         {
           AppendStatus(label, "match failed");
         }
         else
         {
-          const double gain = mIRMatchedGain[slot].load();
+          const double gain = mMatch.mIRMatchedGain[slot].load();
           const double gainDb = gain > 0.0 ? 20.0 * std::log10(gain) : 0.0;
           WDL_String match;
           match.SetFormatted(32, "match %+.1f dB", gainDb);

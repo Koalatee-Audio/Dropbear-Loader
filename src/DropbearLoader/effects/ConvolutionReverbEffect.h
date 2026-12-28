@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "IEffect.h"
+#include "IrLimits.h"
 
 /**
  * Serializable parameters for a convolution reverb effect node.
@@ -45,7 +46,7 @@ public:
   static constexpr const char* EffectName = "IR Reverb";
   static constexpr const char* DisplayName = "STD IR Reverb";
 
-  static constexpr int kMaxIRTaps = 8192;
+  static constexpr int kMaxIRTaps = IrLimits::kMaxTaps;
   // Two signals is the plugin's stereo maximum; history is pre-sized for both
   // so Process() never allocates.
   static constexpr int kMaxChannels = 2;

@@ -19,6 +19,8 @@
 #include "ITextEntryControl.h"
 #include "PresetList.h"
 #include "UiButtons.h"
+#include "UiLibraryBrowserModel.h"
+#include "UiLibraryBrowserRows.h"
 #include "UiModal.h"
 #include "UiPresetControls.h"
 #include "UiStyle.h"
@@ -26,19 +28,7 @@
 class LibraryBrowserPopupControl final : public ModalPopupControl
 {
 public:
-  struct Item
-  {
-    std::string hash;
-    std::string name;
-    std::string detail;
-    std::string instrument;
-    std::string modelType;
-    std::string gearType;
-    std::string toneType;
-    bool favourite = false;
-    bool isModel = false;
-    bool isReverbIr = false;
-  };
+  using Item = LibraryBrowser::Item;
 
   struct Actions
   {
@@ -400,16 +390,9 @@ private:
     Pick
   };
 
-  enum class FilterGroup
-  {
-    Kind,
-    Instrument,
-    ModelType,
-    Gear,
-    Tone
-  };
+  using FilterGroup = LibraryBrowser::FilterGroup;
 
-  static constexpr int kFilterGroupCount = 5;
+  static constexpr int kFilterGroupCount = LibraryBrowser::kFilterGroupCount;
 
   struct FilterGroupState
   {
@@ -447,31 +430,9 @@ private:
   };
 
   static constexpr int kRows = 29;
-  static constexpr float kRowHeight = 22.f;
-  static constexpr float kDetailColumnWidth = 300.f;
+  static constexpr float kRowHeight = LibraryBrowser::kRowHeight;
   static constexpr float kDropdownRowHeight = 20.f;
   static constexpr int kRenameEntryIndex = 1;
-
-  static bool ContainsCaseInsensitive(const std::string& text, const std::string& query)
-  {
-    if (query.empty())
-      return true;
-
-    const auto lower = [](std::string value) {
-      std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-      });
-      return value;
-    };
-
-    return lower(text).find(lower(query)) != std::string::npos;
-  }
-
-  static std::string PrettyTag(std::string value)
-  {
-    std::replace(value.begin(), value.end(), '_', ' ');
-    return value;
-  }
 
   static std::string Utf16ToUtf8(const std::u16string& text)
   {
@@ -520,117 +481,12 @@ private:
     return out;
   }
 
-  /** Five-point star: filled as pentagon + five triangles, or a line outline. */
-  static void DrawStar(IGraphics& g, const IRECT& rect, bool filled, const IColor& color)
-  {
-    constexpr float kPi = 3.14159265f;
-    const float cx = rect.MW();
-    const float cy = rect.MH();
-    const float outer = std::min(rect.W(), rect.H()) * 0.45f;
-    const float inner = outer * 0.45f;
-
-    float xs[10];
-    float ys[10];
-
-    for (int i = 0; i < 10; i++)
-    {
-      const float angle = -kPi / 2.f + static_cast<float>(i) * kPi / 5.f;
-      const float radius = (i % 2 == 0) ? outer : inner;
-      xs[i] = cx + std::cos(angle) * radius;
-      ys[i] = cy + std::sin(angle) * radius;
-    }
-
-    if (filled)
-    {
-      float ix[5];
-      float iy[5];
-
-      for (int i = 0; i < 5; i++)
-      {
-        ix[i] = xs[(i * 2 + 1) % 10];
-        iy[i] = ys[(i * 2 + 1) % 10];
-      }
-
-      g.FillConvexPolygon(color, ix, iy, 5);
-
-      for (int i = 0; i < 5; i++)
-      {
-        const int outerIndex = i * 2;
-        const int innerA = (outerIndex + 9) % 10;
-        const int innerB = (outerIndex + 1) % 10;
-        float tx[3] = {xs[outerIndex], xs[innerA], xs[innerB]};
-        float ty[3] = {ys[outerIndex], ys[innerA], ys[innerB]};
-        g.FillConvexPolygon(color, tx, ty, 3);
-      }
-    }
-    else
-    {
-      for (int i = 0; i < 10; i++)
-      {
-        const int next = (i + 1) % 10;
-        g.DrawLine(color, xs[i], ys[i], xs[next], ys[next], nullptr, 1.2f);
-      }
-    }
-  }
-
-  static std::string KindLabel(const std::string& value)
-  {
-    if (value == "nam")
-      return "NAM Models";
-    if (value == "cab")
-      return "Cab IRs";
-    if (value == "reverb")
-      return "Reverb IRs";
-    if (value == "fav")
-      return "Favorites";
-    return "All";
-  }
-
-  static std::string FilterValueLabel(FilterGroup group, const std::string& value)
-  {
-    if (value.empty())
-      return "All";
-
-    if (group == FilterGroup::Kind)
-      return KindLabel(value);
-
-    return PrettyTag(value);
-  }
-
-  static const char* GroupPrefix(FilterGroup group)
-  {
-    switch (group)
-    {
-      case FilterGroup::Kind: return "KIND";
-      case FilterGroup::Instrument: return "INST";
-      case FilterGroup::ModelType: return "TYPE";
-      case FilterGroup::Gear: return "GEAR";
-      case FilterGroup::Tone: return "TONE";
-    }
-
-    return "";
-  }
-
   std::array<FilterGroupState, kFilterGroupCount> mFilterGroups;
 
   void InitFilterGroups()
   {
     for (int i = 0; i < kFilterGroupCount; i++)
-      mFilterGroups[static_cast<std::size_t>(i)].prefix = GroupPrefix(static_cast<FilterGroup>(i));
-  }
-
-  bool ItemAllowedByPicker(const Item& item) const
-  {
-    if (item.isModel && !mAllowModels)
-      return false;
-
-    if (!item.isModel && !mAllowIRs)
-      return false;
-
-    if (!item.isModel && mIrRoleFiltered && item.isReverbIr != mReverbIRsOnly)
-      return false;
-
-    return true;
+      mFilterGroups[static_cast<std::size_t>(i)].prefix = LibraryBrowser::GroupPrefix(static_cast<FilterGroup>(i));
   }
 
   std::string SelectedKind() const
@@ -641,7 +497,7 @@ private:
 
   bool ItemAllowedByKindContext(const Item& item) const
   {
-    if (!ItemAllowedByPicker(item))
+    if (!LibraryBrowser::ItemAllowedByPicker(item, mAllowModels, mAllowIRs, mIrRoleFiltered, mReverbIRsOnly))
       return false;
 
     const std::string kind = SelectedKind();
@@ -782,8 +638,8 @@ private:
 
       if (!group.selected.empty())
       {
-        value = FilterValueLabel(static_cast<FilterGroup>(static_cast<int>(&group - mFilterGroups.data())),
-                                 *group.selected.begin());
+        value = LibraryBrowser::FilterValueLabel(static_cast<FilterGroup>(static_cast<int>(&group - mFilterGroups.data())),
+                                                 *group.selected.begin());
 
         if (group.selected.size() > 1)
           value += " +" + std::to_string(group.selected.size() - 1);
@@ -794,46 +650,19 @@ private:
     }
   }
 
-  bool MatchesGroup(FilterGroup group, const Item& item) const
-  {
-    const FilterGroupState& state = mFilterGroups[static_cast<std::size_t>(group)];
-
-    if (state.selected.empty())
-      return true;
-
-    switch (group)
-    {
-      case FilterGroup::Kind:
-        for (const auto& value : state.selected)
-        {
-          if ((value == "nam" && item.isModel) ||
-              (value == "cab" && !item.isModel && !item.isReverbIr) ||
-              (value == "reverb" && !item.isModel && item.isReverbIr) ||
-              (value == "fav" && item.favourite))
-            return true;
-        }
-        return false;
-      case FilterGroup::Instrument: return state.selected.count(item.instrument) > 0;
-      case FilterGroup::ModelType: return state.selected.count(item.modelType) > 0;
-      case FilterGroup::Gear: return state.selected.count(item.gearType) > 0;
-      case FilterGroup::Tone: return state.selected.count(item.toneType) > 0;
-    }
-
-    return true;
-  }
-
   bool Matches(const Item& item) const
   {
-    if (!ItemAllowedByPicker(item))
+    if (!LibraryBrowser::ItemAllowedByPicker(item, mAllowModels, mAllowIRs, mIrRoleFiltered, mReverbIRsOnly))
       return false;
 
     for (int i = 0; i < kFilterGroupCount; i++)
     {
-      if (!MatchesGroup(static_cast<FilterGroup>(i), item))
+      if (!LibraryBrowser::MatchesGroup(static_cast<FilterGroup>(i), mFilterGroups[static_cast<std::size_t>(i)].selected,
+                                        item))
         return false;
     }
 
-    return ContainsCaseInsensitive(item.name, mSearch);
+    return LibraryBrowser::ContainsCaseInsensitive(item.name, mSearch);
   }
 
   void RebuildVisible()
@@ -1075,38 +904,9 @@ private:
     return row >= 0 && row < kRows ? row : -1;
   }
 
-  struct RowLayout
-  {
-    IRECT cell;
-    IRECT name;
-    IRECT detail;
-    IRECT favourite;
-    IRECT rename;
-    IRECT details;
-    IRECT deleteIcon;
-    float contentRight = 0.f;
-  };
+  using RowLayout = LibraryBrowser::RowLayout;
 
-  /** One source of truth for row drawing, hit-testing and inline editing. */
-  RowLayout LayoutRow(int row) const
-  {
-    RowLayout layout;
-    layout.cell = ItemRowRect(row);
-    layout.contentRight = layout.cell.R - 16.f;
-
-    const float right = layout.cell.R - 14.f;
-    layout.favourite = IRECT(right - 78.f, layout.cell.T + 3.f, right - 60.f, layout.cell.B - 3.f);
-    layout.rename = IRECT(right - 58.f, layout.cell.T + 3.f, right - 40.f, layout.cell.B - 3.f);
-    layout.details = IRECT(right - 38.f, layout.cell.T + 3.f, right - 20.f, layout.cell.B - 3.f);
-    layout.deleteIcon = IRECT(right - 18.f, layout.cell.T + 3.f, right, layout.cell.B - 3.f);
-
-    const float actionsLeft = mMode == Mode::Manage ? layout.favourite.L : layout.contentRight;
-    layout.detail = IRECT(actionsLeft - kDetailColumnWidth, layout.cell.T, actionsLeft - 6.f, layout.cell.B);
-    layout.name = IRECT(layout.cell.L + 10.f, layout.cell.T, layout.detail.L - 6.f, layout.cell.B);
-    return layout;
-  }
-
-  IRECT NameRectForRow(int row) const { return LayoutRow(row).name; }
+  IRECT NameRectForRow(int row) const { return LibraryBrowser::ComputeRowLayout(mList, row, mMode == Mode::Manage).name; }
 
   RowPress RowHitAt(float x, float y) const
   {
@@ -1126,7 +926,7 @@ private:
 
     if (mMode == Mode::Manage)
     {
-      const RowLayout layout = LayoutRow(row);
+      const RowLayout layout = LibraryBrowser::ComputeRowLayout(mList, row, mMode == Mode::Manage);
 
       if (layout.deleteIcon.Contains(x, y))
         press.action = mBusy ? RowAction::None : RowAction::Delete;
@@ -1197,7 +997,7 @@ private:
         g.DrawRoundRect(kPresetSecondaryTextColor, box, 2.f, nullptr, 1.f);
       }
 
-      g.DrawText(optionText, FilterValueLabel(groupType, value).c_str(),
+      g.DrawText(optionText, LibraryBrowser::FilterValueLabel(groupType, value).c_str(),
                  IRECT(box.R + 6.f, cell.T, cell.R - 4.f, cell.B));
     }
   }
@@ -1222,7 +1022,7 @@ private:
           continue;
 
         const Item& item = *mVisible[static_cast<std::size_t>(index)];
-        const RowLayout layout = LayoutRow(row);
+        const RowLayout layout = LibraryBrowser::ComputeRowLayout(mList, row, mMode == Mode::Manage);
         const bool selected = item.hash == mSelectedHash;
 
         if (selected)
@@ -1238,9 +1038,9 @@ private:
           const IColor iconColor = kPresetSecondaryTextColor;
 
           if (item.favourite)
-            DrawStar(g, layout.favourite, true, kPresetPrimaryTextColor);
+            LibraryBrowser::DrawStar(g, layout.favourite, true, kPresetPrimaryTextColor);
           else
-            DrawStar(g, layout.favourite, false, iconColor);
+            LibraryBrowser::DrawStar(g, layout.favourite, false, iconColor);
 
           PresetIconButtonControl::DrawIcon(g, PresetIcon::Rename, layout.rename, iconColor);
           PresetIconButtonControl::DrawIcon(g, PresetIcon::Settings, layout.details, iconColor);

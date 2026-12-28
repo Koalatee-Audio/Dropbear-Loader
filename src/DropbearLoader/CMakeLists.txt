@@ -68,13 +68,26 @@ iplug_add_plugin(DropbearLoader
     BandCompressor.h
     BandSplitter.h
     config.h
+    ControlTags.h
+    ParamIds.h
     ConvolutionIRLoader.h
+    IrLimits.h
     DspUtils.h
+    DspDelay.h
+    DspFilters.h
+    DspLfo.h
+    DspRouting.h
+    DspSmoothing.h
     EffectChain.h
+    EffectChain.cpp
     BpmControl.h
+    FxChainController.h
     FxChainGainControl.h
+    FxBoardCallbacks.h
     FxHandoff.h
     FxPedalBoardControl.h
+    FxPedalInteraction.h
+    FxPedalLayout.h
     FxPedalModel.h
     FxPedalTheme.h
     FxEffectCatalog.h
@@ -82,18 +95,25 @@ iplug_add_plugin(DropbearLoader
     FxNodeParams.cpp
     DataRoot.h
     LibraryIndex.h
+    LibraryController.h
+    LibraryController.cpp
     LibraryLocation.h
     LibraryManager.h
     LibrarySession.h
     LibraryWorker.h
     MatchConstants.h
+    MatchController.h
+    MatchController.cpp
     NameUtils.h
     IconsFontaudio.h
     IconsFontRemix.h
     ModelSweep.h
+    SweepGain.h
     NamProcessor.h
     NoiseGate.h
     PresetManager.h
+    PresetController.h
+    PresetController.cpp
     PresetList.h
     ReverbMix.h
     ReverbNormalizer.h
@@ -107,6 +127,8 @@ iplug_add_plugin(DropbearLoader
     UiEffectPickerPopup.h
     UiFont.h
     UiLibraryBrowserPopup.h
+    UiLibraryBrowserModel.h
+    UiLibraryBrowserRows.h
     UiLibraryDetailsPopup.h
     UiListingCache.h
     UiMeterControl.h

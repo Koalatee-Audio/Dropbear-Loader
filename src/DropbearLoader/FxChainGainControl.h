@@ -1,7 +1,8 @@
 #pragma once
 
 // FX-chain output volume readout for the pedal-board popup header.
-#include "FxPedalModel.h"
+#include "IControl.h"
+#include "FxPedalTheme.h"
 
 /**
  * Compact FX-chain output volume readout for the pedal-board popup header.

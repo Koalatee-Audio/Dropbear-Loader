@@ -6,6 +6,7 @@ add_executable(dropbear_loader_tests
   test_presets.cpp
   test_state.cpp
   test_library.cpp
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/DropbearLoader/EffectChain.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/DropbearLoader/Sha256.cpp"
   "${IPLUG2_DIR}/IPlug/IPlugPaths.cpp"
   "${IPLUG2_DIR}/IPlug/IPlugParameter.cpp"

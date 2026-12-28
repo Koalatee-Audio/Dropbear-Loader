@@ -711,7 +711,9 @@ effects inside each chain* is free.
 ## UI implementation notes
 
 - The top header strip puts the Dropbear emblem and the all-caps
-  **DROPBEAR LOADER** wordmark at the left edge. The emblem is the committed
+  **DROPBEAR LOADER** wordmark at the left edge, with the plugin version
+  (`v` + `PLUG_VERSION_STR`) stacked under the wordmark in the small UI font.
+  The emblem is the committed
   `dropbear-logo.png` / `dropbear-logo@2x.png` pair embedded as `PNG`
   resources; the centred preset group and the standalone settings cog keep
   their existing positions. The left icon group sits between the wordmark and
@@ -771,6 +773,92 @@ effects inside each chain* is free.
   16, header 23, popup title 19 px). The fontaudio and Remix Icon glyph fonts are
   bundled too. The internal font ID is `DropbearLoaderUIFont`.
 
+## Architecture map
+
+The source is organised by subsystem. A file belongs to the subsystem whose
+policy it implements, not to the file that happens to call it.
+
+| Subsystem | Main files | Responsibility |
+|---|---|---|
+| Plugin shell | `DropbearLoader.h`, `DropbearLoader.cpp`, `DropbearLoaderState.cpp`, `DropbearLoaderApp.cpp` | iPlug2 plugin lifecycle, parameter and control-tag enums, editor entry point, top-level audio path, host/preset state (de)serialization, standalone window chrome and timing hooks |
+| Subsystem state | `AudioBuffers.h`, `EditorControls.h`, `FxChainController.h`, `MatchController.h`, `PresetController.h`, `LibraryController.h` | State grouped per subsystem: `AudioBuffers` is `mAudio`, the FX/match/preset/library controllers are composed members, and `EditorControls` remains the one inherited mixin |
+| DSP | `BandSplitter.h`, `BandCompressor.h`, `NoiseGate.h`, `ToneEq.h`, `ReverbStage.h`, `ReverbMix.h`, `ReverbNormalizer.h`, `DspUtils.h`, `NamProcessor.h`, `ModelSweep.h`, `AutoLevel.h` | Real-time and offline signal processing plus the shared NAM/IR wrapper; no UI, preset or file-storage policy |
+| Effects | `effects/IEffect.h`, `effects/DriveDsp.h`, `effects/*Effect.h` | One header per effect implementing the `IEffect` contract, plus shared drive cores |
+| FX model and pedal board | `EffectChain.h`, `FxEffectCatalog.h`, `FxNodeParams.h/.cpp`, `FxPedalModel.h`, `FxPedalTheme.h`, `FxPedalBoardControl.h`, `FxChainGainControl.h`, `FxHandoff.h` | Chain descriptions and runtime chain containers, knob specs, pedal-board UI, and the lock-free UI-to-audio handoff |
+| UI controls | `Ui*.h`, with `UiControls.h` as the call-site umbrella | Editor widgets, meters, status and modal popups |
+| Presets, library and storage | `PresetManager.h`, `PresetList.h`, `LibraryIndex.h`, `LibraryManager.h`, `LibrarySession.h`, `LibraryWorker.h`, `LibraryLocation.h`, `DataRoot.h`, `NameUtils.h`, `Sha256.h/.cpp` | User data: preset folders/files, library index, imports, data-root and path helpers |
+| External | `external/iPlug2`, WDL, nlohmann JSON, NeuralAmpModelerCore, AudioDSPTools | Framework and third-party dependencies |
+
+The plugin shell is one class implemented across several translation units
+(`DropbearLoader.cpp`, `DropbearLoaderUi.cpp`, `DropbearLoaderState.cpp`,
+`DropbearLoaderFx.cpp`, `DropbearLoaderMatch.cpp`,
+`DropbearLoaderAutoLevel.cpp`, `DropbearLoaderPresets.cpp`,
+`DropbearLoaderLibrary.cpp`, `DropbearLoaderApp.cpp`). A TU may use the state
+mixins owned by the shell, but a mixin or DSP header must not depend on the
+shell.
+
+### Ownership rules
+
+- **Modal layer.** `ModalStack` in `UiModal.h` owns popup visibility and
+  ordering. Every popup derives from `ModalPopupControl` and reports its own
+  show/hide; openers never hide sibling popups and never pass "keep this one"
+  flags. See the modal-layer contract below.
+- **Runtime/UI mirrors.** The audio thread owns the runtime DSP graph (the
+  `EffectChain` instances in `DropbearLoader`). The UI thread owns the chain
+  descriptions (`mFxDescriptions`, guarded by `mFxDescriptionMutex`). Edits move
+  one way only: the description is updated first, then a command is handed to
+  the audio thread. Neither side edits the other side's data directly.
+- **Audio handoff.** `FxHandoff.h` provides the queues (`StagedQueue` for
+  commands, `SpscRing` for retired DSP). Producers (UI or host restore) may
+  lock, allocate and destroy; the audio thread only moves already-built objects
+  and never allocates, locks, logs or touches files in `ProcessBlock`. Retired
+  objects cross back on the trash ring and are destroyed on the UI thread.
+
+### Modal-layer contract
+
+`ModalStack` (`UiModal.h`) is the single owner of popup visibility and
+ordering. The rules below keep nested dialogs predictable:
+
+1. Every popup derives from `ModalPopupControl` and is bound to the stack with
+   `SetModalStack`.
+2. Only the top popup of the stack is visible. The stack, not the opener,
+   decides which popup is hidden or shown.
+3. Opening a child pushes it on top of the parent; the parent stays on the
+   stack but is hidden. Closing the child restores the parent.
+4. Closing a popup removes it and everything above it. Close buttons, Escape
+   and direct `Hide()` calls all unwind through `ModalPopupControl::Hide`, so
+   they behave identically.
+5. Openers never hide sibling popups and never pass "keep this one" flags. If
+   two popups must not be open together, that policy belongs in the stack or in
+   the owner of the state, not at each call site.
+6. Keyboard handling goes through the top popup: Escape dismisses, Tab moves
+   focus and Return activates the focused control or the default action.
+7. Nested UI paths are verified both ways: confirming/selecting and
+   cancelling/closing. Testing only that the top popup appears is not enough.
+
+### Umbrella headers
+
+Umbrellas exist for call-site convenience only. A component header includes
+its direct dependencies instead.
+
+| Umbrella | Contents | Allowed includers |
+|---|---|---|
+| `UiControls.h` | All themed UI widget and popup headers | Plugin translation units only (currently the core, UI, FX, match, presets, auto-level and app TUs); never a component header |
+| `FxPedalModel.h` | Pedal theme, effect catalog, node params and board callbacks | Pedal-board and FX call-site code |
+| `UiPresetPopups.h` | The three preset popup headers | `UiControls.h` and preset call sites |
+
+Component headers include only their direct dependencies: the former
+`FxPedalModel.h` includers (`BpmControl.h`, `FxPedalBoardControl.h`,
+`FxChainGainControl.h`) now include the specific headers they use, and
+`FxBoardCallbacks.h` holds the board/chain callback interface.
+
+Known compile hubs from the structure review: `effects/IEffect.h`,
+`DspUtils.h`, `UiStyle.h`, `IconsFontRemix.h`, `DropbearLoader.h`,
+`UiModal.h`, `UiControls.h`, `EffectChain.h`, `UiButtons.h`,
+`PresetManager.h`, `effects/DriveDsp.h`, `DropbearLoaderInternal.h` and
+`UiPresetControls.h`. Adding a dependency to one of these fans out widely, so
+prefer forward declarations and narrow headers.
+
 ## Project layout and build internals
 
 ```text
@@ -778,32 +866,40 @@ CMakeLists.txt                 Root CMake project (3.21+) with the optional DROP
 CMakePresets.json              Windows x64 presets for VS 2022/VS 2026 and the ASan test build
 src/DropbearLoader/
   config.h                     Plugin metadata and UI constants
-  DropbearLoader.h             Plugin shell: parameters, control tags, method declarations
+  ControlTags.h                Editor control-tag enum shared by the shell and UI headers
+  ParamIds.h                   Parameter ID enum (append-only, fixed by the state format)
+  DropbearLoader.h             Plugin shell: lifecycle, parameters and method declarations
   DropbearConstants.h          Fixed topology counts shared by the shell and state structs
   AudioBuffers.h               Audio-thread scratch buffers and meter senders
   EditorControls.h             Editor control pointers and UI-only state
-  FxRuntimeState.h             FxChainScope, FxCommand, FX handoff + UI description mirror
-  NamMatchState.h              Model/IR identity, match jobs/worker and auto-level state
-  PresetSessionState.h         Preset identity, dirty snapshot and callback lifetime guard
+  FxChainController.h          FxChainScope, FxCommand, FX handoff, description mirror and runtime graph
+  MatchController.h            Model/IR identity, match jobs/worker and auto-level bookkeeping
+  PresetController.h           Preset identity, dirty snapshot and callback lifetime guard
+  LibraryController.h/.cpp     Library session plus the shared index snapshot
   DropbearLoader.cpp           Plugin core: audio path, parameter handling, lifetime
   DropbearLoaderUi.cpp         Editor layout builders (EditorRects + per-section builds)
   DropbearLoaderState.cpp      State (de)serialization (host chunks + presets)
   DropbearLoaderFx.cpp         FX-chain ownership glue and staged edits
   DropbearLoaderMatch.cpp      Offline model/IR gain matching
   DropbearLoaderAutoLevel.cpp  Per-section auto-level renders
-  DropbearLoaderPresets.cpp    Preset identity, dirty tracking and file management
+  DropbearLoaderPresets.cpp    PresetHost services for PresetController (UI, params, host state)
+  DropbearLoaderLibrary.cpp    LibraryHost services for LibraryController (labels, preset UI, guard)
   DropbearLoaderApp.cpp        Standalone hooks: window chrome, CPU/latency, tempo, UI attach
   DropbearLoaderInternal.h     Param-index tables + small helpers shared by the split TUs
   MatchConstants.h             Offline match block size / gain limits shared across TUs
   ConvolutionIRLoader.h        Shared WAV IR decode + resample helper
+  IrLimits.h                   Shared IR tap limit for the loader and the effect
   StateFormat.h                DBLR v3 state layout (no migration) and validation helpers
   EffectChain.h                Effect nodes, chain container and effect factory
+  FxBoardCallbacks.h           Interface between the pedal board and chain storage
   FxHandoff.h                  Lock-free SPSC ring + staged producer queue
   FxPedalModel.h               Umbrella: pedal theme, effect catalog and node params
   FxPedalTheme.h               Pedal-board colours and per-effect pedal themes
   FxEffectCatalog.h            Effect catalog, knob specs and effect titles
   FxNodeParams.h/.cpp          Knob value read/write/format helpers
   FxPedalBoardControl.h        FX pedal-board control (draw/edit a chain as pedals)
+  FxPedalInteraction.h         Board interaction state and hit-test types
+  FxPedalLayout.h              Pedal-row geometry, scroll metrics and dial geometry
   FxChainGainControl.h         Per-chain FX OUT readout for the pedal-board header
   BpmControl.h                 Footer tempo control
   GainRange.h                  Shared parameter range mapping
@@ -827,13 +923,19 @@ src/DropbearLoader/
   UiPresetRenamePopups.h       Rename preset/folder and new-folder dialogs
   UiEffectPickerPopup.h        Add-effect picker popup
   UiListingCache.h             Short-TTL directory listing cache
-  DspUtils.h                   Shared coefficients, smoothing, SVF and sweep helpers
+  DspUtils.h                   Umbrella for the DSP unit headers (kept for one migration cycle)
+  DspSmoothing.h               Smoothers and one-pole time constants
+  DspFilters.h                 One-pole and SVF filter helpers
+  DspDelay.h                   Fractional delay lines
+  DspLfo.h                     Low-frequency oscillator
+  DspRouting.h                 Routing layout, IR mix and widen-delay helpers
   ReverbStage.h                Final reverb high-pass/low-pass tone pair
   ReverbNormalizer.h           Offline reverb loudness and true-peak helper
   BandSplitter.h               BW2/LR2/LR4 splitter + alignment-aware band-limit filters
   BandCompressor.h             Per-band feed-forward compressor DSP
   NamProcessor.h               NAM/IR loading, slimming and resampling wrapper
   ModelSweep.h                 Training-style sweep for offline model/IR matching
+  SweepGain.h                  Sweep-based gain measurement for matching
   ToneEq.h                     Per-model three-band EQ for model outputs
   NoiseGate.h                  Optional downward-expander noise gate
   effects/                     One header per effect plus shared cores

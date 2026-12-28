@@ -6,21 +6,23 @@
 #include "BandCompressor.h"
 #include "BandSplitter.h"
 #include "AudioBuffers.h"
+#include "ControlTags.h"
 #include "DropbearConstants.h"
+#include "LibraryController.h"
+#include "ParamIds.h"
 #include "DspUtils.h"
 #include "EditorControls.h"
 #include "EffectChain.h"
+#include "FxChainController.h"
 #include "FxHandoff.h"
-#include "FxRuntimeState.h"
+#include "MatchController.h"
 #include "NamProcessor.h"
-#include "NamMatchState.h"
 #include "NoiseGate.h"
-#include "PresetList.h"
-#include "PresetSessionState.h"
+#include "PresetController.h"
 #include "ReverbStage.h"
 #include "StateFormat.h"
 #include "ToneEq.h"
-#include "UiListingCache.h"
+#include "UiModal.h"
 
 #include <array>
 #include <atomic>
@@ -40,227 +42,34 @@
 using namespace iplug;
 using namespace igraphics;
 
-// The modal layer relies on the namespaces above to keep its control types
-// unqualified like the rest of the UI headers.
-#include "UiModal.h"
-
 class ActionButtonControl;
-class BpmControl;
 class FooterMatchControl;
-class FxChainGainControl;
-class FxEffectPickerPopupControl;
-class FxPedalBoardControl;
-struct FxBoardCallbacks;
 class FooterSplitMethodControl;
-class LibraryBrowserPopupControl;
-class LibraryIndex;
-class LibrarySession;
 class OutputWidenSplitControl;
-class PresetCreateFolderPopupControl;
-class PresetManagerPopupControl;
-class PresetNavControl;
-class PresetRenamePopupControl;
-class PresetSaveCopyPopupControl;
-class SettingsPopupControl;
-class SplitButtonControl;
 class StatusIconsControl;
+struct FxBoardCallbacks;
 
 const int kNumPresets = 1;
-
-enum EParams
-{
-  kInputGain = 0,
-  kLowSplit,
-  kHighSplit,
-  kLowLevel,
-  kMidLevel,
-  kHighLevel,
-  kOutputGain,
-  // Parameter IDs are fixed by the current state format; changing this enum
-  // requires a kStateVersion bump.
-  kGateEnable,
-  kGateThreshold,
-  kLowMute,
-  kMidMute,
-  kHighMute,
-  kLowSolo,
-  kMidSolo,
-  kHighSolo,
-  // One global model-size switch for all three NAM blocks. LITE uses NAM
-  // slimming on models that support it; there is no per-block variant, so a
-  // preset can never carry a mixed FULL/LITE state.
-  kNamLite,
-  // NAM gain matching. The model EQ is always active and transparent at 0 dB.
-  kNamGainMatch,
-  // Original EQ parameters. These now control the low band only.
-  kEqLow,
-  kEqMid,
-  kEqHigh,
-  // Shared cabinet IR stage: input/output trim, A/B blend and automatic gain
-  // matching. The reverb has its own independent match flag below.
-  kSharedIRIn,
-  kSharedIROut,
-  kSharedIRMix,
-  kIRGainMatch,
-  // Per-band bypass of the shared IR stage.
-  kLowIRBypass,
-  kMidIRBypass,
-  kHighIRBypass,
-  // EQ for the mid and high bands, appended to keep the original IDs stable.
-  kMidEqLow,
-  kMidEqMid,
-  kMidEqHigh,
-  kHighEqLow,
-  kHighEqMid,
-  kHighEqHigh,
-  // Re-applies each band's split filter after its model.
-  kPostFilter,
-  // Split topology: 0 = no split (1 NAM block), 1 = low / mid+high (2 NAM
-  // blocks), 2 = low / mid / high (3 NAM blocks). Appended last.
-  kSplitMode,
-  // Gain into each band's NAM model, so one capture can be driven harder
-  // without changing the other bands. Appended after the split mode.
-  kLowDrive,
-  kMidDrive,
-  kHighDrive,
-  // Global noise-gate timing.
-  kGateAttack,
-  kGateCloseFade,
-  kGateDetectSmooth,
-  kGateHold,
-  kGateHysteresis,
-  // Routing and per-side IR blending. Both routing switches default to mono,
-  // so the original render is unchanged until the user opts in.
-  kInputStereoMode,
-  kOutputStereoMode,
-  kIRMixLeft,
-  kIRMixRight,
-  // Manual per-slot cabinet IR trims, applied after CAB MATCH.
-  kIRALevel,
-  kIRBLevel,
-  // Crossover alignment: 0 = BW2, 1 = LR2, 2 = LR4 (default).
-  kCrossoverAlign,
-  // Routing mode. In SPLIT mode kSplitMode still selects 1-3 frequency bands;
-  // in AMP mode kAmpCount selects 1-3 full-range parallel amp blocks.
-  kAmpModeEnabled,
-  kAmpCount,
-  // IR A/B mix for the centre amp in three-amp mode.
-  kIRMixCenter,
-  // Set once the first-entry per-amp IR mixes have been applied, so later mode
-  // switches never overwrite user edits.
-  kAmpMixInitialized,
-  // Mono-input stereo widening. The delay runs just before the shared IR stage;
-  // 0 ms is not a valid selection, so the separate enable flag controls bypass.
-  kWidenEnable,
-  kWidenDelayMs,
-  // Final reverb IR: dB wet send and a simple post-convolution tone shelf pair.
-  kReverbLevelDb,
-  kReverbIRLowPassHz,
-  kReverbIRHighPassHz,
-  // Manual trim after automatic reverb matching, plus the match enable flag.
-  kReverbTrimDb,
-  kReverbMatchEnable,
-  // Tempo. In plugin builds the DAW BPM is used; in standalone the value is
-  // editable in the footer. Future time-based effects read CurrentBpm().
-  kBpm,
-  kNumParams
-};
 
 static_assert(kNumParams == StateFormat::kNumParams,
               "StateFormat::kNumParams must match the EParams count");
 
-enum ECtrlTags
-{
-  kCtrlLowModelLabel = 100,
-  kCtrlMidModelLabel,
-  kCtrlHighModelLabel,
-  kCtrlInputMeter,
-  kCtrlOutputMeter,
-  kCtrlSharedIRLabelA,
-  kCtrlSharedIRLabelB,
-  kCtrlLowHeader,
-  kCtrlMidHeader,
-  kCtrlHighHeader,
-  kCtrlStatusReadout,
-  kCtrlLowLoad,
-  kCtrlMidLoad,
-  kCtrlHighLoad,
-  kCtrlLowPrev,
-  kCtrlMidPrev,
-  kCtrlHighPrev,
-  kCtrlLowNext,
-  kCtrlMidNext,
-  kCtrlHighNext,
-  kCtrlSharedIRLoadA,
-  kCtrlSharedIRLoadB,
-  kCtrlSharedIRPrevA,
-  kCtrlSharedIRPrevB,
-  kCtrlSharedIRNextA,
-  kCtrlSharedIRNextB,
-  // Settings cog beside each band's NAM file controls.
-  kCtrlLowNamSettings,
-  kCtrlMidNamSettings,
-  kCtrlHighNamSettings,
-  // Gate split button in the top row.
-  kCtrlGateSettings,
-  // Mono/stereo toggle under INPUT; OUTPUT mode + widening split button.
-  kCtrlInputMode,
-  kCtrlOutputMode,
-  // Reserved: widening is now two segments of kCtrlOutputMode, but keeping
-  // these values avoids shifting the tags that follow.
-  kCtrlWidenEnable,
-  kCtrlWidenValue,
-  // Main-screen footer split controls.
-  kCtrlFooterSplitMethod,
-  kCtrlFooterMatch,
-  // Icon button between a band's file strip and settings cog: unload its model.
-  kCtrlLowUnload,
-  kCtrlMidUnload,
-  kCtrlHighUnload,
-  // Icon buttons replacing the text CLEAR buttons on the shared IR slots.
-  kCtrlSharedIRClearA,
-  kCtrlSharedIRClearB,
-  // Final reverb IR file strip in its own block below the shared IRs.
-  kCtrlReverbLabel,
-  kCtrlReverbPrev,
-  kCtrlReverbLoad,
-  kCtrlReverbNext,
-  kCtrlReverbClear,
-  // Top-centre preset header: the arrows and browser name are one grouped
-  // control. The arrow tags stay reserved so later control tags do not shift.
-  kCtrlPresetPrev,
-  kCtrlPresetName,
-  kCtrlPresetNext,
-  kCtrlPresetSave,
-  kCtrlPresetCopy,
-  kCtrlPresetDelete,
-  kCtrlPresetManager,
-  kCtrlPresetSaveCopy,
-  kCtrlPresetRename,
-  kCtrlPresetCreateFolder,
-  // Standalone-only header cog for audio settings.
-  kCtrlAppSettings,
-  // Auto-level icon buttons: three per-block OUT LEVELs, the shared IR OUT,
-  // the reverb wet send and the main OUTPUT knob.
-  kCtrlAutoLowLevel,
-  kCtrlAutoMidLevel,
-  kCtrlAutoHighLevel,
-  kCtrlAutoIROut,
-  kCtrlAutoReverbOut,
-  kCtrlAutoOutput,
-  // Header preset actions. Appended so the existing tag values stay put;
-  // kCtrlPresetRename is the rename dialog's tag, not this button's.
-  kCtrlPresetNew,
-  kCtrlPresetReset,
-  kCtrlPresetRenameButton,
-  // Library browser entry point and the popup layers themselves.
-  kCtrlLibraryButton,
-  kCtrlLibraryManager,
-  kCtrlLibraryDetails
-};
-
-class DropbearLoader final : public iplug::Plugin, private AudioBuffers, private EditorControls,
-                             private FxRuntimeState, private NamMatchState, private PresetSessionState
+/**
+ * Plugin shell. Subsystem state lives in named members, so this class mainly
+ * orchestrates:
+ *   mAudio    AudioBuffers        audio-thread scratch buffers and meter senders
+ *   mPreset   PresetController    preset identity, dirty baseline, files, preset UI
+ *   mMatch    MatchController     match worker, job queue, auto-level bookkeeping
+ *   mFx       FxChainController   FX descriptions, handoff queues, runtime graph
+ *   mLibrary  LibraryController   library session and index snapshot
+ * Editor controls are still inherited from EditorControls.
+ */
+class DropbearLoader final
+: public iplug::Plugin
+, private EditorControls
+, private PresetHost
+, private LibraryHost
+, private MatchHost
 {
 public:
   DropbearLoader(const InstanceInfo& info);
@@ -286,6 +95,12 @@ private:
   // Owns show/hide ordering for every popup: one visible modal at a time,
   // with the previous one restored when the top closes.
   ModalStack mModalStack;
+  // FX descriptions, handoff queues and the audio-thread runtime graph.
+  FxChainController mFx;
+  // Preset identity, dirty baseline and deferred-callback lifetime.
+  PresetController mPreset;
+  // Match worker, job queue and auto-level bookkeeping.
+  MatchController mMatch;
 
   static constexpr int kNumBands = Dropbear::kNumBands;
   static constexpr int kNumIRSlots = Dropbear::kNumIRSlots;
@@ -305,6 +120,34 @@ private:
   void AttachStatusControl(IGraphics* pGraphics, StatusIconsControl* pStatus);
   void AttachStandaloneSettingsButton(IGraphics* pGraphics, const IRECT& buttonRect);
   bool IgnoreHostWindowResize() const;
+
+  // PresetHost: the services PresetController calls back into. Each one is a
+  // forwarder to an existing shell or editor method; the controller owns the
+  // policy. Bodies live in DropbearLoaderPresets.cpp.
+  IGraphics* Ui() override;
+  ModalStack& Modals() override;
+  void ReportError(const char* title, const std::string& message) override;
+  double ParamValue(int index) const override;
+  void PublishParamValue(int index, double value) override;
+  int RestorePresetState(const IByteChunk& chunk) override;
+  bool SerializePresetState(IByteChunk& chunk) const override;
+  void AfterStateRestore() override;
+  void SyncParamsFromUI() override;
+  void RefreshFxButtons() override;
+
+  // LibraryHost: the services LibraryController calls back into. Bodies live
+  // in DropbearLoaderLibrary.cpp; Ui()/ReportError() are shared with PresetHost.
+  void MarkLabelsDirty() override;
+  void MarkPresetUiDirty() override;
+  std::shared_ptr<PresetCallbackGuard> PresetGuard() override;
+
+  // MatchHost: the services the match scheduling layer calls back into.
+  // Bodies live in DropbearLoaderMatch.cpp; ParamValue()/MarkLabelsDirty() are
+  // shared with the other hosts.
+  bool ShuttingDown() const override;
+  double SampleRate() const override;
+  void ReportLoadFailure(bool isModel, int index, const std::string& path, const std::string& reason) override;
+  void RunMatchJob(const MatchJob& job) override;
 
 #if defined(APP_API)
   // DSP load measurement. The audio thread accumulates block timings and
@@ -380,125 +223,14 @@ private:
 
   /** Unified failure path for immediate and deferred file loads. */
   void HandleFileLoadFailure(FileTargetKind kind, int index, const std::string& path, const std::string& reason);
-  /** Puts the previous path/counter back after a failed deferred load. */
-  void RestoreFileTarget(FileTargetKind kind, int index, const std::string& path, int counter);
   /** Queues a missing-file recovery prompt for the UI thread. */
   void QueueFileLoadFailure(FileTargetKind kind, int index, const std::string& path);
   /** Shows at most one locate-file prompt per idle pass. */
   void FlushFileRecovery();
 
 
-  PresetSnapshot CapturePresetSnapshot();
-  void SetPresetBaseline();
-  /** Refreshes the cached parameter values used for dirty comparisons. */
-  void RefreshPresetParamCache();
-  /** Called on the UI thread: clears a dirty flag when state returned to baseline. */
-  void UpdatePresetDirtyState();
-  void MarkPresetDirty();
-  /** RAII guard so nested restores cannot clear dirty suppression too early. */
-  struct PresetDirtySuppression
-  {
-    explicit PresetDirtySuppression(DropbearLoader& plugin);
-    ~PresetDirtySuppression();
-    DropbearLoader& plugin;
-  };
-  /** Writes a parameter and informs the host/UI without re-entrant routing loops. */
-  void SetParameterValue(int paramIdx, double value);
-  void RefreshPresetUi();
-  void RequestPresetChange(std::function<void()> action);
-  void StepPreset(int direction);
-  void LoadPreset(const std::string& folder, const std::string& name);
-  /** Writes the current settings under folder/name and makes that preset active. */
-  void SavePreset(const std::string& folder, const std::string& name);
-  /** Renames one preset file without changing its saved settings or folder. */
-  void RenamePreset(const std::string& folder, const std::string& oldName, const std::string& requestedName);
-  /** Renames a folder and rewrites each contained preset's stored folder. */
-  void RenamePresetFolder(const std::string& oldFolder, const std::string& requestedFolder);
-  void SaveCurrentPreset();
-  /** Factory-fresh, unnamed preset; asks before discarding unsaved changes. */
-  void StartNewPreset();
-  /** Reloads the loaded preset's file, discarding unsaved edits after confirmation. */
-  void ResetCurrentPreset();
-  /** Opens the rename dialog for the loaded preset. */
-  void RenameCurrentPreset();
-  /** newPreset=true starts with an empty name; false is Save As with a suggested name. */
-  void OpenSaveCopyPopup(bool newPreset);
-  void OpenPresetRenamePopup(const std::string& folder, const std::string& name);
-  void OpenFolderRenamePopup(const std::string& folder);
-  void OpenCreateFolderPopup();
-  void ConfirmDeletePreset(const std::string& folder, const std::string& name);
-  void DeletePreset(const std::string& folder, const std::string& name);
-  void DeleteCurrentPreset();
-  void DeletePresetFolder(const std::string& folder);
-  void CreatePresetFolder(const std::string& folder);
-  void OpenPresetManager();
-  void UpdatePresetManagerLists();
-  // User library of imported NAM/IR files. The session owns the index and its
-  // background worker; the popup is the manage-mode browser.
-  void OpenLibrary();
-  /** Opens the browser in pick mode; onSelected receives an absolute path. */
-  void OpenLibraryPicker(bool allowModels,
-                         bool allowIRs,
-                         bool reverbIRsOnly,
-                         const char* title,
-                         std::function<void(const std::string&)> onSelected,
-                         std::function<void()> onBrowse);
-  /**
-   * Opens the library picker and falls back to the native file dialog from
-   * BROWSE FILES. onPath runs with an absolute path that is valid only for the
-   * duration of the call.
-   */
-  void OpenLibraryOrBrowse(bool allowModels,
-                           bool allowIRs,
-                           bool reverbIRsOnly,
-                           const char* title,
-                           const WDL_String& initialDir,
-                           std::function<void(const char*)> onPath);
-  void PumpLibraryWorker();
-  void PollLibrarySearchEntry();
-  void RefreshLibraryUi();
-  void RefreshLibraryItems();
-  void RefreshLibraryProgress();
-  void ImportLibraryFiles(bool reverbIr);
-  void ImportLibraryFolder(bool reverbIr);
-  void ImportLibraryFolderSources(const std::filesystem::path& folder, bool reverbIr);
-  /** Holds chosen sources and opens the tag editor before importing. */
-  void BeginLibraryImport(std::vector<std::filesystem::path> sources, bool reverbIr);
-  void ApplyLibraryImport(const std::string& instrument,
-                          const std::string& modelType,
-                          const std::string& gearType,
-                          const std::string& toneType,
-                          bool reverbIr);
-  void RescanLibrary();
-  void CancelLibraryImport();
-  void ChooseLibraryFolder();
-  void ChooseLibraryFolderAt(const std::filesystem::path& root);
-  void RenameLibraryItem(const std::string& hash, const std::string& displayName);
-  void ToggleLibraryFavourite(const std::string& hash);
-  void OpenLibraryDetails(const std::string& hash);
-  void SaveLibraryDetails(const std::string& hash,
-                          const std::string& instrument,
-                          const std::string& modelType,
-                          const std::string& gear,
-                          const std::string& tone,
-                          const std::string& role);
-  void DeleteLibraryItem(const std::string& hash);
-  /** Confirms and deletes library files whose content exists twice. */
-  void RemoveLibraryDuplicates();
-  /**
-   * Content-hash resolution for preset save/restore. The snapshot is a copy of
-   * the library index so restore can run off the UI thread without touching
-   * the live session.
-   */
-  std::shared_ptr<const LibraryIndex> LibrarySnapshot() const;
-  /** Records the snapshot's root and library.json stamp (caller holds the mutex). */
-  void StampLibrarySnapshot(const std::filesystem::path& root) const;
-  std::string ResolveLibraryPath(const std::string& path, const StateFormat::ContentHash& hash) const;
-  /** Library display name for a loaded path, or its filename when not in the library. */
-  std::string FileDisplayName(const char* path) const;
   /** Writes the v20 state chunk (no preset identity; the file path is authoritative). */
   bool WriteState(IByteChunk& chunk) const;
-  bool SerializePresetState(IByteChunk& chunk, const std::string& folder, const std::string& name) const;
   void UpdateFileLabels();
   void ApplyBandEnabledState(IGraphics* pGraphics, int band, bool ampMode, int ampCount, int splitMode);
   DspUtils::RoutingLayout GetRoutingLayout() const;
@@ -568,32 +300,10 @@ private:
   void OpenGlobalPostFxPopup();
   void OpenFxChainPopup(FxChainScope scope, int band);
   FxBoardCallbacks MakeFxBoardCallbacks(FxChainScope scope, int band);
-  EffectChainDescription FxChainFor(FxChainScope scope, int band) const;
   void ApplyFxChainEdit(FxChainScope scope, int band, const EffectChainDescription& edited, bool structural);
   void SetFxChainOutputGain(FxChainScope scope, int band, double db);
-  // Producer side (UI or host restore): hands a heap command to the audio
-  // thread. Consumer side drains them at block start and pushes the retired
-  // objects to the trash stack.
-  void PushFxTrash(FxCommand* command);
-  void FlushFxTrash();
-  void ApplyFxCommands();
-  void ApplyFxCommand(FxCommand& command);
-  void DrainFxTrash();
   bool ToggleFxChainEnabled(FxChainScope scope, int band);
-  EffectChain& FxRuntimeChain(FxChainScope scope, int band, int path);
-  // Requires mFxDescriptionMutex to be held by the caller.
-  EffectChainDescription& FxDescriptionLocked(FxChainScope scope, int band);
-  // Producer side: stores the new UI description and hands the matching
-  // command to the audio thread under one lock, so description and command
-  // order always agree.
-  void CommitFxCommand(FxChainScope scope, int band, const EffectChainDescription& description,
-                       std::unique_ptr<FxCommand> command);
-  // Builds a full runtime set from mFxDescriptions (with IRs) and stages it.
-  void RebuildFxRuntimeFromDescriptions();
-  // Pure builder: no plugin state is touched, so it can run without the lock.
-  std::unique_ptr<FxRuntimeSet> BuildFxRuntime(const FxChainSet& descriptions) const;
   void ChooseConvolutionIR(FxChainScope scope, int band, int nodeIndex);
-  void RefreshConvolutionIRs();
   double CurrentBpm() const;
   void OpenNamPopup(int band);
   void OpenGatePopup();
@@ -604,26 +314,16 @@ private:
   int ReverbIRFileCount() const;
   // Directory listings with a short TTL, shared by every UI caller.
   std::vector<WDL_String> CachedFilesWithExt(const char* path, const char* extension) const;
-  std::vector<std::string> CachedListPresets(const std::string& folder) const;
-  std::vector<std::string> CachedListFolders() const;
-  std::vector<PresetItem> CachedListAllPresets() const;
   double CurrentSampleRate() const;
   void UpdateHostLatency();
 
-  void UpdateMatching();
-  void RequestModelMatch(int band, const char* path, bool lite, bool applyOnComplete = false);
-  void CancelModelMatch(int band);
-  void RequestIRMatch(int slot, const char* path, bool stereoIR = false, bool applyOnComplete = false);
-  void CancelIRMatch(int slot);
-  bool StageMatchedModel(int band, const char* path, double sampleRate, double gain);
-  bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain);
-  void MatchThreadFn();
-  void RunModelMatch(const MatchJob& job);
+  bool StageMatchedModel(int band, const char* path, double sampleRate, double gain) override;
+  bool StageMatchedIR(int slot, const char* path, double sampleRate, double gain) override;
+  void ApplyModelMatchGain(int band, double gain) override;
+  void ApplyIRMatchGain(int slot, double gain) override;
   // Restore job: rebuild the FX runtime and reload the restored files on the
   // worker, skipping any target superseded by a newer user load.
   void RunRestore(const MatchJob& job);
-  void RunIRMatch(const MatchJob& job);
-  void RunReverbMatch(const MatchJob& job);
 
   // Per-section auto level: an offline render of that section on the match
   // thread, applied to the section's output dial from OnIdle().
@@ -655,6 +355,9 @@ private:
   // split/stereo routing still runs at most two of them.
   static constexpr int kNumPaths = Dropbear::kNumPaths;
 
+  // Audio-thread scratch buffers and meter senders (see AudioBuffers.h).
+  AudioBuffers mAudio;
+
   NamChain mBands[kNumBands][kNumPaths];
   NamChain mSharedIRChains[kNumIRSlots][kNumPaths];
   NamChain mReverbIRChains[kNumPaths];
@@ -664,11 +367,6 @@ private:
   ReverbStage mReverbStereoFilters[2][2];
   BandSplitter mSplitters[kNumPaths];
   NoiseGate mGates[kNumPaths];
-  // Effect chains
-  EffectChain mGlobalPre[kNumPaths];
-  EffectChain mGlobalPost[kNumPaths];
-  EffectChain mBlockPre[kNumBands][kNumPaths];
-  EffectChain mBlockPost[kNumBands][kNumPaths];
 
   ToneEq mModelEq[kNumBands][kNumPaths];
   bool mPostFilterEnabled = true;
@@ -734,19 +432,7 @@ private:
   std::deque<FileLoadFailure> mFileRecoveryQueue;
   std::optional<FileLoadFailure> mActiveFileRecovery;
 
-  // Lazily created on the first library open. Defined in
-  // DropbearLoaderLibrary.cpp; the out-of-line destructor sees its full type.
-  std::unique_ptr<LibrarySession> mLibrarySession;
-
-  // Path resolution snapshot shared with preset serialization. Mutex-protected
-  // because host state callbacks may not run on the editor thread.
-  mutable std::mutex mLibrarySnapshotMutex;
-  mutable std::shared_ptr<const LibraryIndex> mLibrarySnapshot;
-  // Stamp of the library.json the snapshot was taken from, so external
-  // changes invalidate it without polling the whole file.
-  mutable std::filesystem::path mLibrarySnapshotRoot;
-  mutable std::filesystem::file_time_type mLibrarySnapshotWriteTime{};
-  mutable std::uintmax_t mLibrarySnapshotSize = 0;
-  mutable bool mLibrarySnapshotStampValid = false;
+  // User library session and its shared index snapshot.
+  LibraryController mLibrary;
 
 };

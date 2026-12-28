@@ -50,9 +50,11 @@ invariants below.
 
 - **Plugin shell:** `DropbearLoader.h/.cpp` plus the split `DropbearLoader*.cpp`
   TUs. The shell owns lifecycle, parameters and the top-level audio path.
-- **State mixins:** `EditorControls.h`, `FxRuntimeState.h`, `NamMatchState.h`,
-  `PresetSessionState.h`, `AudioBuffers.h`. These hold editor, FX, matching,
-  preset and audio-buffer state.
+- **Subsystem state:** `EditorControls.h` (the one inherited mixin),
+  `AudioBuffers.h` (`mAudio`), `FxChainController.h` (`mFx`),
+  `MatchController.h` (`mMatch`), `PresetController.h` (`mPreset`) and
+  `LibraryController.h` (`mLibrary`). These hold editor, audio-buffer, FX,
+  matching, preset and library state.
 - **DSP:** `BandSplitter.h`, `BandCompressor.h`, `NoiseGate.h`, `ToneEq.h`,
   `ReverbStage.h`, `ReverbMix.h`, `ReverbNormalizer.h`, `DspUtils.h`,
   `NamProcessor.h`, `ModelSweep.h`, `AutoLevel.h`.

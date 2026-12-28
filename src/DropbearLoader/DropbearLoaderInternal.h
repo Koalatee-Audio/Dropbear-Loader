@@ -1,6 +1,10 @@
 #pragma once
 
-#include "DropbearLoader.h"
+#include "BandSplitter.h"
+#include "DspUtils.h"
+#include "NamProcessor.h"
+#include "ParamIds.h"
+#include "ToneEq.h"
 
 #include <algorithm>
 #include <array>

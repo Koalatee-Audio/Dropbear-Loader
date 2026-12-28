@@ -19,13 +19,6 @@ bool DropbearLoader::SerializeState(IByteChunk& chunk) const
   return WriteState(chunk);
 }
 
-bool DropbearLoader::SerializePresetState(IByteChunk& chunk, const std::string& /* folder */,
-                                       const std::string& /* name */) const
-{
-  // Preset identity comes from the file path, not from the state chunk.
-  return WriteState(chunk);
-}
-
 bool DropbearLoader::WriteState(IByteChunk& chunk) const
 {
   std::array<double, StateFormat::kNumParams> values{};
@@ -36,27 +29,27 @@ bool DropbearLoader::WriteState(IByteChunk& chunk) const
   std::array<std::string, StateFormat::kNumIRPaths> irPaths;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
 
     for (int b = 0; b < kNumBands; b++)
-      modelPaths[static_cast<size_t>(b)] = mModelPaths[b].Get() != nullptr ? mModelPaths[b].Get() : "";
+      modelPaths[static_cast<size_t>(b)] = mMatch.mModelPaths[b].Get() != nullptr ? mMatch.mModelPaths[b].Get() : "";
 
     for (int slot = 0; slot < kNumIRFiles; slot++)
-      irPaths[static_cast<size_t>(slot)] = mSharedIRPaths[slot].Get() != nullptr ? mSharedIRPaths[slot].Get() : "";
+      irPaths[static_cast<size_t>(slot)] = mMatch.mSharedIRPaths[slot].Get() != nullptr ? mMatch.mSharedIRPaths[slot].Get() : "";
   }
 
   // Serialize the UI-owned descriptions, never the audio-owned runtime chains:
   // the audio thread may be swapping those at any moment.
   StateFormat::ChainSet chains;
   {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-    chains = mFxDescriptions;
+    std::lock_guard<std::mutex> lock(mFx.mFxDescriptionMutex);
+    chains = mFx.mFxDescriptions;
   }
 
   // Content identity for every referenced file the library knows about. This is
   // appended as an optional section: older builds ignore it and use the paths.
   StateFormat::PathHashMap pathHashes;
-  const auto librarySnapshot = LibrarySnapshot();
+  const auto librarySnapshot = mLibrary.Snapshot();
   std::unordered_set<std::string> hashedPaths;
 
   const auto addHash = [&pathHashes, &hashedPaths, &librarySnapshot](const std::string& path) {
@@ -133,7 +126,7 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
     const auto it = hashByPath.find(path);
 
     if (it != hashByPath.end())
-      path = ResolveLibraryPath(path, it->second);
+      path = mLibrary.ResolvePath(path, it->second);
   };
 
   for (auto& path : modelPaths)
@@ -165,7 +158,7 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
     }
   }
 
-  const PresetDirtySuppression suppress(*this);
+  const PresetController::PresetDirtySuppression suppress(mPreset);
 
   for (int i = 0; i < StateFormat::kNumParams; i++)
     GetParam(i)->Set(values[static_cast<size_t>(i)]);
@@ -175,11 +168,11 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   // data; the expensive runtime build (effect construction + IR decode) runs on
   // the match worker.
   {
-    std::lock_guard<std::mutex> lock(mFxDescriptionMutex);
-    mFxDescriptions = chains;
-    mFxDescriptionGeneration++;
+    std::lock_guard<std::mutex> lock(mFx.mFxDescriptionMutex);
+    mFx.mFxDescriptions = chains;
+    mFx.mFxDescriptionGeneration++;
   }
-  mNeedsFxBoardRebind.store(true, std::memory_order_release);
+  mFx.mNeedsFxBoardRebind.store(true, std::memory_order_release);
 
   // Advertise the restored paths immediately (plain strings) so the preset
   // baseline and UI agree even though the DSP loads on the worker. The old
@@ -188,26 +181,26 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   restoreJob.kind = MatchKind::Restore;
 
   {
-    std::lock_guard<std::mutex> lock(mPathMutex);
+    std::lock_guard<std::mutex> lock(mMatch.mPathMutex);
 
     for (int b = 0; b < kNumBands; b++)
     {
-      mPreviousModelPath[b].Set(mModelPaths[b].Get());
-      mPreviousModelCounter[b] = mModelLoadCounter[b];
-      mModelPaths[b].Set(modelPaths[static_cast<size_t>(b)].c_str());
-      ++mModelLoadCounter[b];
+      mMatch.mPreviousModelPath[b].Set(mMatch.mModelPaths[b].Get());
+      mMatch.mPreviousModelCounter[b] = mMatch.mModelLoadCounter[b];
+      mMatch.mModelPaths[b].Set(modelPaths[static_cast<size_t>(b)].c_str());
+      ++mMatch.mModelLoadCounter[b];
       restoreJob.restoreModelPaths[static_cast<size_t>(b)] = modelPaths[static_cast<size_t>(b)];
-      restoreJob.restoreModelCounters[static_cast<size_t>(b)] = mModelLoadCounter[b];
+      restoreJob.restoreModelCounters[static_cast<size_t>(b)] = mMatch.mModelLoadCounter[b];
     }
 
     for (int f = 0; f < kNumIRFiles; f++)
     {
-      mPreviousIRPath[f].Set(mSharedIRPaths[f].Get());
-      mPreviousIRCounter[f] = mIRLoadCounter[f];
-      mSharedIRPaths[f].Set(irPaths[static_cast<size_t>(f)].c_str());
-      ++mIRLoadCounter[f];
+      mMatch.mPreviousIRPath[f].Set(mMatch.mSharedIRPaths[f].Get());
+      mMatch.mPreviousIRCounter[f] = mMatch.mIRLoadCounter[f];
+      mMatch.mSharedIRPaths[f].Set(irPaths[static_cast<size_t>(f)].c_str());
+      ++mMatch.mIRLoadCounter[f];
       restoreJob.restoreIRPaths[static_cast<size_t>(f)] = irPaths[static_cast<size_t>(f)];
-      restoreJob.restoreIRCounters[static_cast<size_t>(f)] = mIRLoadCounter[f];
+      restoreJob.restoreIRCounters[static_cast<size_t>(f)] = mMatch.mIRLoadCounter[f];
     }
   }
 
@@ -218,10 +211,10 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
 
   mOutputLockedByAmpMode = DspUtils::EnforceAmpModeRoutingInvariant(ampMode, ampCount, outputStereo);
   if (mOutputLockedByAmpMode)
-    SetParameterValue(kOutputStereoMode, 1.0);
+    mPreset.SetParameterValue(kOutputStereoMode, 1.0);
   mOutputLockedByInputStereo = DspUtils::EnforceStereoRoutingInvariant(inputStereo, outputStereo);
   if (mOutputLockedByInputStereo)
-    SetParameterValue(kOutputStereoMode, 1.0);
+    mPreset.SetParameterValue(kOutputStereoMode, 1.0);
   ApplyAmpMixDefaultsIfNeeded();
 
   OnParamReset(kPresetRecall);
@@ -234,23 +227,23 @@ int DropbearLoader::UnserializeState(const IByteChunk& chunk, int startPos)
   if (!mShuttingDown.load(std::memory_order_acquire))
   {
     {
-      std::lock_guard<std::mutex> lock(mMatchThreadMutex);
+      std::lock_guard<std::mutex> lock(mMatch.mMatchThreadMutex);
       // A restore supersedes any queued match for the old files.
-      mMatchThreadQueue.clear();
-      mMatchThreadQueue.push_back(std::move(restoreJob));
+      mMatch.mMatchThreadQueue.clear();
+      mMatch.mMatchThreadQueue.push_back(std::move(restoreJob));
     }
-    mMatchThreadCv.notify_one();
+    mMatch.mMatchThreadCv.notify_one();
   }
 
   {
-    std::lock_guard<std::mutex> lock(mPresetStateMutex);
-    mPresetFolder.clear();
-    mPresetName.clear();
-    mPresetBrowserFolder.clear();
+    std::lock_guard<std::mutex> lock(mPreset.mPresetStateMutex);
+    mPreset.mPresetFolder.clear();
+    mPreset.mPresetName.clear();
+    mPreset.mPresetBrowserFolder.clear();
   }
 
-  SetPresetBaseline();
-  mNeedsPresetUiUpdate.store(true, std::memory_order_release);
+  mPreset.SetPresetBaseline();
+  mPreset.mNeedsPresetUiUpdate.store(true, std::memory_order_release);
 
   return endPos;
 }
