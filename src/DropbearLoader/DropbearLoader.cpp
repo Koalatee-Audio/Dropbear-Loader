@@ -2781,17 +2781,20 @@ void DropbearLoader::UpdateBandUi()
     ApplyBandEnabledState(pGraphics, b, ampMode, ampCount, splitMode);
   }
 
-  // Show only the block-count control for the active global mode.
+  // Show only the block-count control for the active global mode. A redraw must
+  // not route through SetDirty(true): the controls have not yet received the
+  // current parameter values during the initial layout, so that would push
+  // their zero defaults back into kSplitMode / kAmpCount.
   if (mSplitModeControl != nullptr)
   {
     mSplitModeControl->Hide(ampMode);
-    mSplitModeControl->SetDirty(true);
+    mSplitModeControl->SetDirty(false);
   }
 
   if (mAmpCountControl != nullptr)
   {
     mAmpCountControl->Hide(!ampMode);
-    mAmpCountControl->SetDirty(true);
+    mAmpCountControl->SetDirty(false);
   }
 
   // Crossovers and band limiting have no meaning when routing full range.
@@ -2887,7 +2890,7 @@ void DropbearLoader::UpdateRoutingUi()
     mGlobalIRMixControl->SetValueFromDelegate(globalMix);
     mGlobalIRMixControl->Hide(perPathMix);
     mGlobalIRMixControl->SetDisabled(!canMix);
-    mGlobalIRMixControl->SetDirty(true);
+    mGlobalIRMixControl->SetDirty(false);
   }
 
   // The global MIX knob stays in the same three-slot span. Per-path knobs are
@@ -2920,7 +2923,7 @@ void DropbearLoader::UpdateRoutingUi()
     mIRMixLeftControl->SetValueFromDelegate(leftMix);
     mIRMixLeftControl->Hide(!perPathMix);
     mIRMixLeftControl->SetDisabled(!canMix);
-    mIRMixLeftControl->SetDirty(true);
+    mIRMixLeftControl->SetDirty(false);
   }
 
   if (mIRMixRightControl != nullptr)
@@ -2928,7 +2931,7 @@ void DropbearLoader::UpdateRoutingUi()
     mIRMixRightControl->SetValueFromDelegate(rightMix);
     mIRMixRightControl->Hide(!perPathMix);
     mIRMixRightControl->SetDisabled(!canMix);
-    mIRMixRightControl->SetDirty(true);
+    mIRMixRightControl->SetDirty(false);
   }
 
   if (mIRMixCenterControl != nullptr)
@@ -2936,7 +2939,7 @@ void DropbearLoader::UpdateRoutingUi()
     mIRMixCenterControl->SetValueFromDelegate(centerMix);
     mIRMixCenterControl->Hide(!showCenterMix);
     mIRMixCenterControl->SetDisabled(!canMix);
-    mIRMixCenterControl->SetDirty(true);
+    mIRMixCenterControl->SetDirty(false);
   }
 
   mLastInputMode = inputMode;
