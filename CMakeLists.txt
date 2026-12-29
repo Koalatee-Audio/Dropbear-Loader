@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DropbearLoader VERSION 0.6.3 LANGUAGES C CXX)
+project(DropbearLoader VERSION 0.6.4 LANGUAGES C CXX)
 
 enable_testing()
 
@@ -21,6 +21,10 @@ endif()
 
 # NAM core requires C++20, so tell iPlug2 to use it as well.
 set(IPLUG2_CXX_STANDARD 20 CACHE STRING "C++ standard for iPlug2" FORCE)
+
+# Keep built bundles in build/out; iPlug2 otherwise copies them into the
+# system VST3/CLAP directories as a post-build step.
+set(IPLUG_DEPLOY_PLUGINS OFF CACHE BOOL "Deploy built plugins to system directories" FORCE)
 
 include(${IPLUG2_DIR}/iPlug2.cmake)
 find_package(iPlug2 REQUIRED)
